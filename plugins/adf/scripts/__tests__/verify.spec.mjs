@@ -951,7 +951,7 @@ test('c4: the script computes the verdict from each finding kind and from what n
   assert.deepEqual(c4Check({ ...c4Reply(), verdict: 'pass' }, c4Ctx(root)).errors, ['$: verdict is not allowed'], 'the reply states no verdict')
 })
 
-test('c4: a path nothing exercised fails, unless a file in scope records why no test can; a citation outside them or past the file\'s end is refused', () => {
+test('c4: a path nothing exercised fails, unless a file in scope records why no test can; a citation outside them, past the file\'s end, absolute or uncommitted is refused', () => {
   const { root } = host()
   commit(root, { [changeFile('specs/greeting/notes.md')]: 'a\nb' })
   const entry = (untestable, exercisedBy = null) => ({ mechanism: 'm', path: 'p', exercisedBy, untestable })
@@ -962,8 +962,19 @@ test('c4: a path nothing exercised fails, unless a file in scope records why no 
   assert.deepEqual(check(cite(`./${changeFile('tasks.md')}`, 1)).errors, [], 'a path is compared relative to <root>')
   assert.deepEqual(check(cite(changeFile('specs/greeting/notes.md'), 2)).errors, [], 'a final line with no newline is a line')
   assert.deepEqual(check(cite(changeFile('specs/greeting/notes.md'), 3)).errors, ['$.exercised[0].untestable.where.line: adf/changes/add-x/specs/greeting/notes.md has 2 line(s), not 3'])
+  assert.deepEqual(check(cite(changeFile('tasks.md'), 2)).errors, ['$.exercised[0].untestable.where.line: adf/changes/add-x/tasks.md has 1 line(s), not 2'], 'a final newline ends the last line')
+  assert.deepEqual(check(cite(join(root, changeFile('plan.md')), 1)).errors, ['$.exercised[0].untestable.where.file: an absolute path is refused; give it relative to the root, as adf/changes/add-x/plan.md'])
+  assert.deepEqual(c4Check(c4Reply({ exercised: [cite(changeFile('plan.md'), 1)] }), c4Ctx(root, { scope: undefined })).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/plan.md is not a file of the Files in scope'], 'a context with no scope lists no file')
   assert.deepEqual(check(cite(changeFile('proposal.md'), 1)).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/proposal.md is not a file of the Files in scope'])
   assert.deepEqual(check(cite(changeFile('design.md'), 1)).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/design.md is not a file of the Files in scope'], 'a listed file that is absent')
+  const uncommitted = (file) => `$.exercised[0].untestable.where.file: ${file} has uncommitted changes; commit it, run verify.mjs run and dispatch verify c4 again`
+  const reason = { [changeFile('design.md')]: '# Design\n\nNo test can drive the board.\n', [changeFile('plan.md')]: `${PLAN}\nThe retry needs a live board.\n` }
+  for (const [file, text] of Object.entries(reason)) write(root, file, text)
+  assert.deepEqual(check(cite(changeFile('design.md'), 3)).errors, [uncommitted(changeFile('design.md'))], 'an untracked file')
+  assert.deepEqual(check(cite(changeFile('plan.md'), 1)).errors, [uncommitted(changeFile('plan.md'))], 'a modified tracked file')
+  commit(root, reason, 'docs(adf): the reason no test can')
+  assert.deepEqual(check(cite(changeFile('design.md'), 3)).errors, [])
+  assert.deepEqual(check(cite(changeFile('plan.md'), 1)).errors, [])
   const developer = `.superpowers/sdd/${CHANGE}/verify/developer.txt`
   assert.deepEqual(check(cite(developer, 1)).errors, [`$.exercised[0].untestable.where.file: ${developer} is not a file of the Files in scope`], 'no developer section yet')
   writeDeveloper(root, { change: CHANGE, text: 'The board was not at hand.', verdict: 'warn' })

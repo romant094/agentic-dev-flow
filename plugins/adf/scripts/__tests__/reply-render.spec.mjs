@@ -68,6 +68,8 @@ test('c4Lines renders what exercised a path, a recorded reason, or no reason as 
     { mechanism: 'm', path: 'c', exercisedBy: null }
   ]
   assert.deepEqual(c4Lines({ ...REPLIES['verify-c4'], exercised }).exercised, ['m, a: exercised by a.spec', 'm, b: not exercised: needs a board (adf/changes/c/plan.md:3) (warning)', 'm, c: not exercised, no recorded reason (failure)'])
+  const dotted = { ...exercised[1], untestable: { reason: 'needs a board', where: { file: './adf/changes/c/plan.md', line: 3 } } }
+  assert.deepEqual(c4Lines({ ...REPLIES['verify-c4'], exercised: [dotted] }).exercised, ['m, b: not exercised: needs a board (adf/changes/c/plan.md:3) (warning)'], 'the path relative to the root')
 })
 
 test('reply.mjs render prints the Markdown of a reply file, with its computed result when --change names its log', () => {

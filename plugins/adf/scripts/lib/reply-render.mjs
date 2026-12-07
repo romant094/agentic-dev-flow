@@ -10,6 +10,7 @@
 //
 // `c4Lines` and `c8Lines` give the lists the verify record renders under its labelled fields
 // (lib/verify.mjs assemble), so the record and this text say the same.
+import { posix } from 'node:path'
 import { parseName } from './dispatch.mjs'
 
 export class RenderError extends Error {}
@@ -116,11 +117,13 @@ function ingestLines(reply) {
 // ---------------------------------------------------------------- verify
 
 // What one `exercised` entry records: what exercised its path, the cited reason no test can (a
-// warning), or no reason (a failure). A reply written before `untestable` reads as no reason.
+// warning), or no reason (a failure). A reply written before `untestable` reads as no reason. An
+// accepted citation is relative (the checker refuses an absolute one), so its normal form is the
+// path relative to <root>.
 const exercisedText = (e) => {
   if (e.exercisedBy !== null) return `exercised by ${e.exercisedBy}`
   if (!e.untestable) return 'not exercised, no recorded reason (failure)'
-  return `not exercised: ${e.untestable.reason} (${at(e.untestable.where.file, e.untestable.where.line)}) (warning)`
+  return `not exercised: ${e.untestable.reason} (${at(posix.normalize(e.untestable.where.file), e.untestable.where.line)}) (warning)`
 }
 
 // The lists the c4 section renders: { findings, proseEdits, removalAccounting, exercised }.

@@ -28,6 +28,7 @@ holds it, and whether the old path is still reachable. `exercised` gives one ent
 new mechanism, with what exercised it, or null when nothing did. Each entry gives `untestable`,
 null for a path something exercised. For a path nothing exercised, it gives the reason no test can
 cover it and the `where` of the line that records it (a file of the Files in scope, by its path
-relative to `<root>`, and a line number). It gives null when no file records one. "By reading" is
-no reason. When the files in scope name `developer.txt`, the checks run with the developer it
-records are recorded runs: a path one of them exercised names that check.
+relative to `<root>`, and a line number). It cites a committed file: a file with uncommitted
+changes is refused. It gives null when no file records one. "By reading" is no reason. When the
+files in scope name `developer.txt`, the checks run with the developer it records are recorded
+runs: a path one of them exercised names that check.

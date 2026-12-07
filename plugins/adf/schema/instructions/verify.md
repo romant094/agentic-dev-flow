@@ -218,7 +218,8 @@ reason (`exercisedBy: null`, `untestable: null`); it warns on a `doc-drift`, a
 an edit with no stated reason, and on a path nothing exercised whose reply cites the line that
 records why no test can cover it; it passes otherwise. `untestable` cites a line of a file of the
 prompt's Files in scope, by its path relative to `<root>`. A reason on an exercised path, or a
-citation outside those files or past the file's end, is a refused reply. The record renders the
+citation outside those files, past the file's end, by an absolute path or of a file with
+uncommitted changes, is a refused reply. The record renders the
 section from the reply: the case, the findings, the hand-edited capability prose with each edit's
 position and reason, and the removal accounting, or `N/A: no REMOVED or RENAMED requirement`;
 under `## Exercised and not exercised`, each entry of `exercised` as its mechanism, its path and
@@ -227,8 +228,9 @@ what exercised it, `not exercised: <reason> (<file>:<line>) (warning)`, or
 
 A path nothing exercised with no recorded reason has four remedies: an apply round whose task
 adds the test (`plan.mjs reopen`); a check run with the developer (`verify.mjs developer`), which
-makes `verify c4` run again; the developer's reason written in `design.md`, then `verify c4`
-again; or a ruling on `c4`.
+makes `verify c4` run again; the developer's reason written in `design.md` and committed, then
+`verify.mjs run` (the session stays: the commit is under the change's own directory) and
+`verify c4` again; or a ruling on `c4`.
 
 **`verify c8`: stale skills.**
 

@@ -17,7 +17,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Changed
 
-- `verify c4` fails a path of a new mechanism that nothing exercised, unless the reply cites a line of the change's files that records why no test can cover it; with that line it warns. The plan instruction asks a step checked by reading to state that reason on its line.
+- `verify c4` fails a path of a new mechanism that nothing exercised, unless the reply cites a committed line of the change's files that records why no test can cover it; with that line it warns. The plan instruction asks a step checked by reading to state that reason on its line.
 - `adf-jira` 0.7.0: `task`, `epic` and `sync-debt` set the priority and the assignee at creation by the rules in `conventions.md`. The estimate stays the developer's.
 - `adf-jira` 0.7.0: `sync-debt` groups the debt as much as possible. An entry joins a group or a candidate while its issue is in the initial status, an issue written by hand included. The script owns one block of the description and keeps the rest. A new group carries a priority, a justification line and `Relates` links to the keys its entries name. The debt epic comes from `conventions.md` as `--epic`; `config.debtEpic` stays accepted.
 - `adf-jira` 0.7.0: `worklog` reads `conventions.md` first; `local.md` may override a team rule.

@@ -10,8 +10,9 @@
 //               `proseEdits` and `removalAccounting` must answer each listed entry exactly once,
 //               and its `case` must be the one the change's files give. An `exercised` entry
 //               nothing exercised may cite, as `untestable`, the line that records why no test
-//               can cover its path: a file of the prompt's Files in scope (c4Scope), by its path
-//               relative to <root>, and a line of it. A path something exercised cites none.
+//               can cover its path: a committed file of the prompt's Files in scope (c4Scope), by
+//               its path relative to <root>, and a line of it. A path something exercised cites
+//               none.
 //               fail: a finding of a FAIL_KIND, an edit at or below `## Requirements`, a removal
 //               with no Code Disposition, one the code contradicts, one whose old path is still
 //               reachable, or a path of a new mechanism nothing exercised whose reply cites no
@@ -168,20 +169,28 @@ const under = (dir, path) => {
 // The lines of a file; a final newline ends the last line.
 const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
 
-// The errors of the `untestable` citations of `exercised`. A path is compared relative to <root>,
-// so `./a.md` is `a.md`; it must be an existing file that is an entry of the Files in scope or lies
-// under one (specs/), and the line must be within it. `scope` is read only for a citation.
-function untestableErrors(exercised, { root, scope }) {
+// The errors of the `untestable` citations of `exercised`. A path is given relative to <root>, so
+// the committed record names no host path, and is compared in its normal form (`./a.md` is
+// `a.md`). It must be an existing, committed file that is an entry of the Files in scope or lies
+// under one (specs/), and the line must be within it. A context with no scope lists no file.
+function untestableErrors(exercised, { root, scope = [] }) {
   const errors = []
+  const listed = scope.map((entry) => relative(root, entry))
   exercised.forEach((e, i) => {
     if (!e.untestable) return
     const path = `$.exercised[${i}].untestable`
     if (e.exercisedBy !== null) return errors.push(`${path}: ${e.path} was exercised, so it records no reason`)
     const { file, line } = e.untestable.where
     const abs = resolve(root, file)
-    const rel = relative(root, abs)
-    const inScope = scope.map((entry) => relative(root, entry)).some((entry) => rel === entry || under(entry, rel))
+    if (isAbsolute(file)) return errors.push(`${path}.where.file: an absolute path is refused; give it relative to the root, as ${rel(root, abs)}`)
+    const cited = relative(root, abs)
+    const inScope = listed.some((entry) => cited === entry || under(entry, cited))
     if (!inScope || !attempt(() => statSync(abs).isFile())) return errors.push(`${path}.where.file: ${file} is not a file of the Files in scope`)
+    // The record cites committed text: an untracked or modified file is not a record yet. A file
+    // git ignores (developer.txt, under .superpowers/) has nothing to commit.
+    if (rawGit(root, 'status', '--porcelain', '--untracked-files=all', '--', cited).trim()) {
+      return errors.push(`${path}.where.file: ${file} has uncommitted changes; commit it, run verify.mjs run and dispatch verify c4 again`)
+    }
     const lines = lineCount(readFileSync(abs, 'utf8'))
     if (line > lines) errors.push(`${path}.where.line: ${file} has ${lines} line(s), not ${line}`)
   })
