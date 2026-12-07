@@ -243,9 +243,20 @@ export const CORE_COMMIT_SCRIPTS = {
     return [change ? `${FLOW_ROOT}/changes/${change}` : `${FLOW_ROOT}/changes`]
   },
   // verify.mjs assemble --change <name> --commit: the record; verify.mjs skill-edit: the
-  // host's skills, the only paths it commits.
-  'verify.mjs': (args) => {
+  // host's skills, the only paths it commits. verify.mjs doc-edit: the files verify/c4.diff
+  // changes; the lines it adds are checked from the diff, since it applies them after this
+  // hook runs.
+  'verify.mjs': (args, dir) => {
     const change = optionValues(args, '--change')[0]
+    if (args[0] === 'doc-edit' && change) {
+      const root = resolve(dir, optionValues(args, '--root')[0] ?? '.')
+      const diffFile = join(root, '.superpowers', 'sdd', change, 'verify', 'c4.diff')
+      try {
+        return { root, paths: diffTargets(readFileSync(diffFile, 'utf8')), diffFile }
+      } catch {
+        return null
+      }
+    }
     if (args[0] === 'assemble' && args.includes('--commit') && change) return [`${FLOW_ROOT}/changes/${change}/verify.md`]
     if (args[0] === 'skill-edit') return ['.claude/skills']
     return null
@@ -317,10 +328,11 @@ function coreCommit(words, dir) {
   const paths = Array.isArray(found) ? found : found?.paths
   if (!paths?.length) return null
   const root = found.root ?? resolve(dir, optionValues(call.args, '--root')[0] ?? '.')
-  // verify.mjs skill-edit --diff-file <f> applies the diff after this hook runs: the text it
-  // adds is in the diff, not yet in the files.
-  const diffFile = call.script === 'verify.mjs' && call.args[0] === 'skill-edit' ? optionValues(call.args, '--diff-file')[0] : undefined
-  return { dir: root, paths: paths.map((p) => (isAbsolute(p) ? relative(root, p) : p)), ...(diffFile ? { diffFile: resolve(dir, diffFile) } : {}) }
+  // verify.mjs skill-edit --diff-file <f> and verify.mjs doc-edit apply a diff after this hook
+  // runs: the text it adds is in the diff, not yet in the files.
+  const skillDiff = call.script === 'verify.mjs' && call.args[0] === 'skill-edit' ? optionValues(call.args, '--diff-file')[0] : undefined
+  const diffFile = found.diffFile ?? (skillDiff ? resolve(dir, skillDiff) : undefined)
+  return { dir: root, paths: paths.map((p) => (isAbsolute(p) ? relative(root, p) : p)), ...(diffFile ? { diffFile } : {}) }
 }
 
 // The commits a Bash command line makes: where each runs, and whether it takes more than the
@@ -398,6 +410,16 @@ export function scanFiles(root, files, config) {
     for (const { line, text: lineText } of findForeign(text)) findings.push({ path, line, text: lineText })
   }
   return findings
+}
+
+// The unique, normalised paths of the `+++` lines of a unified diff; /dev/null is skipped.
+export function diffTargets(text) {
+  const paths = new Set()
+  for (const row of text.split(/\r?\n/)) {
+    const target = /^\+\+\+ (?:b\/)?(.+?)\s*$/.exec(row)
+    if (target && target[1] !== '/dev/null') paths.add(normalizePath(target[1]))
+  }
+  return [...paths]
 }
 
 // Findings for the lines a unified diff adds, by the path and line number they will have. A

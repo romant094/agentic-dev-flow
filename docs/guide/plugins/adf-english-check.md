@@ -85,6 +85,7 @@ Some core scripts run `git commit` themselves, out of the command line's sight. 
 | `propose.mjs commit [--change <name>]` | always | `adf/changes/<name>/`; without `--change`, every change directory |
 | `verify.mjs assemble --change <name> --commit` | with `--commit` | `adf/changes/<name>/verify.md` |
 | `verify.mjs skill-edit ...` | always | `.claude/skills/`, in scope only when the registry includes it; with `--diff-file`, also the lines the diff adds, which are not in the files yet |
+| `verify.mjs doc-edit --change <name> ...` | always | the files that `.superpowers/sdd/<name>/verify/c4.diff` changes, and the lines the diff adds, which are not in the files yet |
 | `suite.mjs run --change <name> --record --commit` | with `--commit` | `adf/changes/<name>/.apply-test-record.md` |
 | `suite.mjs set --command <c> --commit` | with `--commit` | `adf/settings.json` |
 | `settings.mjs set --key <k> --value <json> --commit` | with `--commit` | `adf/settings.json` |
