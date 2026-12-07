@@ -80,15 +80,17 @@ scheduling reads. Wave 2 holds a group that depends on a wave-1 group; the graph
 tiers, and the script refuses a third. A plan whose tasks do not partition MUST state that it is
 a single group and name the shared files that make it one: pass every task as one group.
 
-**Resolve what the plan names, before the plan is done.** The `plan-symbols` gate resolves every
-symbol, file and path named in a task's `**Files:**` and `**Interfaces:**` blocks against the
-tree — run, not reasoned about: greps written from reasoning stopped three of seven tasks of one
-change on a baseline the plan got wrong. A `**Files:**` bullet starts with one of the verbs
-`Create:`, `Modify:`, `Test:`, `Move:`, `Delete:`, `Revert:`, or reads `<Verb>: none` for a task
-that touches no file under that verb; such a bullet is a no-op, and `Revert: commits …` names no
-path. Every file a task touches is named by its own backticked path; a prose reference such as
-"the same files for X" names nothing, and verify reports those files as outside the plan. The
-gate never checks `Produces:`, which excuses a later task's `Consumes:`.
+**Resolve what the plan names, before the plan is done.** The `plan-symbols` gate resolves each
+path and line range of a task's `**Files:**` bullets and each `Consumes:` symbol of its
+`**Interfaces:**`, in the worktree and at the fork point of the change's base, and each identifier
+a `Modify:` bullet names in its file — run, not reasoned about: greps written from reasoning
+stopped three of seven tasks of one change on a baseline the plan got wrong. A `**Files:**`
+bullet starts with one of the verbs `Create:`, `Modify:`, `Test:`, `Move:`, `Delete:`,
+`Revert:`, or reads `<Verb>: none` for a task that touches no file under that verb; such a bullet
+is a no-op, and `Revert: commits …` names no path. Every file a task touches is named by its own
+backticked path; a prose reference such as "the same files for X" names nothing, and verify
+reports those files as outside the plan. The gate never checks `Produces:`, which excuses a later
+task's `Consumes:`.
 
 The script does not replace three duties a script cannot do: read each helper a task's code will
 call, so its contract is the one the plan assumes; check every name in `**Interfaces:**` against
@@ -111,6 +113,15 @@ each other and lose the parallel run, or collide at merge.
 payload it previously accepted lists among its files the callers that construct those payloads,
 and its review confirms that sweep. A narrowing whose callers are another task's is a break
 shipped in two halves. Widening a contract does not trigger this — no existing caller breaks.
+
+**A step edits content the base holds.** A `Modify:` bullet names in backticks the existing
+content its step edits, such as a function or a key, for example
+``- Modify: `src/a.ts` (`parseDate`)``; a name the task adds goes in its `**Interfaces:**`.
+`plan-symbols` warns (`content-missing`) on a named identifier its file lacks, and refuses
+(`not-at-base`) a path, a symbol or an identifier that is in the worktree but not at the fork
+point of the change's base: another branch or merge request brings it. A step that needs such
+work cannot run. Stop and tell the developer, who merges that work into the base first, or starts
+the change from that branch (`workspace.mjs` base `current`).
 
 **Risk reconciliation — required before `plan.md` is done.** When `design.md` lists risks, the
 plan's `## Risk Reconciliation` section gives every risk id one line: `R1 → Task 3`, or

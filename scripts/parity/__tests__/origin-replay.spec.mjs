@@ -60,6 +60,14 @@ test('classify: mode, flag, what, evidence and a named injected step narrow a ru
   assert.equal(classify({ key: 'driver:propose', what: 'suggest proposes', evidence: { detail: 'step 5' } }, record, r).rule, 'what')
 })
 
+// #75: the port refuses a plan whose paths or symbols only the origin change's worktree held.
+test('classify: a plan-symbols gate refused only for not-at-base is an older origin', () => {
+  const gate = (kinds) => classify({ area: 'gates', key: 'gate:plan-symbols', evidence: { step: 3, kinds } }, { steps: [] }, RULES)
+  const only = gate(['not-at-base'])
+  assert.deepEqual([only.rule, only.class], ['plan-symbols-not-at-base', 'older-origin'])
+  assert.notEqual(gate(['not-at-base', 'path-missing']).rule, 'plan-symbols-not-at-base')
+})
+
 test('classify: an explained difference carries the lessons row it cites; a citation to no row is a defect', () => {
   const root = lessonsRoot()
   const good = rules([{ id: 'x', match: { key: '^spec-format:' }, class: 'explained', cite: { file: 'docs/lessons/x.md', phrase: 'the port does it  twice' } }])

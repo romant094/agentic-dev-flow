@@ -235,6 +235,15 @@
       "why": "The plan-lint refusal of the origin's tasks outside every group (D8); see rule unassigned-tasks."
     },
     {
+      "id": "plan-symbols-not-at-base",
+      "match": {
+        "key": "^gate:plan-symbols$",
+        "evidence": "\"kinds\":\\[\"not-at-base\"\\]"
+      },
+      "class": "older-origin",
+      "why": "The origin plan names a path or symbol that its change's worktree held but the fork point of its base did not; the port refuses it since iteration 30 (#75)."
+    },
+    {
       "id": "flow-debt-renamed",
       "match": {
         "key": "^ledger-renamed:resolve:as$"
