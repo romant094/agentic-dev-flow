@@ -405,3 +405,127 @@ The developer was not available. The calls below are the designer's.
    this record, and the `## Result` section of this record.
 
 Every step ends with `npm test` green.
+
+## Result
+
+Built on the branch `fix/30-extra-rounds`. Nothing is released.
+
+### What each defect became
+
+- **#32 and #11, the level models.** `levelModels` in `adf/settings.json` maps each capability
+  level to a model, per runtime. `settings.mjs models` reads and records the member of the runtime
+  that runs it, and `/adf:init` asks for it. The dispatch scripts print `model` next to the agent
+  when the map gives one, and the runtime pages pass it to the dispatch tool. A level with no entry
+  runs on the runtime's choice. A settings file that fails its schema refuses the step that reads
+  it and writes no input. Commits `ca78778`, `e68d286`, and `74c1c1c` and `53abc99` from the final
+  fix wave.
+- **#69, the acceptance list.** The plan writes **Behaviour and acceptance** as a list, and
+  plan-lint warns (`acceptance-list`) on an open task with no item line. A task review answers each
+  item with the test that exercises it or null, and a script checks each named test in the dispatch
+  worktree. A null is a finding: `important` in a test-first task, `minor` in another. A re-review
+  addresses an acceptance finding only with a test. Commits `6186c4e`, `6b47534`, and `74c1c1c`
+  from the final fix wave.
+- **#70, the defect class.** A fix of a review's open `F<n>` states its defect class, the search
+  and every instance, and a script checks each instance against the fix's commits and the files in
+  scope. A `left` instance is a concern. The re-review gets the classes, repeats the search and
+  answers `not-addressed` with each place the fix missed; the next fix sees them. The fix task of
+  a verify-`FAIL` round carries `**Defect class:**`. A review-stage fix states the class of its
+  finding and fixes its instances in its one commit. The final fix wave reads an instance's file
+  as git names it at apply too, and gives the defect-class rules only to a fix whose Open findings
+  field holds an `F<n>`. Commits `0700998`, `2121c33`, `47cb833`, `c811a49`, `1c38e8a`.
+- **#75, the fork point.** The `plan-symbols` gate reads the fork point of the change's base at
+  both phases. A path, a `Consumes` symbol or a `Modify:` identifier that is in the worktree but
+  not at the fork point, and that the change did not make, is `not-at-base`. At propose, a
+  `Modify:` identifier must be in its file (`content-missing`, a warning). The apply preflight's
+  refusal says that an untracked file or a local edit is no plan error. Commits `0412614`,
+  `baa0a25`, `4656892`, `ca66c0d`.
+
+### Checks run
+
+`npm test` runs the unit tests, `check-lessons`, `check-release` and `check-guide`. All pass, with
+the 5 expected skips, after each step and after the final fix wave. Each part of `apply.md` stays
+under 16 KB; the `dispatch` part is 16135 bytes, no larger than before the iteration. The diff
+against `main` holds no host path, no usage project name and no model name.
+
+### Decided during the build
+
+The plan's rulings that changed or settled the design's text:
+
+- Ruling 2: `quick`, `scope`, `land` and `retro` read the map from the main checkout,
+  `dispatch.mjs` from its `--root`; a settings file that fails its schema refuses the step.
+- Ruling 3: `settings.mjs models` prints `models: {}` for a runtime with no member, and has no
+  `--commit`.
+- Ruling 4: the settings refuse `inherit` in the `claude-code` member, since its Agent tool takes
+  an alias only.
+- Ruling 5: `acceptanceItems` returns `{ items, listed }`; an unindented line after the first item
+  continues it; an empty field gives no item, and the reply answers `acceptance: []`.
+- Ruling 6: the check reads tests through `readTest`, in the dispatch worktree; a `test.file` that
+  is absolute or leaves the worktree is refused. `acceptanceContext` serves the reply and the
+  parity replay.
+- Ruling 7: an acceptance finding's id follows the reply's own findings; its title is `No test
+  exercises acceptance item <n>`, and its file falls back to `plan.md`.
+- Ruling 8: a `fixed` instance counts as in the commit when the commit touches its file or a test
+  of it, at apply and at the review stage.
+- Ruling 9: `classes` answers the open `F<n>` ids only and is required only when there is one; a
+  ruled-fix `U<n>` has no class.
+- Ruling 10: the re-review's `Defect classes` come from the last valid event of the round's `fix`.
+- Ruling 11: the `**Defect class:**` field is the class after the label, then one `- ` item per
+  backticked `path:line`.
+- Ruling 12: the gate's readers are `baseRead` and `baseGrep`; a `Consumes` symbol with no path
+  has no path exemption.
+- Ruling 13: `content-missing` reads the identifier heads after a `Modify:` bullet's paths; a
+  bullet with several paths passes when any file holds the word.
+- Ruling 14: the gate exits 1 only on a finding that is not a warning.
+- Ruling 15: the replay gets one rule, for a `not-at-base` refusal, since a `content-missing`
+  warning leaves the gate `ok`. A replayed `ai-fix` takes its failure mode as its class. An
+  injected clean task review answers each item with `test: null`. The v1 converter adds
+  `acceptance: []`.
+
+Rulings 1, 16 and 17 changed nothing in the design: the parameter order of `dispatchAgent`, the
+size of the `dispatch` part, and the test helpers.
+
+Rulings made during the build:
+
+- The controller, 2026-12-08: `acceptance-list` is a warning, not an error, so a plan in flight
+  is never refused at its next preflight.
+- The controller, 2026-12-08: `content-missing` is a warning, since the identifier shape is a
+  heuristic.
+- R (Task 7): a review-stage fix commit touches its finding's own file or a test of it; the files
+  of its fixed instances do not replace it.
+- R (Task 8): at apply, a symbol or an identifier is exempt when a worktree file that holds it is
+  exempt (the holder-file exemption). The directory rule, a path under a directory the change made
+  or a done task names, applies to Files paths only, not to a `Consumes` path.
+- The final review: a reply composed under the prompt of an earlier version and recorded after the
+  update is refused once for a missing field, and the retry answers it. This is accepted.
+- The final review: an instance's file is read as git names it at apply, as at the review stage:
+  `./` dropped, a path outside the worktree refused, and existence checked for a `left` instance
+  only, so a commit may delete a `fixed` one. A fix with no accepted review of its subject, such
+  as a merge resolver, gets no defect-class rules, and a reply of it that carries `classes` is
+  refused.
+
+Named, not fixed:
+
+- The parity replay's `addedTest` reads only a new test file. A test-first origin task that adds
+  to an existing spec gets `test: null`, an `important` finding and a false replay difference. The
+  parity replay is not a release step.
+- An untracked or ignored file that a Files bullet other than `Create` names is `not-at-base` at
+  both phases.
+- `holds()` exempts the directory path of a done task, but not a file under it.
+- A change with no base is refused at propose, as at apply.
+- A reply composed under the prompt of an earlier version and recorded after the update is refused
+  once for a missing `acceptance`, `classes`, or `defectClass` and `instances`. The retry uses the
+  new prompt.
+
+Deferred:
+
+- No test pins the old settings file read with no `levelModels`, or a set of another key that does
+  not write it. `DEFAULTS.levelModels` is one shared object.
+- The `land` and `scope` specs do not assert that the Codex fields are non-empty; the read-or-refuse
+  block of the settings is written four times.
+- No test of `plan.mjs reopen` with a list field that gives no warning.
+- The tests for the extras of the apply fix check; the next fix's classes are not checked against
+  the missed places.
+- No test covers the replay's `missing` branch; `replay-drive.mjs` records no hint for the injected
+  `ai-fix` fields.
+- The parity tool `origin-plan-symbols.mjs`, which the suite does not run, builds its fixture
+  under the old changes directory, from before iteration 25.

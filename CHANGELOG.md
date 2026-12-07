@@ -23,6 +23,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 ### Changed
 
 - The plan writes **Behaviour and acceptance** as a list, one checkable behaviour per item. `plan-lint` warns (`acceptance-list`) on an open task whose field is not a list, and `plan.mjs reopen` shows the warning.
+- A reply composed under the prompt of an earlier version and recorded after the update is refused once for a missing `acceptance`, `classes`, or `defectClass` and `instances`. The retry uses the new prompt.
 - `verify c4` fails a path of a new mechanism that nothing exercised, unless the reply cites a committed line of the change's files that records why no test can cover it; with that line it warns. The plan instruction asks a step checked by reading to state that reason on its line.
 - `adf-jira` 0.7.0: `task`, `epic` and `sync-debt` set the priority and the assignee at creation by the rules in `conventions.md`. The estimate stays the developer's.
 - `adf-jira` 0.7.0: `sync-debt` groups the debt as much as possible. An entry joins a group or a candidate while its issue is in the initial status, an issue written by hand included. The script owns one block of the description and keeps the rest. A new group carries a priority, a justification line and `Relates` links to the keys its entries name. The debt epic comes from `conventions.md` as `--epic`; `config.debtEpic` stays accepted.
