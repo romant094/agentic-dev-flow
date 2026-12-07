@@ -22,7 +22,7 @@ function host({ config = { baseUrl: 'https://jira.example.com', allowlist: ['PRO
   writeFileSync(join(root, '.claude', 'adf-extensions.json'), JSON.stringify({ contract: '1.7', extensions: [{ plugin: 'adf-jira@agentic-dev-flow', config }] }))
   writeFileSync(
     join(root, '.claude', 'jira', 'profile', 'discovered.json'),
-    JSON.stringify({ discoveredAt: DISCOVERED_AT, instance: {}, project: { key: 'PROJ' }, issueTypes: [], fieldMap: {}, workflow: WORKFLOW, unsampledStatuses: [], permissions: {} })
+    JSON.stringify({ discoveredAt: DISCOVERED_AT, instance: {}, project: { key: 'PROJ' }, issueTypes: [], linkTypes: [{ id: '1', name: 'Relates', inward: 'relates to', outward: 'relates to' }], fieldMap: {}, workflow: WORKFLOW, unsampledStatuses: [], permissions: {} })
   )
   return root
 }
@@ -92,6 +92,18 @@ describe('apply-plan.mjs', () => {
     plan.rows[0].steps[1].fields.assignee.name = 'someone.else'
     writeFileSync(path, JSON.stringify(plan))
     await assert.rejects(applyPlan([path, '--confirm'], d), /rows changed since its summary was printed.*apply-plan\.mjs .*plan\.json without --confirm/)
+    assert.equal(jira.calls.length, 0)
+  })
+
+  it('apply-plan refuses a plan with an unknown link type before rendering and records no digest', async () => {
+    const root = host()
+    const jira = fakeJira({ issues: { 'PROJ-1': issue('PROJ-1', { status: 'In Progress' }) } })
+    const linkRow = { key: 'PROJ-1', summary: 'S', steps: [{ link: { type: { name: 'Duplicate' }, inwardIssue: 'PROJ-1', outwardIssue: 'PROJ-2' } }], state: 'pending' }
+    const path = planFile(root, [linkRow], { operation: 'link' })
+    const { lines, deps: d } = deps(root, { fetch: jira.fetch })
+    await assert.rejects(applyPlan([path], d), /Plan rejected: link type/)
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).digest, undefined)
+    assert.deepEqual(lines.out, [])
     assert.equal(jira.calls.length, 0)
   })
 

@@ -5,7 +5,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isIgnored } from './profile.mjs'
 
-export const OPERATIONS = ['transition', 'edit', 'create', 'worklog', 'comment']
+export const OPERATIONS = ['transition', 'edit', 'create', 'worklog', 'comment', 'link', 'version']
+// In a link step, the issue a create step of the same row makes: the row's project.
+export const NEW_KEY = '(new)'
 export const STATES = ['pending', 'done', 'failed', 'skipped-drift']
 export const PLANS_ROOT = join('.adf', 'jira')
 // The skills that write a plan; each has its own directory under PLANS_ROOT.
@@ -44,6 +46,7 @@ export function assertAllowlist(plan) {
     for (const step of row.steps) {
       if (step.link === undefined) continue
       for (const key of [step.link.inwardIssue, step.link.outwardIssue]) {
+        if (key === NEW_KEY) continue
         if (!plan.allowlist.includes(projectOf(key))) offenders.add(key)
       }
     }
