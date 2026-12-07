@@ -1065,6 +1065,60 @@ test('c8: an accepted reply joins its patches into c8.diff, which skill-edit app
   assert.equal(existsSync(join(root, recorded.result.diff)), false, 'nothing CONFIRMED: no c8.diff')
 })
 
+// The patch that gives a committed file the text `text`, taken from the tree and then undone.
+function editPatch(root, file, text) {
+  write(root, file, text)
+  const patch = `${git(root, 'diff', '--', file)}\n`
+  git(root, 'checkout', '--', file)
+  return patch
+}
+
+// A host whose range commits lib/a.mjs with a comment that says "once", then the test record
+// naming that commit, with a passing suite command: `drift` is a doc-drift finding whose `patch`
+// makes the comment say "twice".
+function docHost() {
+  const { root } = host({ record: false, outsidePlan: ['adf/settings.json'] })
+  writeCommand(root, 'node -e "console.log(\'# tests 1\'); console.log(\'# pass 1\')"')
+  git(root, 'add', '.')
+  git(root, 'commit', '-q', '-m', 'planning')
+  commit(root, { 'lib/a.mjs': '// greets once\nexport const a = 1\n' })
+  commit(root, { [changeFile('.apply-test-record.md')]: `**Commit:** \`${git(root, 'rev-parse', 'HEAD')}\`\n\n# tests 1\n` }, 'record')
+  const patch = editPatch(root, 'lib/a.mjs', '// greets twice\nexport const a = 1\n')
+  const drift = { kind: 'doc-drift', where: [{ file: 'lib/a.mjs', line: 1 }, { file: changeFile('specs/greeting/spec.md'), line: 2 }], text: 'the comment says once', patch }
+  return { root, patch, drift }
+}
+
+test('c4: a doc-drift patch edits only files of its finding, outside adf/ and .claude/skills/ but for the change\'s design.md, and applies alone and joined', () => {
+  const { root, patch, drift } = docHost()
+  commit(root, { [changeFile('design.md')]: '# Design\n\nIt greets once.\n', 'adf/changes/other/design.md': '# Design\n\nIt waves once.\n' }, 'designs')
+  const own = editPatch(root, changeFile('design.md'), '# Design\n\nIt greets twice.\n')
+  const other = editPatch(root, 'adf/changes/other/design.md', '# Design\n\nIt waves twice.\n')
+  const side = drift.where[1]
+  const check = (...findings) => c4Check(c4Reply({ findings }), c4Ctx(root))
+  assert.deepEqual(check({ ...CONTRADICTION, patch }).errors, ['$.findings[0].patch: only a doc-drift finding carries a patch'])
+  assert.deepEqual(check({ ...drift, where: [{ file: 'docs/a.md', line: 1 }, side] }).errors, ["$.findings[0].patch: it edits lib/a.mjs, a file the finding's where does not name"])
+  assert.match(check({ ...drift, where: [{ file: 'adf/changes/other/design.md', line: 3 }, side], patch: other }).errors.join('\n'), /it edits adf\/changes\/other\/design\.md, under adf\/ or \.claude\/skills\//)
+  assert.deepEqual(check({ ...drift, where: [{ file: changeFile('design.md'), line: 3 }, side], patch: own }).errors, [], "the change's own design.md takes a doc edit")
+  assert.deepEqual(check({ ...drift, where: [{ file: './lib/a.mjs', line: 1 }, side] }).errors, [], 'a path is compared relative to <root>')
+  assert.match(check({ ...drift, patch: patch.replace('once', 'thrice') }).errors[0], /^\$\.findings\[0\]\.patch: git apply --check refuses it in /)
+  assert.match(check(drift, drift).errors.join('\n'), /the doc-drift patches do not apply together/)
+  const fixed = check(drift).result
+  assert.deepEqual([fixed.verdict, fixed.fix, fixed.warn], ['pass', ['doc-drift at lib/a.mjs:1, adf/changes/add-x/specs/greeting/spec.md:2'], []])
+  assert.match(fixed.summary, /^doc edits: doc-drift at lib\/a\.mjs:1/)
+  assert.equal(check(DRIFT).result.verdict, 'warn', 'a drift with no patch still warns')
+})
+
+test('c4: an accepted reply joins its doc patches into c4.diff, and a reply with none removes it', () => {
+  const { root, patch, drift } = docHost()
+  runChecks(root, { change: CHANGE, env: {} })
+  const recorded = judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }))
+  assert.equal(recorded.valid, true)
+  assert.equal(recorded.result.diff, `.superpowers/sdd/${CHANGE}/verify/c4.diff`)
+  assert.equal(readFileSync(join(root, recorded.result.diff), 'utf8'), patch)
+  assert.equal(judge(root, CHANGE, 'c4', c4Reply()).result.diff, null)
+  assert.equal(existsSync(join(root, recorded.result.diff)), false, 'no doc patch: no c4.diff')
+})
+
 test('a verify reply goes through dispatch.mjs reply: one retry, then stop; a new session starts the count again', () => {
   const { root } = host()
   runChecks(root, { change: CHANGE, env: { CLAUDE_CODE_SESSION_ID: 's1' } })

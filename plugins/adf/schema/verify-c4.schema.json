@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "adf/verify-c4.schema.json",
   "title": "ADF verify c4 reply",
-  "description": "Verify section c4, the coherence of the design, the delta specs and the implementation: the findings by kind, the prose edits to capability specs, the accounting for each REMOVED or RENAMED requirement, and what exercised each new mechanism. The script cross-checks proseEdits and removalAccounting against its own lists and computes the verdict; exercisedBy null fails unless untestable cites the line of a file in scope that records why no test can; then it warns.",
+  "description": "Verify section c4, the coherence of the design, the delta specs and the implementation: the findings by kind, the prose edits to capability specs, the accounting for each REMOVED or RENAMED requirement, and what exercised each new mechanism. The script cross-checks proseEdits and removalAccounting against its own lists and computes the verdict; exercisedBy null fails unless untestable cites the line of a file in scope that records why no test can; then it warns. A doc-drift finding may carry patch, the fix of its stale side, which the script checks with `git apply --check` and verify.mjs doc-edit applies before the record.",
   "type": "object",
   "additionalProperties": false,
   "required": ["role", "case", "findings", "proseEdits", "removalAccounting", "exercised", "summary"],
@@ -42,7 +42,8 @@
               }
             }
           },
-          "text": { "type": "string", "minLength": 1 }
+          "text": { "type": "string", "minLength": 1 },
+          "patch": { "type": "string", "pattern": "^diff --git " }
         }
       }
     },

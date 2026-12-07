@@ -56,10 +56,11 @@ export const RECORD_COMMIT = /^\*\*Commit:\*\*[ \t]*`?([0-9a-f]{7,40})`?[ \t]*$/
 export const REQUIRED_SECTIONS = ['c4', 'c8']
 export const DEVELOPER_ID = 'developer'
 export const SKILLS_DIR = '.claude/skills/'
-// The c8 candidates as the c8 reply is checked against them, and the CONFIRMED patches joined:
-// files of <verify> that are no section.
+// The c8 candidates as the c8 reply is checked against them, the CONFIRMED patches joined, and
+// the doc-drift patches of the c4 reply joined: files of <verify> that are no section.
 export const C8_CANDIDATES = 'c8-candidates.json'
 export const C8_DIFF = 'c8.diff'
+export const C4_DIFF = 'c4.diff'
 const NOT_SECTIONS = ['run.json', C8_CANDIDATES]
 
 export const verifyDir = (root, change) => join(root, '.superpowers', 'sdd', change, 'verify')

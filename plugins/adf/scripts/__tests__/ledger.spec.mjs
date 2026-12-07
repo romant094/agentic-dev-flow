@@ -7,7 +7,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   appendRecord,
+  appendScripted,
   buildRecord,
+  docEditsOf,
   ledgerPath,
   listRecords,
   parseFlags,
@@ -246,4 +248,12 @@ test('a skill-edit record carries a commit sha and lists back for verify', () =>
   assert.deepEqual(skillEditShas(listRecords(root, 'c')), ['abc1234'])
   assert.throws(() => buildRecord('skill-edit', {}), /skill-edit needs --sha/)
   assert.throws(() => buildRecord('skill-edit', { sha: 'abc1234', reason: 'r' }), /skill-edit takes no --reason/)
+})
+
+test('a doc-edit record carries the commit, the c4 reply and its files, and lists back for verify', () => {
+  const root = host()
+  const { record } = appendScripted(root, 'c', 'doc-edit', { sha: 'abc1234', reply: 'r.json', files: 'docs/a.md,lib/b.mjs' }, { env: {}, now })
+  assert.deepEqual(record, { id: 'doc-edit-1', kind: 'doc-edit', at: now, sha: 'abc1234', reply: 'r.json', files: 'docs/a.md,lib/b.mjs' })
+  assert.deepEqual(docEditsOf(listRecords(root, 'c')), [{ sha: 'abc1234', reply: 'r.json', files: ['docs/a.md', 'lib/b.mjs'] }])
+  assert.throws(() => appendScripted(root, 'c', 'doc-edit', { sha: 'abc1234', reply: 'r.json' }, { env: {} }), /doc-edit needs files/)
 })

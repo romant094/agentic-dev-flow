@@ -197,11 +197,20 @@ export function appendAttemptReset(root, change, fields, { env = process.env, no
 //   apply-round    round, checks, task,      `plan.mjs reopen`: one fix task of an apply round
 //                  group, base, verify,      after a verify FAIL (applyRound)
 //                  frozen
+//   doc-edit       sha, reply, files         `verify.mjs doc-edit`: the commit of the c4 patches,
+//                                            the c4 reply they answer and the committed paths
+//                                            (comma-separated)
 export const SCRIPTED = {
   consolidation: ['round', 'findings', 'reason'],
   're-sweep': ['round', 'cleared', 'open'],
   switch: ['from', 'to', 'pointer'],
-  'apply-round': ['round', 'checks', 'task', 'group', 'base', 'verify', 'frozen']
+  'apply-round': ['round', 'checks', 'task', 'group', 'base', 'verify', 'frozen'],
+  'doc-edit': ['sha', 'reply', 'files']
+}
+
+// The doc edits verify committed, oldest first: [{ sha, reply, files }], `files` split into a list.
+export function docEditsOf(records) {
+  return records.filter((r) => r.kind === 'doc-edit').map((r) => ({ sha: r.sha, reply: r.reply, files: r.files.split(',') }))
 }
 
 // The current apply round, from the `apply-round` records of its number: { round, at, base,

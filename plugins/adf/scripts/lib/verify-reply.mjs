@@ -12,14 +12,20 @@
 //               nothing exercised may cite, as `untestable`, the line that records why no test
 //               can cover its path: a committed file of the prompt's Files in scope (c4Scope), by
 //               its path relative to <root>, and a line of it. A path something exercised cites
-//               none.
+//               none. A `doc-drift` finding may carry `patch`, the fix of its stale side: it edits
+//               only files its `where` names (each path relative to <root>), none under adf/ or
+//               .claude/skills/ but the change's own design.md, and passes `git apply --check` in
+//               <root>, alone and joined with the others; no other kind carries a patch.
 //               fail: a finding of a FAIL_KIND, an edit at or below `## Requirements`, a removal
 //               with no Code Disposition, one the code contradicts, one whose old path is still
 //               reachable, or a path of a new mechanism nothing exercised whose reply cites no
 //               line that records why no test can;
-//               warn: a finding of a WARN_KIND, an edit with no stated reason, a path of a new
-//               mechanism nothing exercised with that line cited;
+//               warn: a finding of a WARN_KIND other than a doc-drift with a patch, an edit with
+//               no stated reason, a path of a new mechanism nothing exercised with that line cited;
 //               pass: anything else.
+//               A doc-drift with a patch goes to the list `fix`, not to `warn`: a doc edit that
+//               verify.mjs doc-edit applies before the record, which the verdict waits for. The
+//               patches are joined into `<verify>/c4.diff`, the diff that command applies.
 //   verify c8   each candidate line of `<verify>/c8-candidates.json` (verify.mjs prompts writes it
 //               with the .txt the agent reads) is answered exactly once; a CONFIRMED item carries a
 //               patch that touches its skill file, stays under .claude/skills/ and passes
@@ -40,9 +46,9 @@ import { changeDir } from './changes.mjs'
 import { DispatchError, parseName, VERIFY_CHECKS } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { sweepInputs } from './sweep.mjs'
-import { applyCheck, C8_CANDIDATES, C8_DIFF, patchPaths, resolveBase, SKILLS_DIR, verifyDir } from './verify.mjs'
+import { applyCheck, C4_DIFF, C8_CANDIDATES, C8_DIFF, patchPaths, resolveBase, SKILLS_DIR, verifyDir } from './verify.mjs'
 import { gitIn } from './workspace.mjs'
-import { SPECS_DIR } from './layout.mjs'
+import { changePath, ROOT, SPECS_DIR } from './layout.mjs'
 
 export const SCHEMA_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'schema')
 export const TITLES = { c4: 'Design and specs coherence', c8: 'Stale skills' }
@@ -197,6 +203,36 @@ function untestableErrors(exercised, { root, scope = [] }) {
   return errors
 }
 
+// A patch as git apply takes it: a final newline added when missing.
+const patchText = (patch) => (patch.endsWith('\n') ? patch : `${patch}\n`)
+
+// The errors of one finding's patch, `path` its place in the reply. Only a doc-drift carries one.
+// Each path it edits is compared in its normal form relative to <root>, as the finding's `where`
+// files are (`./lib/a.mjs` is `lib/a.mjs`), and must be one of them. The specs are archive's, the
+// records under adf/ the scripts', the skills c8's: of those only the change's own design.md takes
+// a doc edit. The patch must apply in <root> as it stands.
+function patchErrors(finding, path, { root, change }) {
+  if (finding.kind !== 'doc-drift') return [`${path}: only a doc-drift finding carries a patch`]
+  const patch = patchText(finding.patch)
+  let paths
+  try {
+    paths = patchPaths(root, patch).map((p) => rel(root, resolve(root, p)))
+  } catch (error) {
+    return [`${path}: git apply cannot read it: ${String(error.stderr || error.message).trim()}`]
+  }
+  const named = finding.where.map((w) => rel(root, resolve(root, w.file)))
+  const design = changePath(change, 'design.md')
+  const errors = [
+    ...paths.filter((p) => !named.includes(p)).map((p) => `${path}: it edits ${p}, a file the finding's where does not name`),
+    ...paths
+      .filter((p) => (p.startsWith(`${ROOT}/`) || p.startsWith(SKILLS_DIR)) && p !== design)
+      .map((p) => `${path}: it edits ${p}, under ${ROOT}/ or ${SKILLS_DIR}; of those only the change's design.md takes a doc edit`)
+  ]
+  if (errors.length) return errors
+  const failed = applyCheck(root, patch)
+  return failed ? [`${path}: git apply --check refuses it in ${root}: ${failed}`] : []
+}
+
 // Each listed key answered exactly once: the errors, with `path` the reply's array.
 function answered(path, given, listed, describe) {
   const errors = []
@@ -215,9 +251,18 @@ const c4 = {
   check(reply, ctx) {
     const errors = []
     if (ctx.case !== null && reply.case !== ctx.case) errors.push(`$.case: the change's files give "${ctx.case}", not "${reply.case}"`)
+    const patches = []
     reply.findings.forEach((f, i) => {
       if (f.kind === 'doc-drift' && f.where.length < 2) errors.push(`$.findings[${i}].where: a doc-drift names both sides, a file and a line on each`)
+      if (f.patch === undefined) return
+      const refused = patchErrors(f, `$.findings[${i}].patch`, ctx)
+      errors.push(...refused)
+      if (refused.length === 0) patches.push(patchText(f.patch))
     })
+    if (errors.length === 0 && patches.length > 1) {
+      const failed = applyCheck(ctx.root, patches.join(''))
+      if (failed) errors.push(`$.findings: the doc-drift patches do not apply together (git apply --check: ${failed}); give the edits of one file as one patch`)
+    }
     const full = (sha) => attempt(() => gitIn(ctx.root)('rev-parse', '--verify', '--quiet', `${sha}^{commit}`))
     const edits = reply.proseEdits.map((p, i) => {
       const sha = full(p.commit)
@@ -234,9 +279,11 @@ const c4 = {
   compute(reply, ctx) {
     const fail = []
     const warn = []
+    const fix = []
     const where = (f) => f.where.map((w) => (Number.isInteger(w.line) ? `${w.file}:${w.line}` : w.file)).join(', ')
     for (const f of reply.findings) {
       if (FAIL_KINDS.includes(f.kind)) fail.push(`${f.kind} at ${where(f)}`)
+      else if (f.kind === 'doc-drift' && f.patch !== undefined) fix.push(`${f.kind} at ${where(f)}`)
       else if (WARN_KINDS.includes(f.kind)) warn.push(`${f.kind} at ${where(f)}`)
     }
     const position = new Map(ctx.proseEdits.map((p) => [`${p.capability} ${p.commit}`, p.position]))
@@ -261,14 +308,17 @@ const c4 = {
       else fail.push(`nothing exercised ${e.mechanism}: ${e.path}, and no file records why no test can`)
     }
     const verdict = fail.length ? 'fail' : warn.length ? 'warn' : 'pass'
-    return { check: 'c4', verdict, summary: summaryOf(fail, warn, reply.summary), fail, warn, proseEdits }
+    return { check: 'c4', verdict, summary: summaryOf(fail, warn, reply.summary, fix), fail, warn, fix, proseEdits }
   }
 }
 
-function summaryOf(fail, warn, text) {
+// The summary a section shows: what fails, what warns and, for c4, the doc edits, which a pass
+// would hide otherwise, then the reply's own text.
+function summaryOf(fail, warn, text, fix = []) {
   const parts = []
   if (fail.length) parts.push(`fails: ${fail.join('; ')}`)
   if (warn.length) parts.push(`warns: ${warn.join('; ')}`)
+  if (fix.length) parts.push(`doc edits: ${fix.join('; ')}`)
   return parts.length ? `${parts.join('. ')}. ${text}` : text
 }
 
@@ -284,7 +334,7 @@ const c8 = {
         if (c.patch !== undefined) errors.push(`${path}: only a CONFIRMED item carries a patch`)
         return
       }
-      const patch = c.patch.endsWith('\n') ? c.patch : `${c.patch}\n`
+      const patch = patchText(c.patch)
       let paths
       try {
         paths = patchPaths(ctx.root, patch)
@@ -351,8 +401,10 @@ const rel = (root, path) => relative(root, path).split('\\').join('/')
 
 // `dispatch.mjs reply` for `verify c4` and `verify c8`: checks the reply, records its event, and on
 // a valid one writes the section `<verify>/<id>.json` { id, title, verdict, summary, output, reply,
-// result } (output and reply both the reply file, relative to <root>) and, for c8, `<verify>/c8.diff`
-// (removed when nothing is CONFIRMED). Returns recordReply's result with `result` and `section`.
+// result } (output and reply both the reply file, relative to <root>) and the reply's patches
+// joined in their order: `<verify>/c8.diff` from the CONFIRMED items of c8, `<verify>/c4.diff` from
+// the doc-drift findings of c4, removed when there is none. `result.diff` is that file relative to
+// <root>, or null. Returns recordReply's result with `result` and `section`.
 export function recordVerifyReply(rootArg, change, { name, file, resume = true, now = new Date().toISOString() }) {
   const root = resolve(rootArg)
   const parts = parseName(name)
@@ -366,16 +418,15 @@ export function recordVerifyReply(rootArg, change, { name, file, resume = true, 
   const checked = text === null ? { valid: false, errors: [`no reply file ${path}: a reply that is prose and no file is a refusal`], result: null } : checkVerifyReply(check, text, () => verifyContext(root, change, check))
   const result = checked.valid ? checked.result : undefined
   const dir = verifyDir(root, change)
-  const diff = join(dir, C8_DIFF)
-  const patches = checked.valid && check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED').map((c) => (c.patch.endsWith('\n') ? c.patch : `${c.patch}\n`)) : []
-  if (checked.valid && check === 'c8') result.diff = patches.length ? rel(root, diff) : null
+  const diff = join(dir, check === 'c8' ? C8_DIFF : C4_DIFF)
+  const patched = !checked.valid ? [] : check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED') : checked.reply.findings.filter((f) => f.patch !== undefined)
+  const patches = patched.map((item) => patchText(item.patch))
+  if (checked.valid) result.diff = patches.length ? rel(root, diff) : null
   const recorded = recordReply(root, change, { name, file: path, errors: checked.errors, result, resume, since, now })
   if (!checked.valid) return recorded
   mkdirSync(dir, { recursive: true })
-  if (check === 'c8') {
-    if (patches.length) writeFileSync(diff, patches.join(''))
-    else rmSync(diff, { force: true })
-  }
+  if (patches.length) writeFileSync(diff, patches.join(''))
+  else rmSync(diff, { force: true })
   const section = { id: check, title: TITLES[check], verdict: result.verdict, summary: result.summary, output: rel(root, path), reply: rel(root, path), result }
   const sectionFile = join(dir, `${check}.json`)
   writeFileSync(sectionFile, `${JSON.stringify(section, null, 2)}\n`)
