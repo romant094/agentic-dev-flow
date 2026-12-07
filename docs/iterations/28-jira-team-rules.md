@@ -303,10 +303,11 @@ Settled by the developer (2026-12-07): when `conventions.md` has a rule, it come
 
 ## Release
 
-`adf-jira` 0.7.0 and the package 0.23.0, with a `CHANGELOG.md` section. The work goes on the
-branch `feat/28-jira-team-rules` and a pull request. The release commit and the tag follow
-the merge, on the developer's yes. The guide page `docs/guide/plugins/adf-jira.md` and the
-roadmap change with the code.
+No release in this iteration. Settled by the developer (2026-12-07): more issues get fixed
+first, and one release carries them all. This iteration bumps no version, writes no
+`CHANGELOG.md` section, makes no release commit and no tag. The work goes on the branch
+`feat/28-jira-team-rules` and a pull request. The guide page `docs/guide/plugins/adf-jira.md`
+and the roadmap change with the code.
 
 ## Left to the builder
 
