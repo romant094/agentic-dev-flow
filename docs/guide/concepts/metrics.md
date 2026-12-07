@@ -15,7 +15,7 @@ The flow measures how each change ran. The measure is one record for each change
 
 **Where it is kept.** In the repository. The record is `metrics.json` in the archived change, and the price table is in `.adf/prices/`. The project commits both.
 
-**A refused reply.** When an agent replies in prose and writes no reply file, its refusal in `.superpowers/sdd/<change>/attempts.jsonl` keeps `prose`: the turns of the agent's last run, the turn ceiling of its level, the stop reason, and the last 20 lines of its text, at most 2,000 characters. A script reads them from the agent's own transcript. The log is git-ignored. With metrics on, `/adf:archive` commits a copy of the log beside the record, so the text is pushed with the archive. With metrics off, no copy is made, and the text goes away with the worktree.
+**A refused reply.** When an agent replies in prose and writes no reply file, its refusal in `.superpowers/sdd/<change>/attempts.jsonl` keeps `prose`: the turns of the agent's last run, the turn ceiling of its level, the stop reason, and the last 20 lines of its text, at most 2,000 characters. A script reads them from the agent's own transcript. The log is git-ignored. With metrics on, `/adf:archive` commits a copy of the log beside the record, so the text is pushed with the archive. With metrics off, no copy is made, and the text goes away with the worktree. The retrospective reads that copy and sends the text to its agent. A finding that quotes it leaves the project only after your yes at the `file` step.
 
 **What leaves the machine.** Only one request: the fetch of the public model price page. The record itself goes nowhere.
 
@@ -79,6 +79,6 @@ The core fetches the rates from a pricing page. The registry key `metrics.prices
 
 ## The retrospective's numbers
 
-`/adf:retro` reads the metrics records of the changes in its window. It reports the quick changes as their own group. A script computes every number of the report. The agent that reasons over the numbers writes none of them: each figure it cites is a key that the script computed. The `window` step shows how many of the changes have a metrics record.
+`/adf:retro` reads the metrics records of the changes in its window. It reports the quick changes as their own group. A script computes every number of the report. The agent that reasons over the numbers writes none of them: each figure it cites is a key that the script computed. The `window` step shows how many of the changes have a metrics record. Each change lists its refused prose replies, and two keys count them: `changes.<name>.refusals.prose` and `changes.<name>.refusals.atCeiling`.
 
 `metrics.mjs candidates` names the review layers and verify checks that were quiet for three archived changes in a row. The retrospective uses it for its removal candidate. See [/adf:retro](../cycle/retro.md).

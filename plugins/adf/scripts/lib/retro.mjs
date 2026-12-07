@@ -25,9 +25,14 @@
 //   changes.<name>.values.<metric>    one change's value of a metric
 //   changes.<name>.tasks, changes.<name>.git.<diffLines | fixesAfter | exposureDays>
 //   changes.<name>.signals.<lateCaught | prematureDone>
+//   changes.<name>.refusals.<prose | atCeiling>  the replies refused for no reply file, and those
+//                                                 whose agent reached its turn ceiling
 //   changes.<name>.review.rounds, changes.<name>.review.dispositions.<as>
 //   changes.<name>.verify.checks.<id> (a verdict), changes.<name>.verify.warnings
 //   changes.<name>.ledger.deviations, changes.<name>.ledger.rulings
+//
+// A change's `refusals` holds one entry per refused reply that kept the agent's prose, `{ name, at,
+// ...prose }` (lib/attempts.mjs), in log order; with no attempts log it is `{ none }`.
 //
 // A value that was not measured has no key: no data is never cited as a figure.
 //
@@ -143,6 +148,12 @@ export function pluginsInForce(root, { home = defaultHome() } = {}) {
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]))
 
+// The refused replies that kept prose, `[{ name, at, ...prose }]`; `{ none }` with no log.
+function refusalsOf(events) {
+  if (events === null) return { none: `no ${ATTEMPTS_FILE} in the archive directory` }
+  return events.filter((e) => e.event === 'invalid' && e.prose).map((e) => ({ name: e.name, at: e.at, ...e.prose }))
+}
+
 // One change of the input, and the keys it adds to `values`.
 function changeInput(c, record, events, put) {
   const at = `changes.${c.change}`
@@ -152,6 +163,11 @@ function changeInput(c, record, events, put) {
   const signals = { lateCaught: lateCaught(record, events), prematureDone: prematureDone(events), reDerivation: { value: null, reason: RE_DERIVATION_REASON } }
   put(`${at}.signals.lateCaught`, signals.lateCaught.value)
   put(`${at}.signals.prematureDone`, signals.prematureDone.value)
+  const refusals = refusalsOf(events)
+  if (Array.isArray(refusals)) {
+    put(`${at}.refusals.prose`, refusals.length)
+    put(`${at}.refusals.atCeiling`, refusals.filter((r) => r.atCeiling === true).length)
+  }
   const out = {
     change: c.change,
     archiveDir: c.archiveDir,
@@ -163,7 +179,8 @@ function changeInput(c, record, events, put) {
     gaps: Object.fromEntries(Object.entries(c.coverage ?? {}).filter(([, v]) => v?.none).map(([group, v]) => [group, v.none])),
     cycle: cycleOf(record),
     summary: record ? pick(record, ['impl', 'replies', 'tests', 'outliers']) : null,
-    signals
+    signals,
+    refusals
   }
   if (record?.ledger) {
     const { deviations, rulings } = record.ledger

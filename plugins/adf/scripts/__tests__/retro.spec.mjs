@@ -67,6 +67,8 @@ const ev = (name, event, result, at) => ({ name, at, event, ...(result ? { resul
 // Change `one`: T1's impl reported DONE, its review sent it back, its fix round came clean; T2
 // was clean at once. Every task review passed in the end, so the review stage's two findings and
 // the failed verify check are late-caught.
+const REFUSAL_PROSE = { turns: 120, maxTurns: 120, atCeiling: true, stopReason: 'tool_use', tail: 'out of turns', truncated: false }
+const REFUSAL_NONE = { none: 'no session id: CLAUDE_CODE_SESSION_ID is not set' }
 const ONE_ATTEMPTS = [
   ev('T1 impl', 'dispatch', null, '2026-10-01T10:00:00Z'),
   ev('T1 impl', 'valid', { status: 'DONE' }, '2026-10-01T10:10:00Z'),
@@ -74,6 +76,9 @@ const ONE_ATTEMPTS = [
   ev('T1 fix r1', 'valid', { status: 'DONE' }, '2026-10-01T10:30:00Z'),
   ev('T1 re-review r1', 'dispatch', null, '2026-10-01T10:35:00Z'),
   ev('T1 re-review r1', 'valid', { result: 'clean' }, '2026-10-01T10:40:00Z'),
+  { name: 'T2 impl', at: '2026-10-01T10:50:00Z', event: 'invalid', file: 'r.json', errors: ['no reply file'], mode: 'resume', next: 'fix', prose: REFUSAL_PROSE },
+  { name: 'T2 impl', at: '2026-10-01T10:52:00Z', event: 'invalid', file: 'r.json', errors: ['no reply file'], mode: 'resume', next: 'fix', prose: REFUSAL_NONE },
+  { name: 'T2 impl', at: '2026-10-01T10:54:00Z', event: 'invalid', file: 'r.json', errors: ['bad'], mode: 'resume', next: 'fix' },
   ev('T2 impl', 'valid', { status: 'DONE' }, '2026-10-01T11:00:00Z'),
   ev('T2 review', 'valid', { result: 'clean' }, '2026-10-01T11:10:00Z')
 ]
@@ -169,6 +174,19 @@ test('retro groups quick records apart', () => {
   assert.deepEqual(inp.cycles.full, [{ change: 'one', activeMinutes: null, turns: 1, tokens: 300, usd: null }])
   assert.deepEqual(inp.cycles.quick.map((c) => [c.change, c.tokens]), [['two', 100]])
   assert.deepEqual(cyclesOf([{ change: 'x', figures: { tokens: 1 } }]), { full: [{ change: 'x', tokens: 1 }] })
+})
+
+test("the input lists each change's refusals with their prose and counts them; a change with no log has neither key", () => {
+  const { input: inp } = fixture()
+  const [one, two] = inp.changes
+  assert.deepEqual(one.refusals, [
+    { name: 'T2 impl', at: '2026-10-01T10:50:00Z', ...REFUSAL_PROSE },
+    { name: 'T2 impl', at: '2026-10-01T10:52:00Z', ...REFUSAL_NONE }
+  ])
+  assert.equal(inp.values['changes.one.refusals.prose'], 2)
+  assert.equal(inp.values['changes.one.refusals.atCeiling'], 1)
+  assert.deepEqual(two.refusals, { none: 'no attempts.jsonl in the archive directory' })
+  assert.ok(!('changes.two.refusals.prose' in inp.values) && !('changes.two.refusals.atCeiling' in inp.values))
 })
 
 test('the input carries each change, its signals and every citable key with its value', () => {

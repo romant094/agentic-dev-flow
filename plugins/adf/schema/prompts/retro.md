@@ -10,6 +10,11 @@ candidates, the items waiting for data, the ADF debt not yet filed (`adfDebt`), 
 force, and `values`, every key you may cite with its value. Open a flow file only when a signal
 needs it to be understood.
 
+Each change's `refusals` lists the replies refused because the agent wrote prose and no reply
+file: the turns of its last run, its turn ceiling, whether it reached it, the stop reason and the
+last lines of its text. An agent at its ceiling ran out of turns; one below it skipped the write.
+A finding may quote the text; it is filed only on the developer's yes.
+
 `adfDebt` lists the defects of the flow's own plugins that archive recorded and nobody has filed
 yet; they are filed with your findings. A finding that is one of these defects seen again says
 so in its body, naming the record's id, and adds the evidence this retrospective has. A record
