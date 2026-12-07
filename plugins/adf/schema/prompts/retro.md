@@ -23,14 +23,15 @@ with no new evidence here is no finding of yours.
 Look for three classes of finding, and give each finding the class it belongs to:
 
 1. `late-caught`: a defect a later stage caught after an earlier stage signalled the work as
-   done, such as a review-stage finding or a verify failure after every task review passed.
-   Say where it could have been caught instead: the proposal's validation, the plan's risk
-   check, the task's test run or the task review.
+   done, such as a review-stage finding, a verify failure or an apply round after every task
+   review passed. Say where it could have been caught instead: the proposal's validation, the
+   plan's risk check, the task's test run or the task review.
 2. `re-derivation`: a dispatch or a later stage reading again, or exploring again, what an
    earlier one in the same change had already read and reported.
 3. `premature-done`: a reply or a status that claimed the work done before the check that
    proves it passed, such as an implementation reported done and then a failing review or a
-   re-review round.
+   re-review round, an apply round opened again by a verify FAIL on the same check, or a review
+   round that finds a fixed finding's file again.
 
 A finding about how the flow worked that is none of these is `other`. A signal is a lead, not a
 finding: say what it shows, or leave it. When the changes show nothing to find, say so:

@@ -29,6 +29,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 ### Fixed
 
 - A reply refused for no reply file keeps `prose` in `attempts.jsonl`: the turns of the agent's last run, its turn ceiling, the stop reason and the last 20 lines of its text, read from the agent's transcript. An agent that hit its turn ceiling is now told apart from one that skipped the write. The retrospective's input lists these refusals per change and counts them.
+- `lateCaught` counts each fix task of an apply round. `prematureDone` counts an apply round whose verify FAIL repeats a check of the round before, and a review round that finds the file of a fixed finding again. Both read the archived `ledger.jsonl` and `review.md`, so they apply to the changes already archived.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
 

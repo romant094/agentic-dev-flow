@@ -1,7 +1,7 @@
-// lib/retro.mjs: the retro agent's input from a sidecar over a real git repository (records and
-// attempts logs read from the ref's tree, the signals, the keys, the plugins in force), the
-// checks of a reply through the lib/reply.mjs role table, what is computed from an accepted one,
-// and the retry rule in the retrospective's own log.
+// lib/retro.mjs: the retro agent's input from a sidecar over a real git repository (records,
+// attempts logs, ledgers and review records read from the ref's tree, the signals, the keys, the
+// plugins in force), the checks of a reply through the lib/reply.mjs role table, what is computed
+// from an accepted one, and the retry rule in the retrospective's own log.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -84,8 +84,9 @@ const ONE_ATTEMPTS = [
 ]
 
 // A host on develop with two archived changes merged: `one` with its record and attempts log,
-// `two` with a record and no log. A fake Claude Code home records one installed plugin.
-function host() {
+// `two` with a record and no log. A fake Claude Code home records one installed plugin. `one`
+// adds files to change `one`'s merge, keyed by path.
+function host({ one = {} } = {}) {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'adf-retro-')))
   const root = join(tmp, 'host')
   execFileSync('git', ['init', '-q', '-b', 'develop', root])
@@ -110,7 +111,8 @@ function host() {
       [`${ARCHIVE}/2026-10-01-one/tasks.md`]: '- [x] 1.1 a\n- [x] 1.2 b\n',
       [`${ARCHIVE}/2026-10-01-one/metrics.json`]: `${JSON.stringify(record('one', { aiReview: 2, verifyChecks: { 'out-of-plan': 'pass', tests: 'fail' }, tokens: 300 }))}\n`,
       [`${ARCHIVE}/2026-10-01-one/attempts.jsonl`]: jsonl(ONE_ATTEMPTS),
-      'src/one.txt': 'one\n'
+      'src/one.txt': 'one\n',
+      ...one
     },
     '2026-10-02T10:00:00Z'
   )
@@ -238,19 +240,105 @@ test('the input shows the ADF debt not yet filed, so a finding can relate to it;
   assert.deepEqual(input({ ...sidecar, adfDebt }, { root, home }).adfDebt, adfDebt)
 })
 
+// Fixture rows: an `apply-round` ledger record, as `plan.mjs reopen` writes it, and a findings
+// row of `checkRecord(...).dispositions`.
+const apply = (round, checks, task) => ({ kind: 'apply-round', round: String(round), checks, task, group: 'none', base: 'b0', verify: 'v0', frozen: 'none', at: '2026-10-01T12:00:00Z' })
+const row = (id, round, where, kind) => ({ id, round, where, kind })
+
+// The input over a host whose change `one` holds `files` beside its record and attempts log.
+function inputWith(files) {
+  const { root, home } = host({ one: Object.fromEntries(Object.entries(files).map(([name, text]) => [`${ARCHIVE}/2026-10-01-one/${name}`, text])) })
+  return input(buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF }), { root, home })
+}
+
+const REVIEW_MD = [
+  '# AI Code Review Record',
+  '',
+  '**Change**: `one`',
+  '**Reviewed commit**: `6bc8b234687da861a3690611cad0cf5d0309e13c`',
+  '**Verdict**: PASS',
+  '',
+  '**Rounds**: `2`',
+  '',
+  '**Counts**: CRITICAL `0` | HIGH `2` | MEDIUM `0` | LOW `0`',
+  '',
+  '## Findings',
+  '',
+  '| # | Round | Severity | Where | Title | Disposition |',
+  '|---|---|---|---|---|---|',
+  '| F1 | 1 | HIGH | `src/one.txt:1` | a title | fixed in `abc1234` |',
+  '| F2 | 2 | HIGH | `src/one.txt:3` | a title | fixed in `def5678` |',
+  ''
+].join('\n')
+
+test('the input reads ledger.jsonl and review.md from the archive directory', () => {
+  const inp = inputWith({ 'ledger.jsonl': jsonl([apply(1, 'tests', '3.1')]), 'review.md': REVIEW_MD })
+  const [one] = inp.changes
+  assert.equal(one.signals.lateCaught.value, 4, 'two review-stage findings, one failed verify check and one apply round')
+  assert.deepEqual(one.signals.lateCaught.caught.at(-1), { stage: 'apply-round', round: 1, task: '3.1', checks: ['tests'] })
+  assert.equal(one.signals.lateCaught.ledger, undefined)
+  assert.equal(one.signals.prematureDone.value, 2)
+  assert.deepEqual(one.signals.prematureDone.cases.at(-1), { how: 'review round', round: 2, after: 1, pairs: [{ finding: 'F2', fixed: 'F1', file: 'src/one.txt' }] })
+  assert.deepEqual(one.signals.prematureDone.gaps, [])
+  assert.equal(inp.values['changes.one.signals.lateCaught'], 4)
+  assert.equal(inp.values['changes.one.signals.prematureDone'], 2)
+})
+
+test('the input names a ledger.jsonl that does not parse as a gap', () => {
+  const [one] = inputWith({ 'ledger.jsonl': '{"kind":"apply-round",' }).changes
+  assert.match(one.signals.prematureDone.gaps[0], /^ledger\.jsonl does not parse: /)
+  assert.match(one.signals.lateCaught.ledger.none, /^ledger\.jsonl does not parse: /)
+  assert.equal(one.signals.lateCaught.value, 3, 'the other sources still count')
+})
+
 test('signals: a task review left open counts nothing late; a DONE impl followed by a re-review round is premature', () => {
   const open = [ev('T1 review', 'valid', { result: 'clean' }), ev('T2 review', 'valid', { result: 'fix' })]
   assert.deepEqual(lateCaught({ findings: { 'ai-review': { findings: 4 } } }, open), { value: 0, taskReviewsPassed: false, notClean: [2], caught: [] })
   assert.match(lateCaught(null, []).reason, /no accepted task review/)
   // A review whose findings went to the developer's rulings, accepted, passed: the task was done.
   const ruled = [ev('T1 review', 'valid', { result: 'rule' }), ev('T2 review', 'valid', { result: 'fix' }), ev('T2 re-review r1', 'valid', { result: 'clean' })]
-  assert.deepEqual(lateCaught({ findings: { 'ai-review': { findings: 1 } }, verify: { checks: { tests: 'pass' } } }, ruled), { value: 1, taskReviewsPassed: true, ruled: [1], caught: [{ stage: 'review', findings: 1 }] })
+  assert.deepEqual(lateCaught({ findings: { 'ai-review': { findings: 1 } }, verify: { checks: { tests: 'pass' } } }, ruled, { ledger: [] }), { value: 1, taskReviewsPassed: true, ruled: [1], caught: [{ stage: 'review', findings: 1 }] })
   const ruledThenFixed = [ev('T1 review', 'valid', { result: 'rule' }), ev('T1 re-review r1', 'valid', { result: 'fix' })]
   assert.deepEqual(lateCaught({}, ruledThenFixed), { value: 0, taskReviewsPassed: false, notClean: [1], caught: [] }, 'the last accepted review decides')
   const round = [ev('T3 impl', 'valid', { status: 'DONE' }), ev('T3 review', 'valid'), ev('T3 re-review r1', 'dispatch')]
   assert.equal(prematureDone(round).cases[0].how, 're-review round')
   const concerns = [ev('T4 impl', 'valid', { status: 'DONE_WITH_CONCERNS' }), ev('T4 review', 'valid', { result: 'fix' })]
   assert.equal(prematureDone(concerns).value, 0, 'only a reply computed DONE claims done')
+})
+
+test('signals: two apply rounds after clean task reviews are two late-caught entries; a task review left at fix gives 0', () => {
+  const ledger = [apply(1, 'c4', '7.1'), apply(2, 'tests', '8.1')]
+  const clean = lateCaught({}, [ev('T1 review', 'valid', { result: 'clean' })], { ledger })
+  assert.equal(clean.value, 2)
+  assert.deepEqual(clean.caught, [
+    { stage: 'apply-round', round: 1, task: '7.1', checks: ['c4'] },
+    { stage: 'apply-round', round: 2, task: '8.1', checks: ['tests'] }
+  ])
+  assert.equal(lateCaught({}, [ev('T1 review', 'valid', { result: 'fix' })], { ledger }).value, 0)
+  assert.deepEqual(lateCaught({}, [ev('T1 review', 'valid', { result: 'clean' })]).ledger, { none: 'no ledger.jsonl in the archive directory' })
+})
+
+test('signals: an apply round 2 that names a check of round 1 is premature; one on another check is not', () => {
+  const rounds = (...ledger) => prematureDone([], { ledger, review: [] }).cases
+  assert.deepEqual(rounds(apply(1, 'c4,tests', '7.1'), apply(1, 'c4,tests', '7.2'), apply(2, 'c4', '8.1')), [{ how: 'apply round', round: 2, after: 1, checks: ['c4'] }])
+  assert.deepEqual(rounds(apply(1, 'c4', '7.1'), apply(2, 'c8', '8.1')), [])
+  assert.deepEqual(rounds(apply(1, 'none', '7.1'), apply(2, 'none', '8.1')), [])
+})
+
+test('signals: a review round 2 finding on the file of a fixed round 1 finding is premature; one on another file is not', () => {
+  const review = [row('F1', 1, 'src/a.ts:4-9', 'fixed'), row('F2', 1, 'src/b.ts', 'dismissed'), row('F3', 2, 'src/a.ts:12', 'fixed'), row('F4', 2, 'src/b.ts:1', 'fixed')]
+  const out = prematureDone([], { ledger: [], review })
+  assert.deepEqual(out.cases, [{ how: 'review round', round: 2, after: 1, pairs: [{ finding: 'F3', fixed: 'F1', file: 'src/a.ts' }] }])
+  assert.equal(out.value, 1)
+  assert.deepEqual(out.gaps, [])
+})
+
+test('signals: a review.md with no Round column or no ledger names the gap and counts what was read', () => {
+  const sentBack = [ev('T1 impl', 'valid', { status: 'DONE' }), ev('T1 review', 'valid', { result: 'fix' })]
+  const out = prematureDone(sentBack, { review: [row('F1', null, 'src/a.ts:4', 'fixed'), row('F2', null, 'src/a.ts:9', 'fixed')] })
+  assert.equal(out.value, 1)
+  assert.deepEqual(out.gaps, ['no ledger.jsonl in the archive directory', 'review.md has no Round column'])
+  assert.deepEqual(prematureDone(sentBack).gaps, ['no ledger.jsonl in the archive directory', 'no review.md in the archive directory'])
 })
 
 // ---------------------------------------------------------------- check and compute

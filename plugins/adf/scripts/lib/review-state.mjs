@@ -772,7 +772,8 @@ const KINDS = [
 
 // Reads a review record as archive does: the verdict token compared for equality after the
 // field's colon (backticks, asterisks and spaces dropped), the reviewed commit's sha, the rounds,
-// the counts as the metrics read them, and the findings table's dispositions. ok is false when the
+// the counts as the metrics read them, and the findings table's dispositions with the round of
+// each row (null with no Round column, or a cell that is not a whole number). ok is false when the
 // verdict or the sha cannot be read; what else is missing or malformed is in `warnings`: rounds
 // above the cap with no **Round cap** line, a disposition cell outside the template's forms.
 export function checkRecord(text) {
@@ -806,14 +807,15 @@ export function checkRecord(text) {
     }
     const header = (rows[0] ?? []).map((c) => c.toLowerCase())
     const col = (...names) => header.findIndex((h) => names.includes(h))
-    const [id, severity, location, disposition] = [col('#', 'id'), col('severity'), col('where', 'location'), col('disposition')]
+    const [id, round, severity, location, disposition] = [col('#', 'id'), col('round'), col('severity'), col('where', 'location'), col('disposition')]
     if (disposition < 0) warnings.push('the findings table has no Disposition column')
     else {
       for (const row of rows.slice(2)) {
         const text = row[disposition] ?? ''
         if (/no findings/i.test(text)) continue
         const kind = KINDS.find(([re]) => re.test(text))?.[1] ?? 'other'
-        dispositions.push({ id: row[id] ?? null, severity: row[severity] ?? null, where: (row[location] ?? '').replace(/`/g, ''), disposition: text, kind })
+        const k = /^\d+$/.test(row[round] ?? '') ? Number(row[round]) : null
+        dispositions.push({ id: row[id] ?? null, round: k, severity: row[severity] ?? null, where: (row[location] ?? '').replace(/`/g, ''), disposition: text, kind })
       }
     }
   }

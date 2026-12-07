@@ -533,47 +533,57 @@ test('the suite after the fixes runs with the base check; a new failure blocks u
 
 // ---------------------------------------------------------------- check
 
+// A review record with a findings table of no Round column, as records before the column were.
+const reviewRecord = (verdict, extra = '') =>
+  [
+    '# AI Code Review Record',
+    '',
+    '**Change**: `add-x`',
+    '**Reviewed commit**: `6bc8b234687da861a3690611cad0cf5d0309e13c`',
+    verdict,
+    '',
+    '**Rounds**: `2` (one review, one fix round)',
+    '',
+    '**Counts**: CRITICAL `0` | HIGH `2` | MEDIUM `1` | LOW `0`',
+    '',
+    '## Findings',
+    '',
+    '| # | Severity | Where | Disposition |',
+    '|---|---|---|---|',
+    '| 1 | HIGH | `a.ts:4` | fixed in `abc1234` |',
+    '| 2 | HIGH | `b.ts:1` | dismissed — reason; marker ADF IGNORE K1 at `b.ts:1` |',
+    '| 3 | MEDIUM | `c.ts` | test added |',
+    '| 4 | HIGH | `d.ts` | fixed, abc1234 |',
+    '| 5 | HIGH | `e.ts` | fixed in `abc1234` — found by round 2 |',
+    '| 6 | HIGH | `f.ts` | dismissed — reason; marker added |',
+    extra
+  ].join('\n')
+
 test('check reads a record as archive does: the exact verdict token, the sha, the rounds, the counts, the dispositions', () => {
-  const record = (verdict, extra = '') =>
-    [
-      '# AI Code Review Record',
-      '',
-      '**Change**: `add-x`',
-      '**Reviewed commit**: `6bc8b234687da861a3690611cad0cf5d0309e13c`',
-      verdict,
-      '',
-      '**Rounds**: `2` (one review, one fix round)',
-      '',
-      '**Counts**: CRITICAL `0` | HIGH `2` | MEDIUM `1` | LOW `0`',
-      '',
-      '## Findings',
-      '',
-      '| # | Severity | Where | Disposition |',
-      '|---|---|---|---|',
-      '| 1 | HIGH | `a.ts:4` | fixed in `abc1234` |',
-      '| 2 | HIGH | `b.ts:1` | dismissed — reason; marker ADF IGNORE K1 at `b.ts:1` |',
-      '| 3 | MEDIUM | `c.ts` | test added |',
-      '| 4 | HIGH | `d.ts` | fixed, abc1234 |',
-      '| 5 | HIGH | `e.ts` | fixed in `abc1234` — found by round 2 |',
-      '| 6 | HIGH | `f.ts` | dismissed — reason; marker added |',
-      extra
-    ].join('\n')
-  const ok = checkRecord(record('**Verdict**: PASS'))
+  const ok = checkRecord(reviewRecord('**Verdict**: PASS'))
   assert.deepEqual([ok.ok, ok.verdict, ok.commit, ok.change, ok.rounds, ok.counts], [true, 'PASS', '6bc8b234687da861a3690611cad0cf5d0309e13c', 'add-x', 2, { CRITICAL: 0, HIGH: 2, MEDIUM: 1, LOW: 0 }])
   assert.deepEqual(ok.dispositions.map((d) => [d.id, d.severity, d.where, d.kind]), [['1', 'HIGH', 'a.ts:4', 'fixed'], ['2', 'HIGH', 'b.ts:1', 'dismissed'], ['3', 'MEDIUM', 'c.ts', 'other'], ['4', 'HIGH', 'd.ts', 'other'], ['5', 'HIGH', 'e.ts', 'other'], ['6', 'HIGH', 'f.ts', 'other']])
   // The whole cell is matched against the template's forms, not its first word.
   assert.deepEqual(ok.warnings, ['disposition outside the vocabulary: 3 "test added"; 4 "fixed, abc1234"; 5 "fixed in `abc1234` — found by round 2"; 6 "dismissed — reason; marker added"'])
-  const over = record('**Verdict**: PASS').replace('**Rounds**: `2` (one review, one fix round)', '**Rounds**: `4`')
+  const over = reviewRecord('**Verdict**: PASS').replace('**Rounds**: `2` (one review, one fix round)', '**Rounds**: `4`')
   assert.ok(checkRecord(over).warnings.includes("4 rounds, above the round cap of 3, and no **Round cap** line names the developer's ruling"))
   const ruled = over.replace('**Rounds**: `4`', "**Rounds**: `4`\n**Round cap**: 3, passed by the developer's ruling: round 4 (ruling-1: one more)")
   assert.equal(checkRecord(ruled).warnings.some((w) => /round cap/.test(w)), false)
-  assert.equal(checkRecord(record('**Verdict:** `BLOCKED`')).verdict, 'BLOCKED')
-  const template = checkRecord(record('**Verdict**: `PASS` | `BLOCKED`'))
+  assert.equal(checkRecord(reviewRecord('**Verdict:** `BLOCKED`')).verdict, 'BLOCKED')
+  const template = checkRecord(reviewRecord('**Verdict**: `PASS` | `BLOCKED`'))
   assert.deepEqual([template.ok, template.verdict, template.errors], [false, null, ['the verdict reads "PASS|BLOCKED", not PASS or BLOCKED']])
-  assert.equal(checkRecord(record('**Verdict**: PASS — nothing blocked')).ok, false)
+  assert.equal(checkRecord(reviewRecord('**Verdict**: PASS — nothing blocked')).ok, false)
   assert.deepEqual(checkRecord('**Verdict**: PASS\n').errors, ['no reviewed commit sha'])
   assert.deepEqual(checkRecord('**Verdict**: PASS\n**Reviewed commit**: `abc1234`\n').warnings, ['no **Rounds** count', 'no **Counts** line with the four severities', 'no ## Findings section'])
-  assert.ok(checkRecord(record('**Verdict**: PASS').replace('fixed in `abc1234` |', 'outstanding |')).warnings.includes('a PASS record lists an outstanding finding'))
+  assert.ok(checkRecord(reviewRecord('**Verdict**: PASS').replace('fixed in `abc1234` |', 'outstanding |')).warnings.includes('a PASS record lists an outstanding finding'))
+})
+
+test('check reads the Round column of each findings row, null without one', () => {
+  const table = ['| # | Round | Severity | Where | Title | Disposition |', '|---|---|---|---|---|---|', '| F1 | 1 | HIGH | `a.ts:4` | a title | fixed in `abc1234` |', '| F2 | 2 | HIGH | `a.ts:9` | a title | fixed in `def5678` |'].join('\n')
+  const withRound = reviewRecord('**Verdict**: PASS').replace(/\| # \| Severity[\s\S]*$/, table)
+  assert.deepEqual(checkRecord(withRound).dispositions.map((d) => [d.id, d.round]), [['F1', 1], ['F2', 2]])
+  assert.equal(checkRecord(withRound.replace('| F2 | 2 |', '| F2 | 2b |')).dispositions[1].round, null, 'a cell that is not a whole number')
+  assert.deepEqual(checkRecord(reviewRecord('**Verdict**: PASS')).dispositions.map((d) => d.round), [null, null, null, null, null, null])
 })
 
 // ---------------------------------------------------------------- a quick change
