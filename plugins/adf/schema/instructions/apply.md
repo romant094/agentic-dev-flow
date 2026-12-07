@@ -575,7 +575,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/plan.mjs" reopen --change <change> --title "
 ```
 
 It refuses unless `verify.md` is committed with its last `Verdict:` line `FAIL`; a `PASS WITH
-WARNINGS` record goes to the review, whose fix loop takes defects. It appends the item to
+WARNINGS` record opens no round: its warnings are for the developer to read, and the review comes next. It appends the item to
 `tasks.md` under the round's own group, the task to `plan.md` with its back-reference, and the
 task to the round's own wave-1 row of the Execution Graph; it refuses a task that adds a plan-lint
 error, commits both files, and writes the `apply-round` ledger record: the round, the failing

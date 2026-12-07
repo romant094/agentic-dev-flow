@@ -229,7 +229,7 @@ function checkDeltas(root, change) {
   }
   const text = lines.join('\n')
   if (byState.conflict.length > 0) return { verdict: 'fail', summary: `cannot be merged at archive: ${byState.conflict.join(', ')}`, text }
-  if (byState['needs sync'].length > 0) return { verdict: 'warn', summary: `needs sync, expected before archive: ${byState['needs sync'].join(', ')}`, text }
+  if (byState['needs sync'].length > 0) return { verdict: 'pass', summary: `needs sync, expected before archive: ${byState['needs sync'].join(', ')}`, text }
   return { verdict: 'pass', summary: `already synced: ${byState.synced.join(', ')}`, text }
 }
 

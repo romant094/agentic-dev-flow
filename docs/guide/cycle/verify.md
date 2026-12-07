@@ -30,7 +30,7 @@ The mechanical checks:
 |---|---|
 | `validation` | The artifacts of the change validate strictly. |
 | `tasks` | Every item of `tasks.md` is ticked. |
-| `deltas` | The delta of each capability against its main spec. |
+| `deltas` | The delta of each capability against its main spec. `needs sync` passes: archive merges the deltas. |
 | `specs-base` | The base snapshot in `specs-base.json` matches the deltas. |
 | `tree` | No uncommitted file, untracked files included. |
 | `test-record` | The apply test record still describes HEAD. |
@@ -54,7 +54,7 @@ A plugin can add checks of its own. Each check is named `ext:<plugin>:<id>`.
 
 ## The verdict
 
-A script computes the verdict: `PASS`, `PASS WITH WARNINGS` or `FAIL`. A failing check without a ruling makes it `FAIL`.
+A script computes the verdict: `PASS`, `PASS WITH WARNINGS` or `FAIL`. A failing check without a ruling makes it `FAIL`. A warning opens no work: it is there for you to read.
 
 | Verdict | Next step |
 |---|---|

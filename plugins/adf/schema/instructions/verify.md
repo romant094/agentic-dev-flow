@@ -45,7 +45,7 @@ keeps the session. `--fresh` forces the clearing. The approved skill edits are r
 (`id`, `title`, `verdict`, `summary`, `output`); read the summaries, and leave the files to the
 dispatches. Exit 1 means a check failed or the run was refused; an `error` field is the refusal.
 The verdicts: `pass`; `warn`, which never blocks; `fail`, which blocks; `not-run`, which is not a
-pass. What resolves each check:
+pass. A warning opens no work: it is for the developer to read, and no step acts on it. What resolves each check:
 
 - `validation`: the change's own artifacts validate strictly. A failure is this change's: fix
   the artifact and re-run; a fixed delta block takes the `specs-base` step below. The rest of
@@ -56,7 +56,7 @@ pass. What resolves each check:
   task names, by the rule the tasks instruction states and its `tasks-lint` gate applied at
   propose; a change with no key to map passes with a note.
 - `deltas`: each capability's delta against its main spec. `needs sync` is expected before
-  archive, which merges the deltas: a warning naming the capabilities, not a failure. A
+  archive, which merges the deltas: a pass whose summary names the capabilities, not a warning. A
   `conflict` is a delta archive could not apply, and fails. A change that skipped `specs`
   passes this check and `validation` as N/A with its skip reason, and fails `deltas` if it holds
   a delta spec all the same: delete the delta, or keep it and take `specs` out of `skipped` in

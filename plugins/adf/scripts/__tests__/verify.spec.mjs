@@ -210,11 +210,11 @@ test('tasks passes a scope whose tracker was skipped, with a note', () => {
   assert.equal(readFileSync(join(root, checks.tasks.output), 'utf8'), '1 of 1 ticked\nscope: the tracker was skipped for this change (no token today); no tracker key to map\n')
 })
 
-test('deltas warns on a capability still to sync and fails on one archive cannot merge', () => {
+test('deltas passes a capability still to sync and fails one archive cannot merge', () => {
   const { root } = host()
   commit(root, { [changeFile('specs/farewell/spec.md')]: DELTA.replace(/Greeting/g, 'Farewell') })
   let checks = runIn(root)
-  assert.equal(checks.deltas.verdict, 'warn')
+  assert.equal(checks.deltas.verdict, 'pass')
   assert.equal(checks.deltas.summary, 'needs sync, expected before archive: farewell')
   assert.match(readFileSync(join(root, checks.deltas.output), 'utf8'), /farewell: needs sync \(no main spec yet\)\n {2}ADDED Farewell/)
 
