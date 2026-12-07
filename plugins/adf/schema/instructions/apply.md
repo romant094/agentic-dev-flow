@@ -667,7 +667,7 @@ verify reads, and `--commit` commits that file alone. Run it as apply's final co
 every tick and any documentation commit: verify reads the commits after this record, and a
 record written earlier leaves work it does not cover.
 
-<!-- part: records | with start, before anything is dispatched, and again at every group boundary: the execution ledger, the handoff, a failed skill invocation -->
+<!-- part: records | with start, before anything is dispatched: the execution ledger, the handoff, a failed skill invocation -->
 **The execution ledger records what only the executing agent knows.**
 
 Write it only through `ledger.mjs <kind> --change <change> --root <root>`, never by editing the
@@ -682,23 +682,12 @@ whatever worktree the writer works in.
   compromise; archive refuses to leave one unresolved.
 - `ruling --subject <subject> --finding <id> --as accepted|dismissed|fix --decision <what and
   why>` for every adjudication of a review loop's or the sweep's item, as stated above.
-- a `handoff` at a handoff, written by `apply-status.mjs handoff --change <change> --next
-  "<dispatch>" --root <root>`, which takes the merged groups, the remaining items and the
-  blocked groups from the state.
+- a `handoff` when a group is blocked, written by `apply-status.mjs handoff --block`; the
+  `groups` part gives the command and says when.
 
 Dispatches, tokens, models, effort and timings are not recorded: the transcripts hold them, and
 the transcript outranks the ledger on any number. Record entries at a group boundary, not one
 turn per event: every orchestrator turn re-reads its whole context.
-
-**Handoff instead of mid-apply compaction.**
-
-At the threshold, finish the current group, record a `handoff`, and stop for a fresh session;
-never mid-group or mid-dispatch, where no record describes the state. The threshold is
-observable: a group boundary reached with several groups merged this session, a compaction
-signal from the harness, or a dispatch returning after an anomalous number of turns; never a
-self-estimate of the context size. The resumed session comes up from `apply-status.mjs` alone:
-merged, running and blocked groups, the ticked and remaining items, the open debt and the last
-handoff.
 
 **If a skill invocation fails, STOP.**
 
