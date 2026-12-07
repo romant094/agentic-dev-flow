@@ -20,6 +20,7 @@ import {
   unskipArtifact
 } from '../lib/changes.mjs'
 import { setBranches } from '../lib/branches.mjs'
+import { appendScripted } from '../lib/ledger.mjs'
 import { initRegistry } from '../lib/registry.mjs'
 import { loadSchema } from '../lib/schema.mjs'
 import { run } from '../changes.mjs'
@@ -170,13 +171,23 @@ test('apply is blocked until plan exists and its tasks exist, then tracks progre
   assert.equal(applyInstructions(root, 'c', schema).state, 'all_done')
 })
 
-// The apply instruction is delivered in parts, so the orchestrator reads the one its step needs
-// rather than the whole procedure at once (14b N14); the parts together are the whole file.
-test('apply instructions come in parts: the start part and an index, any part by name, nothing lost', () => {
+// A change ready to apply; the apply instruction's whole file; texts compared with no part marker
+// and their spaces collapsed.
+function readyChange() {
   const root = host()
   newChange(root, 'c', schema)
   for (const file of ['brainstorm.md', 'proposal.md', 'specs/a/spec.md', 'plan.md']) write(root, `adf/changes/c/${file}`)
   write(root, 'adf/changes/c/tasks.md', '- [ ] 1.1 One\n')
+  return root
+}
+const wholeApply = () => readFileSync(join(schema.dir, 'instructions', schema.apply.instruction), 'utf8')
+const stripParts = (t) => t.replace(/^<!-- part: .* -->\n/gm, '').replace(/\s+/g, ' ').trim()
+const joined = (texts) => texts.join('\n\n').replace(/\s+/g, ' ').trim()
+
+// The apply instruction is delivered in parts, so the orchestrator reads the one its step needs
+// rather than the whole procedure at once (14b N14); the parts together are the whole file.
+test('apply instructions come in parts: the start part and an index, any part by name, nothing lost', () => {
+  const root = readyChange()
   const ready = applyInstructions(root, 'c', schema)
   assert.equal(ready.part, 'start')
   assert.deepEqual(ready.parts.map((p) => p.name), ['start', 'dispatch', 'groups', 'finish', 'records'])
@@ -186,13 +197,26 @@ test('apply instructions come in parts: the start part and an index, any part by
   for (const [i, t] of texts.entries()) assert.ok(Buffer.byteLength(t) < 16 * 1024, ready.parts[i].name)
   assert.equal(texts[0], ready.instruction)
   assert.match(texts[1], /^\*\*Every dispatch comes from `dispatch\.mjs`\.\*\*/)
-  const whole = readFileSync(join(schema.dir, 'instructions', schema.apply.instruction), 'utf8')
-  const strip = (t) => t.replace(/^<!-- part: .* -->\n/gm, '').replace(/\s+/g, ' ').trim()
-  assert.equal(texts.join('\n\n').replace(/\s+/g, ' ').trim(), strip(whole))
+  // A per-task change lists no review-mode part: the five texts are the file less the final-only
+  // part.
+  const perTask = wholeApply().replace(/^<!-- part: final-only \|.* -->\n[\s\S]*?(?=^<!-- part: )/m, '')
+  assert.equal(joined(texts), stripParts(perTask))
   assert.throws(() => applyInstructions(root, 'c', schema, { part: 'nope' }), /no apply part "nope"; known: start, dispatch/)
   const out = JSON.parse(execFileSync('node', [cli, 'instructions', 'apply', '--part', 'groups', '--change', 'c', '--root', root], { encoding: 'utf8' }))
   assert.equal(out.part, 'groups')
   assert.match(out.instruction, /^\*\*Work added during apply is recorded against the plan\.\*\*/)
+})
+
+test('the final-only part is listed and delivered only in review mode final-only', () => {
+  const root = readyChange()
+  assert.throws(() => applyInstructions(root, 'c', schema, { part: 'final-only' }), /no apply part "final-only"; known: start, dispatch, groups, finish, records$/)
+  appendScripted(root, 'c', 'review-mode', { mode: 'final-only', source: 'settings' })
+  const ready = applyInstructions(root, 'c', schema)
+  assert.deepEqual(ready.parts.map((p) => p.name), ['start', 'dispatch', 'final-only', 'groups', 'finish', 'records'])
+  const texts = ready.parts.map((p) => applyInstructions(root, 'c', schema, { part: p.name }).instruction)
+  for (const [i, t] of texts.entries()) assert.ok(Buffer.byteLength(t) < 16 * 1024, ready.parts[i].name)
+  assert.equal(joined(texts), stripParts(wholeApply()))
+  assert.match(texts[2], /^\*\*Review mode final-only: no task review and no merge review\.\*\*/)
 })
 
 test('tasks: only unindented checkboxes count', () => {

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { run as dispatch } from '../dispatch.mjs'
 import { parseName } from '../lib/dispatch.mjs'
+import { appendScripted } from '../lib/ledger.mjs'
 import { checkReply, replyContext, ROLES } from '../lib/reply.mjs'
 import { NO_COUNT_LINE, runCovering } from '../lib/suite.mjs'
 import { run as runCli, UsageError } from '../reply.mjs'
@@ -157,6 +158,24 @@ test('a done impl is DONE: commits read from git oldest first, the review range,
       { file: green, command: 'node runner.cjs pass', exit: 0, counts: { pass: 1, fail: 0, skipped: 0, total: 1 }, failing: [] }
     ]
   })
+})
+
+test('in review mode final-only a done impl says next tick; a fix still says re-review', () => {
+  const { root } = host()
+  const first = commit(root, { 'test/a.spec.mjs': 'test\n' }, 'test: the parser fails')
+  const red = covering(root, 'T1 impl', 'fail', '2026-10-19T10:00:00.000Z')
+  const second = commit(root, { 'src/a.mjs': 'export const a = 2\n', [`adf/changes/${CHANGE}/tasks.md`]: '- [x] 1.1 parser\n' }, 'feat: the parser')
+  const green = covering(root, 'T1 impl', 'pass', '2026-10-19T10:05:00.000Z')
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  const done = check(root, 'T1 impl', implReply({ commits: [second, first], testRuns: [green, red] }))
+  assert.deepEqual([done.errors, done.result.status, done.result.next], [[], 'DONE', 'tick'])
+  const blocked = check(root, 'T1 impl', implReply({ outcome: 'blocked', blocker: 'The parser needs the grammar.', commits: [second], testRuns: [red] }))
+  assert.deepEqual([blocked.valid, blocked.result.status, blocked.result.next], [true, 'BLOCKED', 'blocked'])
+  // The final review's fix loop runs in both modes.
+  const third = commit(root, { 'src/a.mjs': 'export const a = 3\n' }, 'fix: the parser')
+  const fixRun = covering(root, 'fix r1', 'pass', '2026-10-19T10:10:00.000Z')
+  const fix = check(root, 'fix r1', implReply({ role: 'fix', commits: [third], testRuns: [fixRun] }))
+  assert.deepEqual([fix.errors, fix.result.status, fix.result.next], [[], 'DONE', 're-review'])
 })
 
 test('a sha outside the change range, or no commit at all, is refused', () => {

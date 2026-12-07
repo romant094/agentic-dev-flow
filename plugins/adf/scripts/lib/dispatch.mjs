@@ -21,6 +21,9 @@
 //   retro <id>     (the retrospective, lib/retro.mjs; no change; <id> is <date>-window,
 //                  <date>-period or <date>-<change>)
 //
+// The review mode's table (`modeRefusal`): in `final-only` every task review, task fix, merge
+// review and group fix loop is refused by name, and `planDispatch` throws the refusal.
+//
 // Pure: every read of the tree is done by the caller and passed in; only `dispatchAgent` and
 // `agentTexts` read the agent files.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -33,6 +36,19 @@ export const LEVELS = ['mechanical', 'integration', 'architecture']
 // lib/review-mode.mjs): `per-task` reviews each task and each group merge, then the whole change;
 // `final-only` reviews the whole change once.
 export const REVIEW_MODES = ['per-task', 'final-only']
+// The refusal of a dispatch the review mode skips, or null. In `final-only` a task's review,
+// re-review and fix, `merge-review <G>`, `fix <G> r<k>` and `re-review <G>` (with or without a
+// round) are refused; `T<n> impl`, the merge resolver `fix <G>`, the final review and its loop,
+// the sweep and its consolidation, `investigate` and every name outside apply run.
+export function modeRefusal(mode, name) {
+  if (mode !== 'final-only') return null
+  const parts = parseName(name)
+  if (!parts) return null
+  const taskLoop = parts.task !== undefined && parts.role !== 'impl'
+  const groupLoop = parts.role === 'merge-review' || (parts.group !== undefined && (parts.role === 're-review' || parts.round !== undefined))
+  if (!taskLoop && !groupLoop) return null
+  return `${name} does not run in review mode final-only: no task review and no merge review runs, and the final review reads the whole change`
+}
 export const TASK_ROLES = ['impl', 'review', 're-review', 'fix']
 // Task-less roles: the level each takes and whether it names a group (`required`, `optional`
 // or `none`). fix, re-review and investigate have no level in the instruction's table: they go at
@@ -406,10 +422,13 @@ export function replyFile(root, change, name, exists) {
 
 // inputs: { change, role, task?, group?, round?, topic?, check?, slice?, finding?, capability?, pass?,
 //           id? }   a retro takes only `id`, no change
-// tree:   { root, main, planText (null when absent), exists(path), frozen }   `frozen` the groups
-//         the current apply round froze (lib/ledger.mjs frozenOf), none by default
-export function planDispatch(inputs, { root, main, planText, exists, frozen = [] }) {
+// tree:   { root, main, planText (null when absent), exists(path), frozen, reviewMode }   `frozen`
+//         the groups the current apply round froze (lib/ledger.mjs frozenOf), none by default;
+//         `reviewMode` the change's mode (lib/review-mode.mjs reviewModeOf), `per-task` by default
+export function planDispatch(inputs, { root, main, planText, exists, frozen = [], reviewMode = 'per-task' }) {
   const name = dispatchName(inputs)
+  const refusal = modeRefusal(reviewMode, name)
+  if (refusal) refuse(refusal)
   const { change, role, task, group, round, check } = inputs
   const out = { name, role }
 

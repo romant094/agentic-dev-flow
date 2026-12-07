@@ -13,6 +13,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { dirname, join, relative, sep } from 'node:path'
 import { readBranches } from './branches.mjs'
 import { ledgerPath } from './ledger.mjs'
+import { REVIEW_MODES, reviewModeOf } from './review-mode.mjs'
 import { buildOrder, readSchemaFile } from './schema.mjs'
 import { ARCHIVE, CHANGES_DIR, CONTEXT_FILE, flowPath, ORIGIN_META_FILE, RULES_DIR, SETTINGS_FILE } from './layout.mjs'
 import { readSettings, renderSettings } from './settings.mjs'
@@ -242,7 +243,9 @@ export function instructionParts(text) {
 
 // `part` names the part of the apply instruction to deliver; by default the first, with the
 // index of every part and the command that prints it, so the orchestrator reads each part at
-// the step it serves rather than the whole procedure at once.
+// the step it serves rather than the whole procedure at once. A part named after a review mode
+// (`final-only`) is listed and delivered only when the change's record names that mode
+// (lib/review-mode.mjs).
 export function applyInstructions(root, name, schema, { part = null } = {}) {
   const dir = requireChange(root, name)
   const apply = schema.apply ?? {}
@@ -260,7 +263,8 @@ export function applyInstructions(root, name, schema, { part = null } = {}) {
 
   let state = 'ready'
   const text = readSchemaFile(schema, 'instructions', apply.instruction)
-  const parts = text === null ? [] : instructionParts(text)
+  const mode = reviewModeOf(root, name)
+  const parts = text === null ? [] : instructionParts(text).filter((p) => !REVIEW_MODES.includes(p.name) || p.name === mode)
   const chosen = part === null ? parts[0] : parts.find((p) => p.name === part)
   if (part !== null && !chosen) throw new Error(`no apply part "${part}"; known: ${parts.map((p) => p.name).join(', ')}`)
   let instruction = chosen?.text ?? null

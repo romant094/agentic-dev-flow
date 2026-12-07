@@ -2,7 +2,8 @@
 // but the dispatch targets is recorded (HEAD, branch and `git status`); after it each recorded
 // checkout that moved is judged by where it is. A subagent that ran `git checkout` in the main
 // checkout, or committed in another worktree of this change, is caught at the round that did it.
-// Ignored files (the ledger, reply files) do not count.
+// Ignored files (the ledger, reply files) do not count. A round that names a dispatch the change's
+// review mode refuses (lib/dispatch.mjs modeRefusal) is refused at snapshot.
 //
 // The rule for a moved checkout:
 // - the main checkout fails, except a fast-forward of a protected branch (its reflog since the
@@ -51,6 +52,7 @@ import { frozenOf, ledgerPath } from './ledger.mjs'
 import { parseName, planDispatch } from './dispatch.mjs'
 import { mainCheckout } from './installed.mjs'
 import { dispatchTasks, parsePlan } from './plan.mjs'
+import { reviewModeOf } from './review-mode.mjs'
 import { pathMatcher, plannedPaths } from './verify.mjs'
 import { gitIn } from './workspace.mjs'
 import { checkouts } from './resolve.mjs'
@@ -216,7 +218,8 @@ export function targetsOf(root, change, names) {
   const planText = readPlan(root, change)
   const main = mainCheckout(root)
   const frozen = frozenOf(root, change)
-  return names.map((name) => ({ name, worktree: planDispatch({ change, ...partsOf(name) }, { root, main, planText, exists: existsSync, frozen }).worktree }))
+  const reviewMode = reviewModeOf(root, change)
+  return names.map((name) => ({ name, worktree: planDispatch({ change, ...partsOf(name) }, { root, main, planText, exists: existsSync, frozen, reviewMode }).worktree }))
 }
 
 // The paths of a round: the Files entries of the tasks its dispatches name, sorted and unique;

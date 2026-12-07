@@ -368,6 +368,22 @@ It ticks the `tasks.md` item the plan task's back-reference names and commits it
 never a group's, so two groups never conflict over `tasks.md`, and committing at once leaves the
 change worktree clean for the next merge.
 
+<!-- part: final-only | before the first dispatch, in review mode final-only: the dispatches the mode refuses, the tick on the impl result, the merge with no review, the final review over every task -->
+**Review mode final-only: no task review and no merge review.**
+
+This change's record says `final-only`, the `reviewMode` that `preflight` returned: it is read
+once, at the change's first apply. For this mode, this part replaces the dispatch part's review
+loop and tick rule, the ruling that brings the per-task code review with
+`subagent-driven-development`, and the groups part's merge review.
+
+The scripts refuse `T<n> review`, `T<n> re-review`, `T<n> fix`, `merge-review <G>`,
+`fix <G> r<k>` and `re-review <G>` by name, in `plan`, `prompt`, `attempt`, `reply`, `round` and
+the guard's snapshot. These run: `T<n> impl`, the merge resolver `fix <G>`, `final-review`,
+`fix r<k>`, `re-review r<k>`, the sweep and its consolidation, and `investigate`.
+
+An `impl` result routes on `result.next`: `tick` in place of `review`; `read-concerns`,
+`provide-context` and `blocked` as the dispatch part says.
+
 <!-- part: groups | when a group's tasks are complete: work added during apply, a delta edited after propose, a bench pass, merging and pushing a group, wave 2 and a blocked group -->
 **Work added during apply is recorded against the plan.**
 

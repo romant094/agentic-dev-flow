@@ -23,22 +23,24 @@
 // each in the role's prompt. retro serves no change: lib/retro.mjs checks and records it.
 //
 // The context (`replyContext`) is read once the schema accepts the reply:
-//   { root, change, name, parts, planText?, worktree?, scope?, readTest?, acceptance?, history?,
-//     rulings?, sweep?, input? }
-// root is the change worktree; worktree the dispatch's own (a group worktree for a task of a
-// parallel group; the change worktree for a re-review of no task); scope the plan tasks whose
-// **Files:** bound the dispatch; readTest(file) a file's text in worktree, null when absent (a
-// review and a re-review); acceptance a task review's acceptanceContext; history the computed
-// results of the subject's accepted reviews in attempts.jsonl (the reviews and a fix of no
-// consolidation); rulings the ledger's last ruling of each id on the subject (lib/loop.mjs);
-// sweep lib/sweep.mjs sweepInputs; input a retro's input.json (lib/retro.mjs input), whose
-// change is undefined.
+//   { root, change, name, parts, reviewMode?, planText?, worktree?, scope?, readTest?,
+//     acceptance?, history?, rulings?, sweep?, input? }
+// root is the change worktree; reviewMode the change's (lib/review-mode.mjs reviewModeOf; none
+// for a retro), passed to planDispatch, which refuses a dispatch the mode skips; worktree the
+// dispatch's own (a group worktree for a task of a parallel group; the change worktree for a
+// re-review of no task); scope the plan tasks whose **Files:** bound the dispatch;
+// readTest(file) a file's text in worktree, null when absent (a review and a re-review);
+// acceptance a task review's acceptanceContext; history the computed results of the subject's
+// accepted reviews in attempts.jsonl (the reviews and a fix of no consolidation); rulings the
+// ledger's last ruling of each id on the subject (lib/loop.mjs); sweep lib/sweep.mjs
+// sweepInputs; input a retro's input.json (lib/retro.mjs input), whose change is undefined.
 //
 // The computed results:
 //
 //   impl, fix
 //     { status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT,
-//       next: review (impl) | re-review (fix) | read-concerns | provide-context | blocked,
+//       next: review (impl) | tick (impl, review mode final-only) | re-review (fix) |
+//             read-concerns | provide-context | blocked,
 //       commits: [{ sha, subject, files }]   oldest first, read from git,
 //       range: { base, head } | null          the review package: the first commit's parent
 //                                             to the last commit,
@@ -101,6 +103,7 @@ import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf,
 import { acceptanceItems, dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
 import { isTestOf, repoPath } from './review-state.mjs'
+import { reviewModeOf } from './review-mode.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
 import { lastCounted, NO_COUNT_LINE, readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
 import { isTestFile } from './tdd-proof.mjs'
@@ -444,7 +447,8 @@ const impl = {
     const base = commits.length ? attempt(() => gitIn(ctx.worktree)('rev-parse', `${commits[0].sha}^`)) : null
     return {
       status,
-      next: NEXT[status] ?? (ctx.parts.role === 'fix' ? 're-review' : 'review'),
+      // In review mode final-only no task review runs: a done impl is ticked.
+      next: NEXT[status] ?? (ctx.parts.role === 'fix' ? 're-review' : ctx.reviewMode === 'final-only' ? 'tick' : 'review'),
       commits,
       range: base ? { base, head: commits.at(-1).sha } : null,
       tests: { result: last ? (passed(last) ? 'pass' : 'fail') : null, counts: counted?.counts ?? null, runs },
@@ -503,12 +507,14 @@ export function replyContext(root, change, name, { main = root } = {}) {
   if (!parts || !Object.hasOwn(ROLES, parts.role)) throw new ReplyError(`"${name}" is not the dispatch name of a reply role (${Object.keys(ROLES).join(', ')})`)
   const ctx = { root, change, name, parts }
   try {
+    // The change's review mode; a retro serves no change.
+    if (change !== undefined) ctx.reviewMode = reviewModeOf(root, change)
     // A task's dispatch, and an impl or fix of any scope, reads the plan and works where it says.
     const implOrFix = parts.role === 'impl' || parts.role === 'fix'
     if (implOrFix || parts.role === 'review' || (parts.role === 're-review' && parts.task !== undefined)) {
       const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
       if (planText === null) throw new Error(`${CHANGES_DIR}/${change}/plan.md does not exist`)
-      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change) })
+      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change), reviewMode: ctx.reviewMode })
       Object.assign(ctx, { planText, worktree: plan.worktree, ...(implOrFix ? { scope: dispatchTasks(planText, parts) } : {}) })
     }
     // A review reads the tests it names in its worktree; any other re-review in the change worktree.

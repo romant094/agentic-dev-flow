@@ -65,6 +65,8 @@ The tree guard checks after each round of dispatches that no other checkout move
 
 The key `reviewMode` in `adf/settings.json` sets how apply reviews the code: `per-task` or `final-only`. Null reads as `per-task`. The first apply of a change reads the key once and records the mode in the ledger of the change. A later edit of the key does not move a change in flight. A change whose apply started before the key existed runs `per-task`.
 
+In `final-only`, apply dispatches the implementer of each task and no task review. It ticks a task on the implementer's result. The scripts refuse a task review or a merge review.
+
 ## What it writes and commits
 
 | Where | What |

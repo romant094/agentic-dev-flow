@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { schedule } from '../lib/plan.mjs'
-import { dispatchAgent, dispatchName, MAX_ROUNDS, modelOf, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
+import { dispatchAgent, dispatchName, MAX_ROUNDS, modelOf, modeRefusal, normalize, parseGraph, parseName, planDispatch, renderPrompt, REVIEW_MODES, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
 import { frameTools, renderSkeleton } from '../lib/scope.mjs'
 import { PLUGIN_ROOT, PROMPTS_DIR, run } from '../dispatch.mjs'
 import { appendRecord, appendScripted } from '../lib/ledger.mjs'
@@ -221,6 +221,34 @@ test('a task outside the plan, without a level or outside the graph is refused',
   const outside = plan([['A', '1', 1]], [task(1, 'mechanical'), task(2, 'mechanical')])
   assert.throws(() => planDispatch({ change: CHANGE, role: 'impl', task: 2 }, tree(root, outside)), /in no group/)
   assert.throws(() => planDispatch({ change: CHANGE, role: 'merge-review', group: 'D' }, tree(root)), /group D is not/)
+})
+
+test('in review mode final-only the task and group review dispatches are refused, by name, in plan, attempt, reply and round; impl, the resolver and the final loop run', () => {
+  assert.deepEqual(REVIEW_MODES, ['per-task', 'final-only'])
+  assert.equal(modeRefusal('final-only', 'T1 review'), 'T1 review does not run in review mode final-only: no task review and no merge review runs, and the final review reads the whole change')
+  for (const name of ['T1 review', 'T1 re-review r1', 'T1 fix r2', 'merge-review B', 'fix B r1', 're-review B r1', 're-review B']) {
+    assert.match(modeRefusal('final-only', name) ?? '', new RegExp(`^${name} does not run in review mode final-only`), name)
+  }
+  for (const name of ['T1 impl', 'fix B', 'final-review', 'fix r1', 're-review r1', 'sweep p1', 'sweep r1', 'fix sweep r1', 're-review sweep r1', 'investigate auth', 'ai-review r1']) {
+    assert.equal(modeRefusal('final-only', name), null, name)
+  }
+  assert.equal(modeRefusal('per-task', 'T1 review'), null)
+  const root = host()
+  const finalOnly = { ...tree(root), reviewMode: 'final-only' }
+  assert.throws(() => planDispatch({ change: CHANGE, role: 'review', task: 1 }, finalOnly), /T1 review does not run in review mode final-only/)
+  assert.equal(planDispatch({ change: CHANGE, role: 'impl', task: 1 }, finalOnly).worktree, join(MAIN, '.claude', 'worktrees', `${CHANGE}--group-1`))
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  // A refused attempt writes nothing: neither the in-flight read nor a loop's round count sees it.
+  assert.throws(() => call(root, 'attempt', '--name', 'T1 review'), /T1 review does not run in review mode final-only/)
+  assert.equal(existsSync(join(root, '.superpowers/sdd', CHANGE, 'attempts.jsonl')), false)
+  assert.throws(() => call(root, 'reply', '--name', 'merge-review A', '--file', 'r.json'), /merge-review A does not run/)
+  for (const loop of [['--task', '1'], ['--group', 'A']]) {
+    assert.throws(() => call(root, 'round', ...loop), /review mode final-only has no task loop and no group loop/, loop.join(' '))
+  }
+  assert.equal(call(root, 'round').next, 'fix')
+  assert.throws(() => call(root, 'plan', '--role', 'merge-review', '--group', 'A'), /merge-review A does not run in review mode final-only/)
+  assert.throws(() => call(root, 'prompt', '--role', 'review', '--task', '1'), /T1 review does not run in review mode final-only/)
+  assert.equal(call(root, 'plan', '--role', 'impl', '--task', '1').ok, true)
 })
 
 test('the reply file sits in the change worktree and is never overwritten', () => {

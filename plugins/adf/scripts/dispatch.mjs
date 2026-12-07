@@ -104,6 +104,11 @@
 //       `debt` records in the same call, once per requirement over both passes (lib/sweep.mjs
 //       recordDispositions), listed as `debt`: each id, or why it was skipped
 //
+// In review mode `final-only` (the change's `review-mode` record, lib/review-mode.mjs) plan,
+// prompt, attempt and reply refuse every task review, task fix, merge review and group fix loop
+// by name (lib/dispatch.mjs modeRefusal), attempt and reply before anything is recorded; round
+// refuses --task and --group; and a done impl's result says next `tick` in place of `review`.
+//
 // An `impl`, a `fix` and an `ai-fix` prompt carry `Check commands`, the settings' `checks`
 // (lib/settings.mjs), so the agent runs the
 // project's own install, build, test and lint commands.
@@ -139,6 +144,7 @@ import {
   CLASS_FINDING,
   DispatchError,
   dispatchName,
+  modeRefusal,
   parseName,
   planDispatch,
   REVIEW_ROLES,
@@ -162,6 +168,7 @@ import { mergePreview } from './lib/specs.mjs'
 import { fixTarget, Refusal } from './lib/review-state.mjs'
 import { changeRange, recordDispositions, recordReSweep, sweepInputs } from './lib/sweep.mjs'
 import { frozenOf, readRecords } from './lib/ledger.mjs'
+import { reviewModeOf } from './lib/review-mode.mjs'
 import {
   atOrAfter,
   consolidationState,
@@ -625,6 +632,12 @@ function forRuntime(plan, runtime, levelModels) {
   return runtime === 'codex' ? { ...rest, level, ...fields } : { ...plan, ...fields }
 }
 
+// A dispatch the change's review mode skips is refused before anything is recorded.
+function refuseSkipped(root, change, name) {
+  const refusal = modeRefusal(reviewModeOf(root, change), name)
+  if (refusal) throw new DispatchError(refusal)
+}
+
 export function run(argv, { cwd = process.cwd(), main, env = process.env, runtime = detectRuntime({ env, scriptPath: PLUGIN_ROOT }), projectsDir } = {}) {
   const { values, rest } = parse(argv)
   const [command, ...extra] = rest
@@ -639,6 +652,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
 
   if (command === 'attempt') {
     if (!values.name || Object.keys(values).some((k) => !['change', 'name', 'root'].includes(k))) throw new UsageError(USAGE)
+    refuseSkipped(root, change, values.name)
     return { ok: true, ...recordDispatch(root, change, values.name) }
   }
 
@@ -649,6 +663,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
 
   if (command === 'reply') {
     if (!values.name || !values.file || Object.keys(values).some((k) => !['change', 'name', 'file', 'resume', 'root'].includes(k))) throw new UsageError(USAGE)
+    refuseSkipped(root, change, values.name)
     return { name: values.name, ...recordReplyOf(values, { root, change, main: main ?? mainCheckout(root), transcripts: { env, runtime, projectsDir } }) }
   }
 
@@ -656,6 +671,9 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
     if (Object.keys(values).some((k) => !['change', 'task', 'group', 'root'].includes(k))) throw new UsageError(USAGE)
     // The final review's loop counts from the current apply round (lib/attempts.mjs runSince).
     const final = values.task === undefined && values.group === undefined
+    if (!final && reviewModeOf(root, change) === 'final-only') {
+      throw new DispatchError('review mode final-only has no task loop and no group loop: run dispatch.mjs round with neither --task nor --group, after the final review')
+    }
     return { ok: true, ...roundOf(readOr(attemptsFile(root, change)) ?? '', { task: number(values.task), group: values.group, since: final ? runSince(root, change, 'final-review') : null }) }
   }
 
@@ -680,7 +698,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
   }
   const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
   const checkout = main ?? mainCheckout(root)
-  const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change) })
+  const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change), reviewMode: reviewModeOf(root, change) })
   const shown = forRuntime(plan, runtime, getSetting(root, 'levelModels'))
   if (command === 'plan') return { ok: true, ...shown }
   const cut = {}
