@@ -107,10 +107,13 @@
 //
 // prompt reads the loop state by script (lib/loop.mjs). A `fix` or `re-review` whose subject (the
 // task, the group, or the final review) has an accepted review carries `Open findings`, rendered
-// from the results and the rulings, so its question file becomes optional; with no open finding
-// it refuses. `final-review` writes .superpowers/sdd/<change>/deferred.json and carries what the
-// earlier reviews deferred. In an apply round the final review's loop, the sweep's findings and
-// consolidation rounds and the deferred list read only the round's events and records. A task's
+// from the results and the rulings, each with the places of its class the last re-review found
+// missed, so its question file becomes optional; with no open finding it refuses. A `re-review`
+// of no consolidation also carries `Defect classes`, the classes and instances its round's fix
+// stated (lib/loop.mjs roundClasses; no field when it stated none). `final-review` writes
+// .superpowers/sdd/<change>/deferred.json and carries what the earlier reviews deferred. In an
+// apply round the final review's loop, the sweep's findings and consolidation rounds and the
+// deferred list read only the round's events and records. A task's
 // `review` carries `Acceptance`, the task's acceptance items numbered from 1 (lib/plan.mjs
 // acceptanceItems; no field for a task with none): its reply answers each item with a test or
 // null, and lib/reply.mjs checks each test and turns each null into a finding. The `review` of a test-first task runs its proof first when the
@@ -131,6 +134,7 @@ import {
   dispatchAgent,
   ARCHIVE_ROLES,
   DispatchError,
+  dispatchName,
   parseName,
   planDispatch,
   REVIEW_ROLES,
@@ -159,8 +163,10 @@ import {
   consolidationState,
   LOOP_ROLES,
   openFindings,
+  renderClass,
   renderDeferred,
   renderSweepFinding,
+  roundClasses,
   roundStart,
   subjectHistory,
   subjectOf,
@@ -421,6 +427,11 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
           throw new DispatchError(error.message)
         }
         questionOptional = true
+      }
+      // The re-review checks every instance of each class its round's fix stated.
+      if (inputs.role === 're-review') {
+        const fixName = dispatchName({ role: 'fix', task: inputs.task, group: inputs.group, round: inputs.round })
+        fields.push(['Defect classes', roundClasses(readOr(attemptsFile(root, change)) ?? '', fixName).map(renderClass)])
       }
     }
     // The final review receives what the earlier reviews deferred.

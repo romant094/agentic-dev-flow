@@ -1180,6 +1180,30 @@ test('the fix and re-review prompts render the open findings, honour the rulings
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--group', 'A', '--round', '1'), /A has no open finding to fix; A is not clean \(to rule F1\)/)
 })
 
+test("the re-review carries the round's defect classes; a missed place keeps the finding open and reaches the next fix", () => {
+  const root = host()
+  call(root, 'reply', '--name', 'T1 review', '--file', writeReply(root, 'T1-review', loopReview([LOOP_FINDING])))
+  const CLASS = { finding: 'F1', defectClass: 'an unchecked error', search: 'grep -n catch src', instances: [{ file: 'src/t1.mjs', line: 3, state: 'fixed' }, { file: 'src/t2.mjs', line: 9, state: 'left', reason: "another task's file" }] }
+  recordReply(root, CHANGE, { name: 'T1 fix r1', file: 'f.json', result: { status: 'DONE', commits: [], classes: [CLASS] } })
+  const prompt = call(root, 'prompt', '--role', 're-review', '--task', '1', '--round', '1').prompt
+  assert.ok(prompt.includes("- Defect classes:\n  - F1: an unchecked error\n    Search: grep -n catch src\n    - src/t1.mjs:3 fixed\n    - src/t2.mjs:9 left: another task's file"), prompt)
+  assert.match(prompt, /- Open findings:\n(?: {2}.*\n)+- Defect classes:\n/)
+  assert.ok(prompt.includes('with each such place in `missed`'), prompt)
+  const answer = (status) => ({ ...loopReReview([]), previous: [{ id: 'F1', status, file: 'src/t1.mjs', line: 3, missed: [{ file: 'src/t1.mjs', line: 9 }] }] })
+  const addressed = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-addressed', answer('addressed')))
+  assert.deepEqual(addressed.errors, ['$.previous[0].missed: an addressed finding has no missed place; answer not-addressed'])
+  const missed = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-missed', answer('not-addressed')))
+  assert.deepEqual([missed.valid, missed.result.open], [true, ['F1']])
+  assert.deepEqual(subjectState(root, CHANGE, 'T1').missed, { F1: [{ file: 'src/t1.mjs', line: 9 }] })
+  const next = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '2').prompt
+  assert.ok(next.includes('  - F1 (important, quality) src/t1.mjs:3: Unchecked error\n    The error is dropped.\n    It reaches the caller.\n    Missed: src/t1.mjs:9'), next)
+  assert.ok(next.includes('Each open finding is one instance of a defect class'), next)
+  // A round with no stated class gives no field.
+  assert.doesNotMatch(call(root, 'prompt', '--role', 're-review', '--task', '1', '--round', '2').prompt, /- Defect classes:/)
+  assert.deepEqual(ruleSkeletons({ role: 'fix' }), ['implementer', 'defect-class', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'fix', subject: 'sweep', round: 1 }), ['implementer', 'consolidation', 'git', 'reply'])
+})
+
 // #28: an unverifiable item ruled fix is an open finding of the fix loop, like an F<n>.
 test('an unverifiable item ruled fix shows among the open findings, and the re-review settles it', () => {
   const root = host()

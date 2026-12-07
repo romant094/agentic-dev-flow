@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "adf/re-review.schema.json",
   "title": "ADF re-review reply",
-  "description": "The re-review of a fix diff: whether each open finding the prompt listed is addressed, the new findings the fix introduced, and the out-of-scope items for the deferred list. An addressed acceptance finding names the test that now exercises its item. The script checks that previous covers exactly the open set, checks each named test and computes the round's result.",
+  "description": "The re-review of a fix diff: whether each open finding the prompt listed is addressed, the new findings the fix introduced, and the out-of-scope items for the deferred list. An addressed acceptance finding names the test that now exercises its item; a not-addressed finding lists each place of its defect class the fix missed. The script checks that previous covers exactly the open set, checks each named test, refuses a missed place on an addressed finding and computes the round's result.",
   "type": "object",
   "additionalProperties": false,
   "required": ["role", "summary", "previous", "findings", "outOfScope"],
@@ -20,7 +20,20 @@
           "status": { "enum": ["addressed", "not-addressed"] },
           "file": { "type": "string", "minLength": 1 },
           "line": { "type": ["integer", "null"], "minimum": 1 },
-          "test": { "$ref": "#/$defs/test", "description": "The test that now exercises the item of an acceptance finding (No test exercises acceptance item <n>); an addressed answer to such a finding needs it. A test given for any other finding is checked too." }
+          "test": { "$ref": "#/$defs/test", "description": "The test that now exercises the item of an acceptance finding (No test exercises acceptance item <n>); an addressed answer to such a finding needs it. A test given for any other finding is checked too." },
+          "missed": {
+            "type": "array",
+            "description": "Each place of the finding's defect class that the fix left in the files in scope; a not-addressed answer only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file", "line"],
+              "properties": {
+                "file": { "type": "string", "minLength": 1 },
+                "line": { "type": ["integer", "null"], "minimum": 1 }
+              }
+            }
+          }
         }
       }
     },

@@ -379,6 +379,50 @@ test('a re-review addresses an acceptance finding only with a test', () => {
   assert.deepEqual([fixed.errors, fixed.result.result], [[], 'clean'])
 })
 
+// ---------------------------------------------------------------- the defect classes of a fix
+
+const instance = (file, line, state, reason) => ({ file, line, state, ...(reason ? { reason } : {}) })
+const defectClass = (id, ...instances) => ({ finding: id, defectClass: 'an unchecked error', search: 'grep -n catch src', instances })
+
+test("a done fix states the class of every open finding and each instance, checked against its commits and the task's files", () => {
+  const { root } = host()
+  const reviewed = recorded(root, 'T1 review', reviewReply([finding(), finding({ line: 5, title: 'Unchecked parse' })]))
+  assert.deepEqual([reviewed.valid, reviewed.result.open], [true, ['F1', 'F2']])
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  const run = covering(root, 'T1 fix r1', 'pass')
+  const fix = (classes) => check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [run], ...(classes ? { classes } : {}) }))
+  assert.deepEqual(fix().errors, ['$.classes: required for a done fix of T1: one class for each open finding, F1, F2'])
+  assert.deepEqual(fix([defectClass('F1', instance('src/a.mjs', 3, 'fixed')), defectClass('F7', instance('src/a.mjs', 5, 'fixed')), defectClass('F1', instance('src/a.mjs', 3, 'fixed'))]).errors, [
+    '$.classes[1].finding: F7 is not an open finding of T1',
+    '$.classes[2].finding: F1 is answered twice',
+    '$.classes: the open finding F2 of T1 has no class'
+  ])
+  assert.deepEqual(fix([defectClass('F1', instance('src/gone.mjs', 1, 'fixed'), instance('runner.cjs', 1, 'fixed')), defectClass('F2', instance('src/a.mjs', 5, 'left', 'the caller checks it'))]).errors, [
+    `$.classes[0].instances[0]: src/gone.mjs does not exist in ${root}`,
+    '$.classes[0].instances[1]: runner.cjs is fixed, but no commit of this reply touches it or a test of it',
+    '$.classes[1].instances[0]: src/a.mjs is in the files in scope of Task 1; an instance there is fixed, never left'
+  ])
+  const classes = [defectClass('F1', instance('src/a.mjs', 3, 'fixed'), instance('runner.cjs', 1, 'left', 'shared by the other tools')), defectClass('F2', instance('src/a.mjs', 5, 'fixed'))]
+  const valid = fix(classes)
+  assert.deepEqual(valid.errors, [])
+  assert.deepEqual([valid.result.status, valid.result.next], ['DONE_WITH_CONCERNS', 'read-concerns'])
+  assert.deepEqual(valid.result.concerns, [{ text: "an instance of F1's class stays at runner.cjs:1: shared by the other tools", file: 'runner.cjs', source: 'script' }])
+  assert.deepEqual(valid.result.classes, classes)
+})
+
+test('a test-only fix covers an instance on its source file', () => {
+  const { root } = host()
+  recorded(root, 'T1 review', reviewReply([finding({ category: 'tests', title: 'No test of the error' })]))
+  const sha = commit(root, { [TEST_FILE]: REFUSES }, 'test: the error')
+  const run = covering(root, 'T1 fix r1', 'pass')
+  const classes = [defectClass('F1', instance('src/a.mjs', 3, 'fixed'), instance('src/a.mjs', 5, 'fixed'))]
+  const out = check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [run], classes }))
+  assert.deepEqual([out.errors, out.result.status, out.result.classes], [[], 'DONE', classes])
+  // Only a fix of a review's open findings states classes.
+  const impl = check(root, 'T1 impl', implReply({ commits: [sha], testRuns: [covering(root, 'T1 impl', 'pass')], classes }))
+  assert.deepEqual(impl.errors, ['$.classes: T1 impl fixes no open finding of a review, so its reply carries no classes'])
+})
+
 // ---------------------------------------------------------------- sweep and investigate
 
 test('the sweep needs a disposition for each removed or renamed requirement exactly when one is listed', () => {

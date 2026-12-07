@@ -552,7 +552,8 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
   if (role === 'retro') return ['retro', 'read-only', 'reply']
   const parts = []
   if (role === 'impl' || role === 'fix') parts.push('implementer')
-  if (role === 'fix' && subject === SWEEP_SUBJECT) parts.push('consolidation')
+  // A consolidation's fix reuses a helper; any other fix covers each finding's defect class.
+  if (role === 'fix') parts.push(subject === SWEEP_SUBJECT ? 'consolidation' : 'defect-class')
   if (['review', 're-review', 'final-review', 'merge-review'].includes(role)) parts.push('reviewer')
   if (role === 'merge-review') parts.push('merge-review')
   if (role === 're-review') parts.push('re-review')

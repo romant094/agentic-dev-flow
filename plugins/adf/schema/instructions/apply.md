@@ -192,7 +192,7 @@ no question once a review of its subject (the task, the group, or the final revi
 recorded: its prompt carries `Open findings`, which the script renders from the recorded results
 and the rulings, and with no open finding the prompt is refused. Before that, the question holds
 the findings. The skeletons carry every fixed rule an agent follows (`implementer`, `reviewer`, `acceptance`,
-`re-review`, `merge-review`, `test-first`, `test-first-proof`, `sweep`, `re-sweep`, `sweep-dispositions`,
+`re-review`, `defect-class`, `merge-review`, `test-first`, `test-first-proof`, `sweep`, `re-sweep`, `sweep-dispositions`,
 `read-only`, `git`, `reply`), among them the implementer's duty to state the task's Files,
 Interfaces and acceptance criteria before the first edit; a question restates none of them. A
 continuation sentence is not a prompt: a fresh agent holds none of the prior context, so the

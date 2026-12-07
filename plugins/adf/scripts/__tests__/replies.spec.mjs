@@ -16,9 +16,25 @@ const PATCH = 'diff --git a/.claude/skills/x/SKILL.md b/.claude/skills/x/SKILL.m
 // name: [valid reply, invalid reply, an error the invalid reply must produce]
 const CASES = {
   impl: [
-    { role: 'impl', outcome: 'done', commits: ['abc1234'], testRuns: ['tests/task-1-20261019T1200.json'], concerns: [{ text: 'The timeout is a guess.', file: 'src/a.mjs' }], summary: 'Added the parser.' },
-    { role: 'impl', outcome: 'done', commits: ['abc1234'], concerns: [], summary: 'Added the parser.', status: 'DONE' },
-    ['$: testRuns is required', '$: status is not allowed']
+    {
+      role: 'impl',
+      outcome: 'done',
+      commits: ['abc1234'],
+      testRuns: ['tests/task-1-20261019T1200.json'],
+      concerns: [{ text: 'The timeout is a guess.', file: 'src/a.mjs' }],
+      summary: 'Added the parser.',
+      classes: [{ finding: 'F1', defectClass: 'an unchecked error', search: 'grep -n catch src', instances: [{ file: 'src/a.mjs', line: 3, state: 'fixed' }] }]
+    },
+    {
+      role: 'impl',
+      outcome: 'done',
+      commits: ['abc1234'],
+      concerns: [],
+      summary: 'Added the parser.',
+      status: 'DONE',
+      classes: [{ finding: 'F1', defectClass: 'an unchecked error', search: 'grep -n catch src', instances: [{ file: 'src/b.mjs', line: null, state: 'left' }] }]
+    },
+    ['$: testRuns is required', '$: status is not allowed', '$.classes[0].instances[0]: reason is required']
   ],
   'task-review': [
     {
@@ -32,7 +48,13 @@ const CASES = {
     ['$: verdict is not allowed', '$.findings[0].severity: must be one of critical, important, minor', '$.findings[0].category: must be one of missing, extra', '$.findings[1]: category is required', '$: acceptance is required']
   ],
   're-review': [
-    { role: 're-review', summary: 'F1 addressed.', previous: [{ id: 'F1', status: 'addressed', file: 'src/a.mjs', line: 12 }], findings: [], outOfScope: [{ file: 'src/b.mjs', line: null, title: 'Old naming' }] },
+    {
+      role: 're-review',
+      summary: 'F1 addressed.',
+      previous: [{ id: 'F1', status: 'addressed', file: 'src/a.mjs', line: 12 }, { id: 'F2', status: 'not-addressed', file: 'src/a.mjs', line: 20, missed: [{ file: 'src/b.mjs', line: null }] }],
+      findings: [],
+      outOfScope: [{ file: 'src/b.mjs', line: null, title: 'Old naming' }]
+    },
     { role: 're-review', summary: 'F1 open.', previous: [{ id: '1', status: 'open', file: 'src/a.mjs', line: 12 }], findings: [] },
     ['$: outOfScope is required', '$.previous[0].id: "1" does not match ^([FSU]|R[1-9][0-9]*-S)[1-9][0-9]*$', '$.previous[0].status: must be one of addressed, not-addressed']
   ],

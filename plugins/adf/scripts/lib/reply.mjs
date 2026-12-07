@@ -5,7 +5,8 @@
 // the role (lib/dispatch.mjs parseName), and the reply's `role` must be that role.
 //
 //   role                          schema                   check -> compute
-//   impl, fix                     impl.schema.json         commits, test runs, scope -> status
+//   impl, fix                     impl.schema.json         commits, test runs, scope; a fix's
+//                                                          classes -> status
 //   review, final-review,         task-review.schema.json  category agrees with kind; a task
 //     merge-review                                         review answers each acceptance item
 //                                                          once, with a test the worktree holds
@@ -28,9 +29,10 @@
 // parallel group; the change worktree for a re-review of no task); scope the plan tasks whose
 // **Files:** bound the dispatch; readTest(file) a file's text in worktree, null when absent (a
 // review and a re-review); acceptance a task review's acceptanceContext; history the computed
-// results of the subject's accepted reviews in attempts.jsonl; rulings the ledger's last ruling
-// of each id on the subject (lib/loop.mjs); sweep lib/sweep.mjs sweepInputs; input a retro's
-// input.json (lib/retro.mjs input), whose change is undefined.
+// results of the subject's accepted reviews in attempts.jsonl (the reviews and a fix of no
+// consolidation); rulings the ledger's last ruling of each id on the subject (lib/loop.mjs);
+// sweep lib/sweep.mjs sweepInputs; input a retro's input.json (lib/retro.mjs input), whose
+// change is undefined.
 //
 // The computed results:
 //
@@ -42,12 +44,19 @@
 //                                             to the last commit,
 //       tests: { result: pass | fail | null, counts, runs: [{ file, command, exit, counts,
 //                failing, timedOut? }] }     the last run by its stamp gives result and counts,
-//       concerns: [{ text, file?, source: agent | script }], outOfScope: [file], blocker? }
+//       concerns: [{ text, file?, source: agent | script }], outOfScope: [file], blocker?,
+//       classes? }
 //     Each commit must lie in the change's commits of the dispatch worktree (the merge-base of
 //     the metadata's base with HEAD, to HEAD). A done reply needs a last run that passed (exit 0,
 //     not timed out, no failed count) and ran a test (a total of 0 is refused). A last run with
 //     no count line, and a file outside the scope's **Files:** (the task's; a group's tasks for
 //     `fix <G>`; every task for the final `fix`), are script concerns: DONE_WITH_CONCERNS.
+//     A done fix of a subject with open F<n> findings (lib/loop.mjs loopState; never a
+//     consolidation's fix) states `classes`: one for each open F<n>, no other id. Each instance's
+//     file exists in the dispatch worktree. A `fixed` instance's file, or a test of it
+//     (lib/review-state.mjs isTestOf), is among the files of the reply's commits; a `left` one
+//     lies outside the scope's **Files:** and is a script concern. Only such a fix states
+//     classes; the result carries them.
 //
 //   review, final-review, merge-review
 //     { subject, findings: [{ id, ...finding, planMandated }], spec: pass | fail,
@@ -67,7 +76,8 @@
 //     { subject, previous, addressed: [id], findings, open, toRule, deferred, outOfScope, result }
 //     previous must answer exactly the subject's open set (lib/loop.mjs loopState: the last
 //     accepted review's or re-review's, with the ledger's rulings on the subject applied); an
-//     addressed acceptance finding names the test that now exercises its item; open is its
+//     addressed acceptance finding names the test that now exercises its item; an addressed
+//     answer has no `missed` place (a place of the class the fix left); open is its
 //     not-addressed ids and the new open findings; result as for a review.
 //
 //   sweep
@@ -86,6 +96,7 @@ import { frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
 import { acceptanceItems, dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
+import { isTestOf } from './review-state.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
 import { readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
 import { isTestFile } from './tdd-proof.mjs'
@@ -240,11 +251,13 @@ const reReview = {
     for (const id of open) if (!seen.has(id)) errors.push(`$.previous: the open finding ${id} of ${subject} is not answered`)
     // A test is checked wherever one is named; an addressed acceptance finding must name one.
     const recorded = new Map(ctx.history.flatMap((r) => r.findings ?? []).map((f) => [f.id, f]))
-    reply.previous.forEach(({ id, status, test }, i) => {
+    reply.previous.forEach(({ id, status, test, missed = [] }, i) => {
       if (test !== undefined) errors.push(...testErrors(test, `$.previous[${i}].test`, ctx.readTest, ctx.worktree))
       else if (status === 'addressed' && recorded.get(id)?.source === 'acceptance') {
         errors.push(`$.previous[${i}].test: ${id} is an acceptance finding; an addressed answer names the test that now exercises item ${recorded.get(id).item}`)
       }
+      // A place of the class the fix left keeps its finding open.
+      if (status === 'addressed' && missed.length) errors.push(`$.previous[${i}].missed: an addressed finding has no missed place; answer not-addressed`)
     })
     return errors
   },
@@ -319,6 +332,46 @@ function readRuns(reply, ctx, errors) {
   return runs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
 }
 
+// The open F<n> findings a fix answers with a class each; a ruled-fix U<n> has none.
+const CLASS_FINDING = /^F[1-9][0-9]*$/
+const place = (x) => `${x.file}${Number.isInteger(x.line) ? `:${x.line}` : ''}`
+
+// A fix's `classes` checked against its subject's open findings, the worktree, the reply's
+// commits and the files in scope (inScope, named scopeName): { errors, concerns }, a script
+// concern for each instance left. Only a fix of no consolidation answers findings with classes.
+function classFacts(reply, ctx, { commits, inScope, scopeName }) {
+  if (ctx.parts.role !== 'fix' || ctx.parts.subject === SWEEP_SUBJECT) {
+    return { errors: reply.classes === undefined ? [] : [`$.classes: ${ctx.name} fixes no open finding of a review, so its reply carries no classes`], concerns: [] }
+  }
+  const subject = subjectOf(ctx.parts)
+  const open = ctx.history.length ? loopState(ctx.history, ctx.rulings).open.filter((id) => CLASS_FINDING.test(id)) : []
+  const done = reply.outcome === 'done'
+  if (reply.classes === undefined) {
+    return { errors: done && open.length ? [`$.classes: required for a done fix of ${subject}: one class for each open finding, ${open.join(', ')}`] : [], concerns: [] }
+  }
+  const errors = []
+  const seen = new Set()
+  reply.classes.forEach(({ finding }, i) => {
+    if (seen.has(finding)) errors.push(`$.classes[${i}].finding: ${finding} is answered twice`)
+    else if (!open.includes(finding)) errors.push(`$.classes[${i}].finding: ${finding} is not an open finding of ${subject}`)
+    seen.add(finding)
+  })
+  if (done) for (const id of open) if (!seen.has(id)) errors.push(`$.classes: the open finding ${id} of ${subject} has no class`)
+  // A fixed instance is in the commits when they touch its file or a test of it.
+  const touched = commits.flatMap((c) => c.files)
+  const concerns = []
+  reply.classes.forEach(({ finding, instances }, i) => {
+    instances.forEach((x, j) => {
+      const path = `$.classes[${i}].instances[${j}]`
+      if (leavesWorktree(x.file) || !existsSync(join(ctx.worktree, x.file))) errors.push(`${path}: ${x.file} does not exist in ${ctx.worktree}`)
+      else if (x.state === 'fixed' && !touched.some((f) => f === x.file || isTestOf(f, x.file))) errors.push(`${path}: ${x.file} is fixed, but no commit of this reply touches it or a test of it`)
+      else if (x.state === 'left' && inScope(x.file)) errors.push(`${path}: ${x.file} is in the files in scope of ${scopeName}; an instance there is fixed, never left`)
+      else if (x.state === 'left') concerns.push({ text: `an instance of ${finding}'s class stays at ${place(x)}: ${x.reason}`, file: x.file, source: 'script' })
+    })
+  })
+  return { errors, concerns }
+}
+
 // What git and the test-run records say about an impl or fix reply: { errors, commits, runs,
 // last, concerns, outOfScope }. Memoised per reply object, since check and compute both read it.
 const FACTS = new WeakMap()
@@ -356,6 +409,9 @@ function implFacts(reply, ctx) {
   const outOfScope = [...new Set(commits.flatMap((c) => c.files))].filter((file) => !exempt(file))
   const scopeName = ctx.parts.task !== undefined ? `Task ${ctx.parts.task}` : ctx.parts.group !== undefined ? `group ${ctx.parts.group}'s tasks` : 'any task of the plan'
   for (const file of outOfScope) concerns.push({ text: `changed outside the **Files:** of ${scopeName}`, file, source: 'script' })
+  const classes = classFacts(reply, ctx, { commits, inScope: (file) => covers.some((c) => c(file)), scopeName })
+  errors.push(...classes.errors)
+  concerns.push(...classes.concerns)
 
   const facts = { errors, commits, runs, last, concerns, outOfScope }
   FACTS.set(reply, facts)
@@ -380,7 +436,8 @@ const impl = {
       tests: { result: last ? (passed(last) ? 'pass' : 'fail') : null, counts: last?.counts ?? null, runs },
       concerns,
       outOfScope,
-      ...(reply.blocker ? { blocker: reply.blocker } : {})
+      ...(reply.blocker ? { blocker: reply.blocker } : {}),
+      ...(reply.classes ? { classes: reply.classes } : {})
     }
   }
 }
@@ -446,7 +503,8 @@ export function replyContext(root, change, name, { main = root } = {}) {
       ctx.readTest = (file) => readOr(join(worktree, file))
       if (parts.role === 'review') ctx.acceptance = acceptanceContext(ctx.planText, parts.task, ctx.readTest)
     }
-    if ([...REVIEW_ROLES, 're-review'].includes(parts.role)) {
+    // A fix of no consolidation answers its subject's open findings with classes.
+    if ([...REVIEW_ROLES, 're-review'].includes(parts.role) || (parts.role === 'fix' && parts.subject !== SWEEP_SUBJECT)) {
       // The final review's loop counts from the current apply round (lib/loop.mjs subjectSince).
       const records = readRecords(root, change)
       const since = subjectSince(records, subjectOf(parts))
