@@ -67,7 +67,7 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 | 24 | Retro and metrics fixes | A failed knowledge provider leaves the memory files in `fixesAfter` (#44); a shared orchestrator session counted whole in each change's metrics (#47); `lateCaught` never fires after a ruling (#49); a switch for the metrics record (#36); `subagent-cache-ttl` against the one-hour cache (#46). Released as v0.22.0 | none |
 | 25 | The flow's directory `adf/` | The committed directory `adf/` in place of `openspec/`; the planning guide's instructions in the plugin and its values in the project; the migration run by `/adf:update`, the changes in flight moved with the directory (#26). Closes #23, since `/adf:update` no longer merges the planning guide. Released as v0.22.0 | none |
 | 26 | Design decisions | Each decided with the developer first: the apply handoff threshold (#45); review dispatches scaled to the change (#31) | none |
-| 27 | Live check | on v0.22.0 (iterations 21 to 25), then on the release of 26, on real systems: the whole cycle from `/adf:propose` in the switched origin project; `/adf:update` with the move to `adf/` on a copy of the origin project, its changes in flight included; the English check hook in a scratch repository (a blocked and a clean commit, from the main agent and a subagent); the GitLab plugin against a test GitLab project (Draft at propose, push at apply, `finalize` at archive, the degraded paths with `glab` missing and logged out); on macOS, Linux and Windows | none |
+| 27 | Live check | on v0.22.0 (iterations 21 to 25), then on the release of 26, on real systems: the whole cycle from `/adf:propose` in the switched origin project; `/adf:update` with the move to `adf/` on a copy of the origin project, its changes in flight included; the English check hook in a scratch repository (a blocked and a clean commit, from the main agent and a subagent); the GitLab plugin against a test GitLab project (Draft at propose, push at apply, `finalize` at archive, the degraded paths with `glab` missing and logged out); on macOS, Linux and Windows Done by use, the developer's decision of 2026-12-07: the cycle ran on v0.22.0 in the usage projects many times, and the defects their retrospectives found are iterations 29 to 32 | none |
 | 29 | Flow blockers | The defects that break the host or stop the flow: the suite leaves its temp dirs in `$TMPDIR` (#78); a round's implementer goes to a group worktree that does not exist (#77); a group with no commits never counts as merged (#76); the tree guard stops a round on the work of a parallel session (#67); the review stage refuses a fix that updates a variant test (#68) (`docs/iterations/29-flow-blockers.md`) | none |
 | 30 | Extra rounds | The defects that cost an extra round: verify c4 finds a behaviour defect after every review passed (#69); a fix closes one instance of a defect class (#70); the plan's risk check misses a step that depends on an unmerged merge request (#75); every capability level inherits the session's model (#32, #11) | none |
 | 31 | Verify signal | Every verify reads PASS WITH WARNINGS (#73); a verify warning that nothing acts on (#30, #50) | none |
@@ -76,8 +76,8 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 
 Iterations 21 to 25 went out as v0.22.0 on 2026-11-20, before the live check (the developer's
 decision, 2026-11-20, in place of one release for 21 to 27 after it). Iteration 26 goes out in the
-next release. The live check (27) runs on v0.22.0, the move to `adf/` in the origin project
-included. An urgent defect may get a patch release of its own.
+next release. The live check (27) is done by use on v0.22.0. An urgent defect may get a patch
+release of its own.
 
 Rows renumbered on 2026-11-04, the developer's decision: Codex (was 19) moved before the guide;
 the guide was 16a, the quick task 17, the live check 18. Iteration records written before that
