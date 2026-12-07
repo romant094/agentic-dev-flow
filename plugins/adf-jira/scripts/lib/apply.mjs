@@ -145,14 +145,14 @@ const UNCHANGED = 'unchanged'
 // The description with the owned block merged in, or { drift } when the block cannot be placed.
 // Lines are split with `\r` removed. In order: `whole` (a regular expression tested against
 // bodyLines of the description) replaces all of it; else the lines from the first one that
-// starts with `start` to the next one that `end` matches (tested on the trimmed line) are
+// equals `start` to the next one that `end` matches (tested on the trimmed line) are
 // replaced; a start line without a later end line is drift; else the text is appended after a
 // blank line.
 export function mergeBlock(description, { start, end, whole, text }) {
   const source = String(description ?? '')
   if (whole !== undefined && new RegExp(whole).test(bodyLines(source))) return { description: text }
   const lines = source.replace(/\r/g, '').split('\n')
-  const from = lines.findIndex((l) => l.trim().startsWith(start))
+  const from = lines.findIndex((l) => l.trim() === start.trim())
   if (from >= 0) {
     const endRe = new RegExp(end)
     const to = lines.findIndex((l, i) => i > from && endRe.test(l.trim()))

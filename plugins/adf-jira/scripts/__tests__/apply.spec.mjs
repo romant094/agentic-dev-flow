@@ -518,6 +518,14 @@ describe('applyPlan descriptionBlock steps', () => {
     assert.match(plan.rows[0].error, /end line is missing/)
   })
 
+  it('descriptionBlock: a line a person wrote that only begins with the start text is not the block start', async () => {
+    const { puts } = await run('Intro\nh3. Technical debt review notes\n* human item\n\nh3. Technical debt\n* old\nMirrored from the technical debt tree debt: y')
+    assert.equal(puts[0].body.fields.description, `Intro\nh3. Technical debt review notes\n* human item\n\n${TEXT}`)
+    const only = await run('h3. Technical debt review notes by a person')
+    assert.equal(only.outcome.skippedDrift, 0)
+    assert.equal(only.puts[0].body.fields.description, `h3. Technical debt review notes by a person\n\n${TEXT}`)
+  })
+
   it('descriptionBlock: finds the markers in a description with CRLF line ends', async () => {
     const crlf = (t) => t.replace(/\n/g, '\r\n')
     const { puts } = await run(crlf('Intro\n\nh3. Technical debt\n* old\n\nMirrored from the technical debt tree debt: y\n\nOutro'))
