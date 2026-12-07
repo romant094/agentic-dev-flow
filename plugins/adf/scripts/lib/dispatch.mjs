@@ -539,8 +539,9 @@ export function fill(skeleton, values, tokens) {
   return text.trim()
 }
 
-// Which skeletons, in order, make up the rules of a dispatch. `proof`: the flow ran the test-first
-// proof before the review, so the review reads its result instead of running it.
+// Which skeletons, in order, make up the rules of a dispatch. A task review answers the task's
+// acceptance items (`acceptance`). `proof`: the flow ran the test-first proof before the review,
+// so the review reads its result instead of running it.
 export function ruleSkeletons({ role, check, round, subject }, { testFirst = false, dispositions = false, proof = false } = {}) {
   if (role === 'verify') return ['verify', `verify-${check}`]
   // The review stage's replies are the JSON its skeletons name, so `reply` is not among them.
@@ -555,6 +556,7 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
   if (['review', 're-review', 'final-review', 'merge-review'].includes(role)) parts.push('reviewer')
   if (role === 'merge-review') parts.push('merge-review')
   if (role === 're-review') parts.push('re-review')
+  if (role === 'review') parts.push('acceptance')
   if (role === 'review' && testFirst) parts.push(proof ? 'test-first-proof' : 'test-first')
   if (role === 'sweep') parts.push('read-only', 'sweep', ...(round !== undefined ? ['re-sweep'] : []), ...(dispositions ? ['sweep-dispositions'] : []))
   if (role === 'investigate') parts.push('read-only')

@@ -73,6 +73,9 @@ const PLAN = `# Add Thing — Implementation Plan
 
 **Level:** mechanical
 
+**Behaviour and acceptance:**
+- \`one\` is 1.
+
 - [ ] **Step 1: Write** — write it.
 - [ ] **Step 2: Commit** — \`feat(x): one\`
 
@@ -273,7 +276,9 @@ test('a kept branch: the artifacts as first committed, the task replies from the
     assert.match(t1.injected[0].value[0], /^\.superpowers\/sdd\/add-thing\/tests\/T1-impl-replay\.json$/)
     assert.deepEqual(completeImpl(t1, ['x.json']).testRuns, ['x.json'])
     assert.deepEqual(find(r, 'T2 impl').reply.commits, [F.two])
-    assert.equal(find(r, 'T1 review').check.valid, true)
+    // The task's commit adds no test file, so its one acceptance item is answered with null.
+    const review = find(r, 'T1 review')
+    assert.deepEqual([review.reply.acceptance, review.injected.map((x) => x.field), review.check.valid], [[{ item: 1, test: null }], ['acceptance'], true])
     assert.match(find(r, 'T2 review').missing, /ruling-1 names a finding of Task 2/)
     assert.equal(find(r, 'merge-review A').source[0].subject, `Merge branch '${BRANCH}--group-A' into ${BRANCH}`)
     assert.match(find(r, 'merge-review B').missing, /merged no branch of group B \(deviation-1: fan-out/)
@@ -336,7 +341,9 @@ test('without the branch: the artifacts from the archive with tasks.md unticked,
       assert.match(tasks.text, /- \[ \] 1\.1/)
       assert.deepEqual(tasks.injected.map((x) => x.field), ['text'])
       assert.match(find(r, 'T1 impl').missing, /no per-commit history/)
-      assert.equal(find(r, 'T1 review').check.valid, true, 'a review is built from the tick and the ledger alone')
+      const review = find(r, 'T1 review')
+      assert.equal(review.check.valid, true, 'a review is built from the tick and the ledger alone')
+      assert.deepEqual([review.reply.acceptance, review.injected.map((x) => x.field)], [[{ item: 1, test: null }], ['acceptance']])
       assert.match(find(r, 'final-review').missing, /no per-commit history/)
       assert.deepEqual(find(r, 'verify c4').injected.map((x) => x.field), ['exercised', 'proseEdits'])
       assert.equal(find(r, 'ingest').source[0].commit, F.merge)

@@ -2,10 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "adf/task-review.schema.json",
   "title": "ADF task review reply",
-  "description": "A task, group, final or merge review: the findings with their severity on the Superpowers scale, their kind and their category, and the requirements the reviewer could not verify. The script assigns the finding ids and computes the spec verdict, the quality verdict and the result; the reply states no verdict.",
+  "description": "A task, group, final or merge review: the findings with their severity on the Superpowers scale, their kind and their category, and the requirements the reviewer could not verify. A task review also answers each acceptance item of the plan with the test that exercises it, or null. The script assigns the finding ids, checks each named test, turns each null into a finding and computes the spec verdict, the quality verdict and the result; the reply states no verdict.",
   "type": "object",
   "additionalProperties": false,
   "required": ["role", "summary", "findings", "unverifiable"],
+  "allOf": [{ "if": { "properties": { "role": { "const": "review" } } }, "then": { "required": ["acceptance"] } }],
   "properties": {
     "role": { "enum": ["review", "final-review", "merge-review"] },
     "summary": { "type": "string", "minLength": 1 },
@@ -21,9 +22,32 @@
           "check": { "type": "string", "minLength": 1 }
         }
       }
+    },
+    "acceptance": {
+      "type": "array",
+      "description": "A task review's answer to each acceptance item of the task, by its number from 1: the test that exercises it, or null when no test of the task does. A final or merge review carries none (lib/reply.mjs checks both).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "test"],
+        "properties": {
+          "item": { "type": "integer", "minimum": 1 },
+          "test": { "type": ["object", "null"], "allOf": [{ "if": { "type": "object" }, "then": { "$ref": "#/$defs/test" } }] }
+        }
+      }
     }
   },
   "$defs": {
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A test: its file relative to the dispatch worktree, and its title as the file writes it.",
+      "required": ["file", "name"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 }
+      }
+    },
     "finding": {
       "type": "object",
       "additionalProperties": false,

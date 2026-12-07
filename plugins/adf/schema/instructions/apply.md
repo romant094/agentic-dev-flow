@@ -191,7 +191,7 @@ merge resolver or a merge review, the conflict list or the context. A `fix` or `
 no question once a review of its subject (the task, the group, or the final review) is
 recorded: its prompt carries `Open findings`, which the script renders from the recorded results
 and the rulings, and with no open finding the prompt is refused. Before that, the question holds
-the findings. The skeletons carry every fixed rule an agent follows (`implementer`, `reviewer`,
+the findings. The skeletons carry every fixed rule an agent follows (`implementer`, `reviewer`, `acceptance`,
 `re-review`, `merge-review`, `test-first`, `test-first-proof`, `sweep`, `re-sweep`, `sweep-dispositions`,
 `read-only`, `git`, `reply`), among them the implementer's duty to state the task's Files,
 Interfaces and acceptance criteria before the first edit; a question restates none of them. A

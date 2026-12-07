@@ -21,9 +21,15 @@ const CASES = {
     ['$: testRuns is required', '$: status is not allowed']
   ],
   'task-review': [
-    { role: 'review', summary: 'One quality finding.', findings: [finding, { ...finding, severity: 'minor', kind: 'spec', category: 'missing', line: null, planMandated: true }], unverifiable: [{ requirement: 'R2', check: 'Run it on hardware.' }] },
+    {
+      role: 'review',
+      summary: 'One quality finding.',
+      findings: [finding, { ...finding, severity: 'minor', kind: 'spec', category: 'missing', line: null, planMandated: true }],
+      unverifiable: [{ requirement: 'R2', check: 'Run it on hardware.' }],
+      acceptance: [{ item: 1, test: { file: 'test/a.spec.mjs', name: 'parses' } }, { item: 2, test: null }]
+    },
     { role: 'review', summary: 'Fails.', verdict: 'fail', findings: [{ ...finding, severity: 'HIGH', category: 'style' }, (({ category, ...rest }) => rest)(finding)], unverifiable: [] },
-    ['$: verdict is not allowed', '$.findings[0].severity: must be one of critical, important, minor', '$.findings[0].category: must be one of missing, extra', '$.findings[1]: category is required']
+    ['$: verdict is not allowed', '$.findings[0].severity: must be one of critical, important, minor', '$.findings[0].category: must be one of missing, extra', '$.findings[1]: category is required', '$: acceptance is required']
   ],
   're-review': [
     { role: 're-review', summary: 'F1 addressed.', previous: [{ id: 'F1', status: 'addressed', file: 'src/a.mjs', line: 12 }], findings: [], outOfScope: [{ file: 'src/b.mjs', line: null, title: 'Old naming' }] },
@@ -76,6 +82,24 @@ for (const [name, [valid, invalid, expected]] of Object.entries(CASES)) {
     for (const e of expected) assert.ok(errors.some((got) => got.startsWith(e)), `missing "${e}" in ${JSON.stringify(errors)}`)
   })
 }
+
+test('task-review.schema.json requires acceptance on a task review only: each answer an item from 1 and a test or null', () => {
+  const schema = schemaOf('task-review')
+  const reply = { role: 'final-review', summary: 'Clean.', findings: [], unverifiable: [] }
+  assert.deepEqual(validateJson(schema, reply), [])
+  assert.deepEqual(validateJson(schema, { ...reply, role: 'review', acceptance: [{ item: 0, test: { file: '' } }, { item: 1 }, { item: 2, test: null, why: 'none' }] }), [
+    '$.acceptance[0].item: must be at least 1',
+    '$.acceptance[0].test: name is required',
+    '$.acceptance[0].test.file: must not be empty',
+    '$.acceptance[1]: test is required',
+    '$.acceptance[2]: why is not allowed'
+  ])
+  const answer = { id: 'F1', status: 'addressed', file: 'test/a.spec.mjs', line: null }
+  const reReview = (previous) => validateJson(schemaOf('re-review'), { role: 're-review', summary: 'Checked.', previous: [previous], findings: [], outOfScope: [] })
+  assert.deepEqual(reReview(answer), [])
+  assert.deepEqual(reReview({ ...answer, test: { file: 'test/a.spec.mjs', name: 'parses' } }), [])
+  assert.deepEqual(reReview({ ...answer, test: null }), ['$.previous[0].test: expected object'])
+})
 
 test('impl.schema.json requires a blocker when the outcome is not done', () => {
   const schema = schemaOf('impl')

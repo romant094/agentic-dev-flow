@@ -1122,20 +1122,44 @@ test('the retro prompt serves the retrospective, reads its input file, is read-o
   assert.doesNotMatch(prompt, /\{\{\w+\}\}/)
 })
 
+test('a task review prompt numbers the acceptance items and carries the acceptance rules', () => {
+  const root = host()
+  const q = join(root, 'q.txt')
+  writeFileSync(q, 'Review Task 1.')
+  const prompt = call(root, 'prompt', '--role', 'review', '--task', '1', '--question-file', q).prompt
+  assert.ok(prompt.includes('- Acceptance:\n  - 1. it works.'), prompt)
+  assert.match(prompt, /- Files in scope:\n(?: {2}- .*\n)+- Acceptance:\n/)
+  assert.ok(prompt.includes('Answer each item once in `acceptance`'), prompt)
+  // A task with no acceptance item gets no field; the rules still say how to answer.
+  const bare = host(PLAN.replaceAll('**Behaviour and acceptance:** it works.\n', ''))
+  writeFileSync(join(bare, 'q.txt'), 'Review Task 1.')
+  const none = call(bare, 'prompt', '--role', 'review', '--task', '1', '--question-file', join(bare, 'q.txt')).prompt
+  assert.doesNotMatch(none, /- Acceptance:/)
+  assert.ok(none.includes('Answer each item once in `acceptance`'), none)
+  assert.deepEqual(ruleSkeletons({ role: 'review' }), ['reviewer', 'acceptance', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'review' }, { testFirst: true }), ['reviewer', 'acceptance', 'test-first', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'review' }, { testFirst: true, proof: true }), ['reviewer', 'acceptance', 'test-first-proof', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'final-review' }), ['reviewer', 'git', 'reply'])
+})
+
 // ---------------------------------------------------------------- loop state by script
 
 const LOOP_FINDING = { severity: 'important', kind: 'quality', category: 'quality', file: 'src/t1.mjs', line: 3, title: 'Unchecked error', body: 'The error is dropped.\nIt reaches the caller.' }
-const loopReview = (findings, unverifiable = []) => ({ role: 'review', summary: 'Reviewed.', findings, unverifiable })
+// A task review answers the plan's one acceptance item with null: its group worktree does not
+// exist here, so the item becomes a minor acceptance finding after the reply's own.
+const loopReview = (findings, unverifiable = []) => ({ role: 'review', summary: 'Reviewed.', findings, unverifiable, acceptance: [{ item: 1, test: null }] })
+// A merge or final review built from the same reply carries no acceptance map.
+const asRole = ({ acceptance, ...reply }, role) => ({ ...reply, role })
 const loopReReview = (previous, outOfScope = []) => ({ role: 're-review', summary: 'Checked.', previous: previous.map(([id, status]) => ({ id, status, file: 'src/t1.mjs', line: 3 })), findings: [], outOfScope })
 
 test('the fix and re-review prompts render the open findings, honour the rulings and refuse when none is open', () => {
   const root = host()
   const reviewed = call(root, 'reply', '--name', 'T1 review', '--file', writeReply(root, 'T1-review', loopReview([LOOP_FINDING, { ...LOOP_FINDING, title: 'Plan says so', planMandated: true }, { ...LOOP_FINDING, severity: 'minor', title: 'Naming' }])))
-  assert.deepEqual([reviewed.result.open, reviewed.result.toRule, reviewed.result.deferred], [['F1'], ['F2'], ['F3']])
+  assert.deepEqual([reviewed.result.open, reviewed.result.toRule, reviewed.result.deferred], [['F1'], ['F2'], ['F3', 'F4']])
   // No question file: the findings are the question.
   const fix = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '1').prompt
   assert.ok(fix.includes('- Open findings:\n  - F1 (important, quality) src/t1.mjs:3: Unchecked error\n    The error is dropped.\n    It reaches the caller.'), fix)
-  assert.doesNotMatch(fix, /F2 \(|F3 \(/)
+  assert.doesNotMatch(fix, /F2 \(|F3 \(|F4 \(/)
   assert.match(fix, /None beyond the rules below\./)
   const rule = (finding, as) => appendRecord(root, CHANGE, 'ruling', { subject: 'T1', finding, as, decision: 'the plan is wrong here' })
   rule('F2', 'fix')
@@ -1152,7 +1176,7 @@ test('the fix and re-review prompts render the open findings, honour the rulings
   // A subject with no accepted review still needs the question.
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--task', '3', '--round', '1'), /needs --question-file/)
   // A plan-mandated finding alone is ruled first, not fixed.
-  call(root, 'reply', '--name', 'merge-review A', '--file', writeReply(root, 'mr', { ...loopReview([{ ...LOOP_FINDING, planMandated: true }]), role: 'merge-review' }))
+  call(root, 'reply', '--name', 'merge-review A', '--file', writeReply(root, 'mr', asRole(loopReview([{ ...LOOP_FINDING, planMandated: true }]), 'merge-review')))
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--group', 'A', '--round', '1'), /A has no open finding to fix; A is not clean \(to rule F1\)/)
 })
 
@@ -1177,12 +1201,12 @@ test('the deferred minors and out-of-scope items are collected into deferred.jso
   writeFileSync(q, 'Review the branch.')
   call(root, 'reply', '--name', 'T1 review', '--file', writeReply(root, 'T1-review', loopReview([LOOP_FINDING, { ...LOOP_FINDING, severity: 'minor', title: 'Naming', body: 'Call it parse.' }])))
   const file = join(root, '.superpowers', 'sdd', CHANGE, 'deferred.json')
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((i) => [i.subject, i.id, i.source, i.title]), [['T1', 'F2', 'minor', 'Naming']])
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((i) => [i.subject, i.id, i.source, i.title]), [['T1', 'F2', 'minor', 'Naming'], ['T1', 'F3', 'minor', 'No test exercises acceptance item 1']])
   call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr', loopReReview([['F1', 'addressed']], [{ file: 'src/old.mjs', line: 7, title: 'Old naming' }])))
   const items = JSON.parse(readFileSync(file, 'utf8'))
-  assert.deepEqual(items.map((i) => [i.subject, i.dispatch, i.source]), [['T1', 'T1 review', 'minor'], ['T1', 'T1 re-review r1', 'out-of-scope']])
+  assert.deepEqual(items.map((i) => [i.subject, i.dispatch, i.source]), [['T1', 'T1 review', 'minor'], ['T1', 'T1 review', 'minor'], ['T1', 'T1 re-review r1', 'out-of-scope']])
   const final = call(root, 'prompt', '--role', 'final-review', '--question-file', q).prompt
-  assert.ok(final.includes('- Deferred:\n  - T1 F2 (minor, quality) src/t1.mjs:3: Naming\n    Call it parse.\n  - T1 out of scope src/old.mjs:7: Old naming'), final)
+  assert.ok(final.includes('- Deferred:\n  - T1 F2 (minor, quality) src/t1.mjs:3: Naming\n    Call it parse.\n  - T1 F3 (minor, tests) test/t1.spec.mjs: No test exercises acceptance item 1\n    it works.\n  - T1 out of scope src/old.mjs:7: Old naming'), final)
   assert.ok(final.includes(`- Deferred file: ${file}`))
   assert.match(call(host(), 'prompt', '--role', 'final-review', '--question-file', q).prompt, /- Deferred: none/)
 })
