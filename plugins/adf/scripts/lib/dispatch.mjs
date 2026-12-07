@@ -255,6 +255,13 @@ export function parseGraph(planText) {
   return (parseExecutionGraph(planText)?.groups ?? []).map((g, i) => ({ letter: g.letter, number: i + 1, tasks: g.tasks, wave: g.wave }))
 }
 
+// The single-group case: exactly one wave-1 group that the apply round did not freeze (`frozen`,
+// letters). The one rule for `schedule` (lib/plan.mjs) and `planDispatch`: its tasks run in the
+// change worktree, not in a group worktree.
+export function singleGroup(groups, frozen = []) {
+  return groups.filter((g) => g.wave === 1 && !frozen.includes(g.letter)).length === 1
+}
+
 // ---------------------------------------------------------------- names
 
 export function dispatchName({ role, task, group, round, topic, check, slice, finding, capability, id, subject, pass }) {
@@ -389,8 +396,9 @@ export function replyFile(root, change, name, exists) {
 
 // inputs: { change, role, task?, group?, round?, topic?, check?, slice?, finding?, capability?, pass?,
 //           id? }   a retro takes only `id`, no change
-// tree:   { root, main, planText (null when absent), exists(path) }
-export function planDispatch(inputs, { root, main, planText, exists }) {
+// tree:   { root, main, planText (null when absent), exists(path), frozen }   `frozen` the groups
+//         the current apply round froze (lib/ledger.mjs frozenOf), none by default
+export function planDispatch(inputs, { root, main, planText, exists, frozen = [] }) {
   const name = dispatchName(inputs)
   const { change, role, task, group, round, check } = inputs
   const out = { name, role }
@@ -469,11 +477,10 @@ export function planDispatch(inputs, { root, main, planText, exists }) {
   let agentLevel = level
   if (role === 'review' || role === 're-review') agentLevel = atLeast(level, 'integration')
   if (role === 'fix' && round >= 2) agentLevel = levelAt(LEVELS.indexOf(level) + 1)
-  const single = graph.filter((g) => g.wave === 1).length === 1
   out.agent = `adf:${agentLevel}`
   out.taskLevel = level
   out.group = row.letter
-  out.worktree = single ? root : join(main, '.claude', 'worktrees', `${change}--group-${row.number}`)
+  out.worktree = singleGroup(graph, frozen) ? root : join(main, '.claude', 'worktrees', `${change}--group-${row.number}`)
   out.replyFile = replyFile(root, change, name, exists)
   return out
 }

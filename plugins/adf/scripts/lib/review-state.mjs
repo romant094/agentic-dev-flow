@@ -57,10 +57,18 @@ const isQuick = (root, change) => schemaOf(root, change).name === 'quick'
 export const QUICK_ONE_ROUND = 'a quick task has one review round; take the rest to /adf:propose'
 const affectedTests = (root, change) => readJson(join(quickDir(root, change), 'tests.json'))
 // A fix commit touches the finding's file, its tests, or both. A test of a file is a test file
-// (lib/tdd-proof.mjs's recognition) whose name, without its extension and its test marker, is
-// the file's name without its extension: `__tests__/a.spec.ts`, `a.test.ts` or `test_a.py` for `a.ts`.
+// (lib/tdd-proof.mjs's recognition) whose name, without its extension, is `test_<name>` or the
+// file's name, then any dot variants, then a test marker: `__tests__/a.spec.ts`, `a.test.ts`,
+// `test_a.py` or the variant `Name.variant.spec.tsx` for `a.ts` or `Name.tsx`. A hyphen joins a
+// name; only a dot starts a variant.
 const bareName = (path) => path.split('/').pop().replace(/\.[^.]*$/, '')
-export const isTestOf = (test, file) => test !== file && isTestFile(test) && bareName(test).replace(/[._-](?:test|spec)$/, '').replace(/^test_/, '') === bareName(file)
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export const isTestOf = (test, file) => {
+  if (test === file || !isTestFile(test)) return false
+  const bare = bareName(file)
+  const name = bareName(test)
+  return name === `test_${bare}` || new RegExp(`^${escapeRe(bare)}(\\.[\\w-]+)*[._-](test|spec)$`).test(name)
+}
 
 export class Refusal extends Error {
   constructor(message, extra = {}) {

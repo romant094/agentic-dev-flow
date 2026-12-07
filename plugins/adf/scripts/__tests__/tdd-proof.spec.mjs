@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { run as dispatch } from '../dispatch.mjs'
 import { recordReply } from '../lib/attempts.mjs'
+import { appendScripted } from '../lib/ledger.mjs'
 import { isTestFile, taskProof } from '../lib/tdd-proof.mjs'
 import { run } from '../tdd-proof.mjs'
 import { commitIn, git, host, superpowersHome } from './git-host.mjs'
@@ -114,8 +115,8 @@ const PLAN = `# Plan
 
 // A test-first task done: its commit, the accepted T1 impl reply naming it and its covering run,
 // and the settings' testFirstShares when `shares` is given.
-function doneTask(testText, shares) {
-  const { root, change } = host({ 'plan.md': PLAN, 'tasks.md': '- [ ] 1.1 f is 2\n' })
+function doneTask(testText, shares, plan = PLAN) {
+  const { root, change } = host({ 'plan.md': plan, 'tasks.md': '- [ ] 1.1 f is 2\n' })
   const parent = commitIn(change, 'src/f.mjs', 'export const f = () => 1\n')
   writeFileSync(join(change, 'src/f.mjs'), 'export const f = () => 2\n')
   mkdirSync(join(change, 'test'), { recursive: true })
@@ -165,6 +166,20 @@ test('a proof kept under other shares runs again; the same shares in another ord
   writeFileSync(settings, JSON.stringify({ testFirstShares: ['node_modules'] }))
   const again = proof()
   assert.deepEqual([again.cached, again.share], [false, ['node_modules']])
+})
+
+test('a test-first task of an apply round is proved in the change worktree', () => {
+  // Group A was merged before the round; the round's own group B is the one live wave-1 group.
+  const ROUND = PLAN.replace('| A | 1 | x | 1 |', '| A | 2 | x | 1 |\n| B | 1 | x | 1 |')
+  const { root, change } = doneTask(TEST, ['node_modules'], ROUND)
+  appendScripted(change, 'add-x', 'apply-round', { round: '1', checks: 'tree', task: '2.1', group: 'B', base: 'b', verify: 'v', frozen: 'A' })
+  const seen = []
+  const prove = (worktree, { commit }) => {
+    seen.push(worktree)
+    return { proof: true, commit }
+  }
+  taskProof(change, 'add-x', 1, { planText: ROUND, main: root, prove })
+  assert.deepEqual(seen, [change])
 })
 
 test('a test that passes without the code adds the critical tests finding to the review result', () => {

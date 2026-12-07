@@ -2,8 +2,10 @@
 - plugins/adf/skills/apply/**
 - plugins/adf/scripts/apply-status.mjs
 - plugins/adf/scripts/dispatch.mjs
+- plugins/adf/scripts/guard.mjs
 - plugins/adf/scripts/lib/apply-status.mjs
 - plugins/adf/scripts/lib/dispatch.mjs
+- plugins/adf/scripts/lib/guard.mjs
 - plugins/adf/schema/instructions/apply.md
 - plugins/adf/scripts/preflight.mjs
 -->
@@ -52,7 +54,7 @@ It stops and reports in these cases:
 
 A blocked group keeps its worktree and pauses apply. Independent groups continue.
 
-The tree guard checks after each round of dispatches that no other checkout moved. It does not stop for a move the round could not cause, and reports it as `foreign`: commits in the worktree of another change in flight that the records of that change name, or that came while those records advanced, and a fast-forward of a protected branch in the main checkout, such as a `git pull`. An uncommitted edit in the worktree of another change always stops apply.
+The tree guard checks after each round of dispatches that no other checkout moved. Apply stops for a move in the main checkout, for a move in a worktree of this change, and for a move on a file that the round's tasks name. The guard reports every other move as `foreign` and does not stop: a commit, an uncommitted edit, a branch switch, a rewind or a removed worktree, in the worktree of another change or of no change. Commits that the records of the other change name are `foreign` even on a file of the round. In the main checkout, only a fast-forward of a protected branch, such as a `git pull`, is `foreign`. For a move that stops apply, the report names the files of the round that it touched.
 
 ## What it writes and commits
 
@@ -84,5 +86,7 @@ After a `FAIL` from `/adf:verify` that needs a code change, open an apply round:
 4. Run `/adf:verify` again.
 
 `plan.mjs reopen` appends the task to `tasks.md` and `plan.md`, and commits both files.
+
+The groups merged before the round do not count. So a round with one group of its own runs its tasks in the change worktree.
 
 The Codex form of each command is in [the Codex page](../getting-started/codex.md).

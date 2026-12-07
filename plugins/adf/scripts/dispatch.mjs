@@ -151,7 +151,7 @@ import { checkSpecMergeReply, writeConflictTexts } from './lib/spec-merge.mjs'
 import { mergePreview } from './lib/specs.mjs'
 import { fixTarget, Refusal } from './lib/review-state.mjs'
 import { changeRange, recordDispositions, recordReSweep, sweepInputs } from './lib/sweep.mjs'
-import { readRecords } from './lib/ledger.mjs'
+import { frozenOf, readRecords } from './lib/ledger.mjs'
 import {
   atOrAfter,
   consolidationState,
@@ -655,7 +655,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
   }
   const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
   const checkout = main ?? mainCheckout(root)
-  const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync })
+  const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change) })
   const shown = forRuntime(plan, runtime)
   if (command === 'plan') return { ok: true, ...shown }
   const cut = {}

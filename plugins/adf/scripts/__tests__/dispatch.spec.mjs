@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { schedule } from '../lib/plan.mjs'
-import { dispatchAgent, dispatchName, MAX_ROUNDS, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, verbatimBlocks } from '../lib/dispatch.mjs'
+import { dispatchAgent, dispatchName, MAX_ROUNDS, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
 import { frameTools, renderSkeleton } from '../lib/scope.mjs'
 import { PLUGIN_ROOT, PROMPTS_DIR, run } from '../dispatch.mjs'
 import { appendRecord, appendScripted } from '../lib/ledger.mjs'
@@ -207,6 +207,10 @@ test('a task runs in its group worktree, or in the change worktree when wave 1 h
   assert.equal(planDispatch({ change: CHANGE, role: 'merge-review', group: 'B' }, tree(root)).worktree, root)
   const single = plan([['A', '1', 1], ['B', '2', 2]], [task(1, 'mechanical'), task(2, 'mechanical')])
   assert.equal(planDispatch({ change: CHANGE, role: 'impl', task: 2 }, tree(root, single)).worktree, root)
+  // The groups an apply round froze do not count: one live wave-1 group runs in the change worktree.
+  assert.equal(planDispatch({ change: CHANGE, role: 'impl', task: 3 }, { ...tree(root), frozen: ['A'] }).worktree, root)
+  assert.equal(planDispatch({ change: CHANGE, role: 'impl', task: 3 }, { ...tree(root), frozen: ['C'] }).worktree, join(MAIN, '.claude', 'worktrees', `${CHANGE}--group-2`))
+  assert.deepEqual([singleGroup(parseGraph(PLAN)), singleGroup(parseGraph(PLAN), ['A']), singleGroup(parseGraph(PLAN), ['A', 'B'])], [false, true, false])
 })
 
 test('a task outside the plan, without a level or outside the graph is refused', () => {

@@ -67,13 +67,18 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 | 24 | Retro and metrics fixes | A failed knowledge provider leaves the memory files in `fixesAfter` (#44); a shared orchestrator session counted whole in each change's metrics (#47); `lateCaught` never fires after a ruling (#49); a switch for the metrics record (#36); `subagent-cache-ttl` against the one-hour cache (#46). Released as v0.22.0 | none |
 | 25 | The flow's directory `adf/` | The committed directory `adf/` in place of `openspec/`; the planning guide's instructions in the plugin and its values in the project; the migration run by `/adf:update`, the changes in flight moved with the directory (#26). Closes #23, since `/adf:update` no longer merges the planning guide. Released as v0.22.0 | none |
 | 26 | Design decisions | The apply handoff threshold (#45), removed: no change of two windows took a handoff. The blocked group's `handoff` record stays. #31, review dispatches scaled to the change, moves to iteration 33, the review mode | none |
-| 27 | Live check | on v0.22.0 (iterations 21 to 25), then on the release of 26, on real systems: the whole cycle from `/adf:propose` in the switched origin project; `/adf:update` with the move to `adf/` on a copy of the origin project, its changes in flight included; the English check hook in a scratch repository (a blocked and a clean commit, from the main agent and a subagent); the GitLab plugin against a test GitLab project (Draft at propose, push at apply, `finalize` at archive, the degraded paths with `glab` missing and logged out); on macOS, Linux and Windows | none |
+| 27 | Live check | on v0.22.0 (iterations 21 to 25), then on the release of 26, on real systems: the whole cycle from `/adf:propose` in the switched origin project; `/adf:update` with the move to `adf/` on a copy of the origin project, its changes in flight included; the English check hook in a scratch repository (a blocked and a clean commit, from the main agent and a subagent); the GitLab plugin against a test GitLab project (Draft at propose, push at apply, `finalize` at archive, the degraded paths with `glab` missing and logged out); on macOS, Linux and Windows. Done by use, the developer's decision of 2026-12-07: the cycle ran on v0.22.0 in the usage projects many times, and the defects their retrospectives found are iterations 29 to 32 | none |
 | 28 | Jira team rules | `adf-jira` follows a team's Jira rules. The profile holds the link types and the create-screen priorities, and the runner refuses a plan with an unknown link type or a wrong priority. Create and link steps are idempotent. A description has a block the script owns. `sync-debt` reads Jira: the status of each group issue, the closed, missing and foreign groups, the candidates (open children of the debt epic and open bugs) and the issue keys the entries mention. It joins candidates in the initial status, sets priority, assignee and a justification line, links the mentioned keys, and writes the key of a created issue back to the entries even when a later step failed. A default link table serves `task`, `epic`, `bulk`, `comment` and `sync-debt`. `task` and `epic` set priority and assignee by the rules in `conventions.md`, and `setup` asks for them. `worklog` reads `conventions.md` first, and `local.md` may override it. The new `versions` skill creates, renames, dates and releases Jira versions behind the plan gate (docs/iterations/28-jira-team-rules.md). `adf-jira` 0.7.0; the package release follows with the next fixes | none |
+| 29 | Flow blockers | The defects that break the host or stop the flow: the suite leaves its temp dirs in `$TMPDIR` (#78); a round's implementer goes to a group worktree that does not exist (#77); a group with no commits never counts as merged (#76); the tree guard stops a round on the work of a parallel session (#67); the review stage refuses a fix that updates a variant test (#68) (`docs/iterations/29-flow-blockers.md`) | none |
+| 30 | Extra rounds | The defects that cost an extra round: verify c4 finds a behaviour defect after every review passed (#69); a fix closes one instance of a defect class (#70); the plan's risk check misses a step that depends on an unmerged merge request (#75); every capability level inherits the session's model (#32, #11) | none |
+| 31 | Verify signal | Every verify reads PASS WITH WARNINGS (#73); a verify warning that nothing acts on (#30, #50) | none |
+| 32 | Retro signals | A refused prose reply keeps only the error (#72); `lateCaught` and `prematureDone` miss the apply rounds of a verify `FAIL` (#71); `fixesAfter` counts fixes that share only a locale file (#74) | none |
+| 33 | Review mode | `/adf:init` records the review mode in `adf/settings.json`: a review after each round, as today, or one review of the whole change at the end; apply reads it by script | none |
 
 Iterations 21 to 25 went out as v0.22.0 on 2026-11-20, before the live check (the developer's
 decision, 2026-11-20, in place of one release for 21 to 27 after it). Iteration 26 goes out in the
-next release. The live check (27) runs on v0.22.0, the move to `adf/` in the origin project
-included. An urgent defect may get a patch release of its own.
+next release. The live check (27) is done by use on v0.22.0. An urgent defect may get a patch
+release of its own.
 
 Rows renumbered on 2026-11-04, the developer's decision: Codex (was 19) moved before the guide;
 the guide was 16a, the quick task 17, the live check 18. Iteration records written before that
@@ -81,6 +86,8 @@ date use the old numbers.
 On 2026-11-05 the merge request links became 19, before the quick task (now 20) and the live check
 (now 21).
 On 2026-11-19 the fix iterations became 21 to 26, and the live check moved to 27.
+On 2026-12-07 the open bugs were ordered by severity, most critical first (the developer's
+decision): #32 and #11 moved from 26 to 30, #30 and #50 to 31. The review mode (33) comes last.
 
 Inputs kept in the origin project (local, not in this repository): the decomposition analysis
 and the drafts of the contract and the Jira integration.

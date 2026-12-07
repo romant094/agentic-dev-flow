@@ -11,6 +11,7 @@ import {
   addDuringApply,
   addRoundTask,
   computeGraph,
+  dispatchTasks,
   frozenGroups,
   graphFindings,
   lintPlanText,
@@ -323,6 +324,15 @@ test('schedule: one wave-1 group is the single-group case; a defective graph is 
 
 // ---------------------------------------------------------------- added during apply
 
+test('dispatchTasks: a task dispatch names its task, a group dispatch the tasks of its group, any other dispatch every task', () => {
+  const text = plan()
+  assert.deepEqual(dispatchTasks(text, { task: 2 }), [2])
+  assert.deepEqual(dispatchTasks(text, { group: 'A' }), [1, 2])
+  assert.deepEqual(dispatchTasks(text, { group: 'Z' }), [], 'an unknown group names no task')
+  assert.deepEqual(dispatchTasks(plan(undefined, ''), { group: 'A' }), [], 'a plan with no graph has no group')
+  assert.deepEqual(dispatchTasks(text, {}), [1, 2, 3])
+})
+
 test('unplanned files get the owner whose files the touching commits changed most', () => {
   const text = plan()
   const commits = [
@@ -603,6 +613,10 @@ test('plan.mjs reopen: refused without a committed FAIL; then writes both files,
   const { applyStatus } = await import('../lib/apply-status.mjs')
   const status = applyStatus(change, 'add-x')
   assert.deepEqual([status.single, status.remaining, status.round], [true, ['3.1'], { round: 1, base, checks: ['tree', 'ext:db:schema'], tasks: ['3.1'], group: 'C', frozen: ['A', 'B'] }])
+  // The dispatch, the reply check and the tree guard place the round's task in the change worktree too.
+  assert.equal((await import('../dispatch.mjs')).run(['plan', '--change', 'add-x', '--role', 'impl', '--task', '4', '--root', change]).worktree, change)
+  assert.equal((await import('../lib/reply.mjs')).replyContext(change, 'add-x', 'T4 impl').worktree, change)
+  assert.deepEqual((await import('../lib/guard.mjs')).targetsOf(change, 'add-x', ['T4 impl']), [{ name: 'T4 impl', worktree: change }])
   // A second task for the same FAIL record joins the round.
   const more = await reopen('and the docs')
   assert.deepEqual([more.result.round, more.result.opened, more.result.item, more.result.group], [1, false, '3.2', 'C'])

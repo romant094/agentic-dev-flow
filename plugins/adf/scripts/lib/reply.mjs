@@ -69,11 +69,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url'
 import { attemptsFile } from './attempts.mjs'
 import { globToRegExp } from './changes.mjs'
-import { APPLY_SCHEMAS, parseGraph, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
+import { APPLY_SCHEMAS, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
-import { isSweepId, readRecords } from './ledger.mjs'
+import { frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
-import { parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
+import { dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
 import { readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
@@ -333,13 +333,6 @@ export const ROLES = {
 
 export const schemaOf = (role) => readSchema(join(SCHEMA_DIR, ROLES[role].schema))
 
-// The tasks whose **Files:** bound a dispatch: its task, its group's tasks, or every task.
-function scopeOf(planText, parts) {
-  if (parts.task !== undefined) return [parts.task]
-  if (parts.group !== undefined) return parseGraph(planText).find((g) => g.letter === parts.group)?.tasks ?? []
-  return parsePlan(planText).tasks.map((t) => t.number)
-}
-
 // What the checker of `name`'s role reads besides the reply. Throws a ReplyError when the name is
 // no reply role's or does not fit the change (no plan, a task or group the plan lacks).
 export function replyContext(root, change, name, { main = root } = {}) {
@@ -350,8 +343,8 @@ export function replyContext(root, change, name, { main = root } = {}) {
     if (parts.role === 'impl' || parts.role === 'fix') {
       const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
       if (planText === null) throw new Error(`${CHANGES_DIR}/${change}/plan.md does not exist`)
-      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync })
-      Object.assign(ctx, { planText, worktree: plan.worktree, scope: scopeOf(planText, parts) })
+      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change) })
+      Object.assign(ctx, { planText, worktree: plan.worktree, scope: dispatchTasks(planText, parts) })
     }
     if ([...REVIEW_ROLES, 're-review'].includes(parts.role)) {
       // The final review's loop counts from the current apply round (lib/loop.mjs subjectSince).
