@@ -255,11 +255,17 @@ export function parseGraph(planText) {
   return (parseExecutionGraph(planText)?.groups ?? []).map((g, i) => ({ letter: g.letter, number: i + 1, tasks: g.tasks, wave: g.wave }))
 }
 
-// The single-group case: exactly one wave-1 group that the apply round did not freeze (`frozen`,
-// letters). The one rule for `schedule` (lib/plan.mjs) and `planDispatch`: its tasks run in the
-// change worktree, not in a group worktree.
+// The letters of the wave-1 groups that the apply round did not freeze (`frozen`, letters): the
+// groups a run fans out (lib/metrics-records.mjs readCompliance counts them per run).
+export function liveWave1(groups, frozen = []) {
+  return groups.filter((g) => g.wave === 1 && !frozen.includes(g.letter)).map((g) => g.letter)
+}
+
+// The single-group case: exactly one live wave-1 group (liveWave1). The one rule for `schedule`
+// (lib/plan.mjs) and `planDispatch`: its tasks run in the change worktree, not in a group
+// worktree.
 export function singleGroup(groups, frozen = []) {
-  return groups.filter((g) => g.wave === 1 && !frozen.includes(g.letter)).length === 1
+  return liveWave1(groups, frozen).length === 1
 }
 
 // ---------------------------------------------------------------- names

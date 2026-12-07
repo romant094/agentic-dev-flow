@@ -10,8 +10,10 @@
 //   readFindings    attempts.jsonl   per review layer, from the accepted (checked) replies only;
 //                   + review/        ai-review from review/r<k>/findings.json; an absent layer
 //                                    has no entry
-//   readCompliance  plan.md          wave-1 fan-out: the wave-1 groups (two or more) against the
-//                   + attempts.jsonl groups a group dispatch name of the log carries
+//   readCompliance  plan.md          wave-1 fan-out: the live wave-1 groups of each run with two
+//                   + attempts.jsonl or more (the original apply and each apply round of the
+//                   + ledger.jsonl   ledger) against the groups a group dispatch name of the log
+//                                    carries
 //   readTests       tests/*.json     { runs, failed, uncounted }
 //   readReview      review/          verdict (review.md), rounds, dispositions
 //   readVerify      verify/run.json  each check's verdict, warnings, the out-of-plan files
@@ -24,7 +26,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { attemptsFile, parseEvents } from './attempts.mjs'
 import { changeDir, changeDirOf } from './changes.mjs'
-import { MAX_ATTEMPTS, parseGraph, parseName, sddDir } from './dispatch.mjs'
+import { liveWave1, MAX_ATTEMPTS, parseGraph, parseName, sddDir } from './dispatch.mjs'
 import { ledgerPath, readLedger as parseLedger, unresolvedDebt } from './ledger.mjs'
 import { checkRecord, loadState, reviewDir } from './review-state.mjs'
 import { readTestRecord, TESTS_DIR } from './suite.mjs'
@@ -145,10 +147,15 @@ export function readFindings(root, change) {
 
 // ---------------------------------------------------------------- compliance
 
-// Required: the plan's wave-1 group letters when there are two or more (one wave-1 group runs as
-// a single pass, with nothing to fan out). Performed: the wave-1 letters a group dispatch name of
-// the log carries (`merge-review <G>`, `fix <G>`, `re-review <G>`): a group merged from its own
-// worktree is merge-reviewed under its letter. Never `git worktree list`, empty by archive.
+// Required: the live wave-1 groups (lib/dispatch.mjs liveWave1) of each run that had two or
+// more; one runs as a single pass, with nothing to fan out. The runs: the original apply, round 0,
+// and each apply round of the ledger's `apply-round` records. The final plan holds every round's
+// own row (a record's `group`, `none` for no row): round 0 is the plan's rows less every round's
+// group, nothing frozen; round k is the rows less the groups of the rounds after it, with round
+// k's `frozen`. Performed: the required letters a group dispatch name of the log carries
+// (`merge-review <G>`, `fix <G>`, `re-review <G>`): a group merged from its own worktree is
+// merge-reviewed under its letter. Never `git worktree list`, empty by archive. A ledger that
+// does not parse leaves the runs unknown: no value, and the reason.
 export function readCompliance(root, change) {
   const planFile = changeFile(root, change, 'plan.md')
   if (!existsSync(planFile)) return absent(`no ${relative(root, planFile).split(sep).join('/')}`)
@@ -156,10 +163,30 @@ export function readCompliance(root, change) {
   if (groups.length === 0) return absent('the plan has no Execution Graph group table')
   const log = events(root, change)
   if (log.value === null) return log
-  const wave1 = groups.filter((g) => g.wave === 1).map((g) => g.letter)
-  const required = wave1.length >= 2 ? wave1 : []
+  const file = ledgerPath(root, change)
+  let records = []
+  try {
+    records = existsSync(file) ? parseLedger(readFileSync(file, 'utf8')) : []
+  } catch (error) {
+    return absent(`${rel(change, 'ledger.jsonl')} does not parse: ${error.message}`)
+  }
+  const list = (v) => (typeof v === 'string' && v !== 'none' ? v.split(',') : [])
+  // Each apply round's own group and frozen groups, from its first record.
+  const rounds = new Map([[0, { group: null, frozen: [] }]])
+  for (const r of records.filter((x) => x.kind === 'apply-round')) {
+    const k = Number(r.round)
+    if (Number.isInteger(k) && k > 0 && !rounds.has(k)) rounds.set(k, { group: r.group === 'none' ? null : (r.group ?? null), frozen: list(r.frozen) })
+  }
+  const order = [...rounds.keys()].sort((a, b) => a - b)
+  const live = new Set()
+  for (const k of order) {
+    const later = new Set(order.filter((j) => j > k).map((j) => rounds.get(j).group).filter(Boolean))
+    const run = liveWave1(groups.filter((g) => !later.has(g.letter)), rounds.get(k).frozen)
+    if (run.length >= 2) for (const letter of run) live.add(letter)
+  }
+  const required = groups.map((g) => g.letter).filter((letter) => live.has(letter))
   const seen = new Set(log.value.map((e) => parseName(e.name)?.group).filter(Boolean))
-  return present([{ rule: FANOUT_RULE, required, performed: wave1.filter((g) => seen.has(g)) }])
+  return present([{ rule: FANOUT_RULE, required, performed: required.filter((g) => seen.has(g)) }])
 }
 
 // ---------------------------------------------------------------- tests
