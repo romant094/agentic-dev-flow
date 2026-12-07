@@ -15,13 +15,12 @@
 // working tree. Machine paths are kept out of a record: it is committed.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBranches } from './branches.mjs'
 import { ARCHIVE, CHANGES_DIR, changeDirOf, parseTasks, readChangeMeta } from './changes.mjs'
 import { FLOW_ROOTS } from './layout.mjs'
-import { parseName } from './dispatch.mjs'
+import { agentTexts, parseName } from './dispatch.mjs'
 import { readSchema, validateJson } from './json-schema.mjs'
 import { readRecords } from './ledger.mjs'
 import { computeFacts, dayOf, levelOf, maxTurnsFromAgents, TOKEN_FIELDS, UNDATED } from './metrics-facts.mjs'
@@ -30,7 +29,7 @@ import { costOf, priceAt } from './prices.mjs'
 import { pluginDir, readRegistry } from './registry.mjs'
 import { detectRuntime } from './runtime.mjs'
 import { quickPlanSteps } from './schema.mjs'
-import { defaultProjectsDir, onChangeBranch, readTranscripts, RUNTIME } from './transcripts.mjs'
+import { defaultProjectsDir, onChangeBranch, readTranscripts, RUNTIME, scrubber } from './transcripts.mjs'
 
 export const SCHEMA_VERSION = 2
 export const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -168,13 +167,7 @@ export function generatorOf(root, { pluginRoot = PLUGIN_ROOT, home } = {}) {
 }
 
 function maxTurnsOf(pluginRoot) {
-  const dir = join(pluginRoot, 'agents')
-  if (!existsSync(dir)) return {}
-  return maxTurnsFromAgents(
-    readdirSync(dir)
-      .filter((f) => f.endsWith('.md'))
-      .map((f) => readFileSync(join(dir, f), 'utf8'))
-  )
+  return maxTurnsFromAgents(agentTexts(join(pluginRoot, 'agents')))
 }
 
 // ---------------------------------------------------------------- build
@@ -182,13 +175,6 @@ function maxTurnsOf(pluginRoot) {
 function metaBase(root, dir) {
   const base = readChangeMeta(root, dir)?.base
   return typeof base === 'string' && base.trim() ? base : null
-}
-
-// Machine paths out of a reason: the root, the transcript directory and the home directory.
-const scrubber = (root, projectsDir) => {
-  const home = homedir()
-  const projects = projectsDir.startsWith(`${home}${sep}`) ? `~${projectsDir.slice(home.length)}` : '<projects>'
-  return (text) => String(text).split(root).join('.').split(projectsDir).join(projects).split(home).join('~')
 }
 
 function transcriptSessions(tx, facts) {
@@ -210,7 +196,8 @@ function disagreementsOf(tx, ledger) {
 export function buildRecord({ root, change, branch, base, now = new Date(), projectsDir = defaultProjectsDir(), home, pluginRoot = PLUGIN_ROOT, runtime = detectRuntime({ scriptPath: fileURLToPath(import.meta.url) }) } = {}) {
   root = realpathSync(resolve(root))
   const git = gitOf(root)
-  const scrub = scrubber(root, resolve(projectsDir))
+  // Machine paths out of a reason (lib/transcripts.mjs scrubber).
+  const scrub = scrubber({ roots: [root], projectsDir: resolve(projectsDir) })
   const at = (now instanceof Date ? now : new Date(now)).toISOString()
   const dir = changeDirOf(root, change)
   branch ??= git('branch', '--show-current') || null

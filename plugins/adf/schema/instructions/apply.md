@@ -249,7 +249,7 @@ reply file, and record no reply a second time through another call. Route on `ne
     and `result.next` what follows: `review` (after an `impl`) or `re-review` (after a `fix`),
     over `result.range`, the review package's base and head; `read-concerns`, read
     `result.concerns` first, each marked `agent` or `script` (a file outside the task's
-    `**Files:**`, a covering run with no count line); `provide-context`, answer
+    `**Files:**`, no covering run that printed a count line); `provide-context`, answer
     `result.blocker` and resume the agent, or, where the harness cannot resume it, dispatch the
     prompt afresh with the answer in its question; `blocked`, assess `result.blocker` as the skill's
     BLOCKED handling does. `result.commits` and `result.tests` are read from git and from the
@@ -577,7 +577,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/plan.mjs" reopen --change <change> --title "
 ```
 
 It refuses unless `verify.md` is committed with its last `Verdict:` line `FAIL`; a `PASS WITH
-WARNINGS` record goes to the review, whose fix loop takes defects. It appends the item to
+WARNINGS` record opens no round: its warnings are for the developer to read, and the review comes next. It appends the item to
 `tasks.md` under the round's own group, the task to `plan.md` with its back-reference, and the
 task to the round's own wave-1 row of the Execution Graph; it refuses a task that adds a plan-lint
 error, commits both files, and writes the `apply-round` ledger record: the round, the failing

@@ -634,12 +634,13 @@ export function standingRecord(root, change) {
 }
 
 // Whether HEAD moved from `from` only by commits no round reads (outsideReview); false when
-// `from` is not an ancestor of HEAD. Verify reads it too: such a move opens no new session.
-export function onlyOutsideReview(root, change, from) {
+// `from` is not an ancestor of HEAD. Verify reads it too: such a move opens no new session. A
+// commit whose sha is in `keep` counts as one no round reads: verify passes its doc-edit commits.
+export function onlyOutsideReview(root, change, from, { keep = [] } = {}) {
   const git = gitAt(root)
   if (!isAncestor(git, from, 'HEAD')) return false
   const config = reviewConfig(root)
-  return git('rev-list', `${from}..HEAD`).split('\n').filter(Boolean).every((sha) => outsideReview(git, sha, change, config))
+  return git('rev-list', `${from}..HEAD`).split('\n').filter(Boolean).every((sha) => keep.includes(sha) || outsideReview(git, sha, change, config))
 }
 
 // The commits after the last round's fix base that no round reviewed and that are neither a
@@ -814,7 +815,8 @@ const KINDS = [
 
 // Reads a review record as archive does: the verdict token compared for equality after the
 // field's colon (backticks, asterisks and spaces dropped), the reviewed commit's sha, the rounds,
-// the counts as the metrics read them, and the findings table's dispositions. ok is false when the
+// the counts as the metrics read them, and the findings table's dispositions with the round of
+// each row (null with no Round column, or a cell that is not a whole number). ok is false when the
 // verdict or the sha cannot be read; what else is missing or malformed is in `warnings`: rounds
 // above the cap with no **Round cap** line, a disposition cell outside the template's forms.
 export function checkRecord(text) {
@@ -848,14 +850,15 @@ export function checkRecord(text) {
     }
     const header = (rows[0] ?? []).map((c) => c.toLowerCase())
     const col = (...names) => header.findIndex((h) => names.includes(h))
-    const [id, severity, location, disposition] = [col('#', 'id'), col('severity'), col('where', 'location'), col('disposition')]
+    const [id, round, severity, location, disposition] = [col('#', 'id'), col('round'), col('severity'), col('where', 'location'), col('disposition')]
     if (disposition < 0) warnings.push('the findings table has no Disposition column')
     else {
       for (const row of rows.slice(2)) {
         const text = row[disposition] ?? ''
         if (/no findings/i.test(text)) continue
         const kind = KINDS.find(([re]) => re.test(text))?.[1] ?? 'other'
-        dispositions.push({ id: row[id] ?? null, severity: row[severity] ?? null, where: (row[location] ?? '').replace(/`/g, ''), disposition: text, kind })
+        const k = /^\d+$/.test(row[round] ?? '') ? Number(row[round]) : null
+        dispositions.push({ id: row[id] ?? null, round: k, severity: row[severity] ?? null, where: (row[location] ?? '').replace(/`/g, ''), disposition: text, kind })
       }
     }
   }

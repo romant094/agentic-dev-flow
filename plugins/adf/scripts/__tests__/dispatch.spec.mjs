@@ -17,6 +17,7 @@ import { subjectState, writeDeferred } from '../lib/loop.mjs'
 import { readLedger as readMetricsLedger, readReplies } from '../lib/metrics-records.mjs'
 import { ROLES as REPLY_ROLES } from '../lib/reply.mjs'
 import { superpowersHome } from './git-host.mjs'
+import { prompt, response, toolRun, writeAgents } from './agent-transcripts.mjs'
 import { RUNTIMES } from '../lib/runtime.mjs'
 import { setSetting } from '../lib/settings.mjs'
 
@@ -806,6 +807,7 @@ test('two invalid replies of one dispatch give retry, then stop; a stopped dispa
   assert.throws(() => call(root, 'reply', '--name', 'T3 impl', '--file', writeReply(root, 'good', IMPL_OK)), /stopped after 2 invalid replies/)
   assert.deepEqual(events(root).map((e) => e.event), ['dispatch', 'invalid', 'dispatch', 'invalid'])
   assert.deepEqual(Object.keys(events(root)[1]).sort(), ['at', 'errors', 'event', 'file', 'mode', 'name', 'next'])
+  assert.deepEqual(events(root)[3].prose, { none: 'no session id: CLAUDE_CODE_SESSION_ID is not set' })
   // Without resume the retry is a fresh dispatch; a valid reply proceeds.
   const fresh = call(root, 'reply', '--name', 'T4 impl', '--file', bad, '--resume', 'no')
   assert.deepEqual([fresh.next, fresh.mode], ['retry', 'fresh'])
@@ -820,6 +822,34 @@ test('two invalid replies of one dispatch give retry, then stop; a stopped dispa
   assert.equal(cli(root, 'reply', '--change', CHANGE, '--name', 'T5 impl', '--file', bad, '--resume', 'maybe').status, 2)
   assert.throws(() => call(root, 'reply', '--name', 'verify c4', '--file', bad), /run verify\.mjs run first/)
   assert.throws(() => call(root, 'reply', '--name', 'T3 implement', '--file', bad), /fixed form/)
+})
+
+// A reply in prose with no file: the refusal keeps the agent's last run, read from its transcript,
+// so a retrospective tells an agent at its turn ceiling from one that skipped the write.
+test('a missing reply file records prose from the dispatched agent\'s transcript; a reply with a file records none', () => {
+  const root = host()
+  const at = (s) => new Date(Date.parse('2026-10-01T10:00:00.000Z') + s * 1000).toISOString()
+  const records = [prompt(at(0), 'Implement Task 3.'), ...toolRun(119, at(1)), response('last', at(1000), { text: 'I ran out of turns' })]
+  const projectsDir = writeAgents({ repoPath: root, agents: [{ id: 'a1', description: 'T3 impl', records }] })
+  const reply = (name, file) => run(['reply', '--change', CHANGE, '--name', name, '--file', file, '--root', root], { main: MAIN, env: { CLAUDE_CODE_SESSION_ID: 'S1' }, runtime: 'claude-code', projectsDir })
+  const out = reply('T3 impl', join(root, 'replies', 'absent.json'))
+  assert.deepEqual([out.valid, out.next, out.prose], [false, 'retry', undefined])
+  const refused = events(root).at(-1)
+  assert.deepEqual(refused.prose, { turns: 120, maxTurns: 120, atCeiling: true, stopReason: 'tool_use', tail: 'I ran out of turns', truncated: false })
+  assert.match(refused.errors[0], /no reply file .*a reply that is prose and no file is a refusal/)
+  reply('T4 impl', writeReply(root, 'bad', { role: 'impl', status: 'DONE' }))
+  assert.equal(Object.hasOwn(events(root).at(-1), 'prose'), false)
+})
+
+test('a reader that throws gives prose none with its error, and the refusal is still recorded', () => {
+  const root = host()
+  const projectsDir = join(root, 'projects')
+  writeFileSync(projectsDir, 'a file, not a directory\n')
+  const out = run(['reply', '--change', CHANGE, '--name', 'T3 impl', '--file', join(root, 'replies', 'absent.json'), '--root', root], { main: MAIN, env: { CLAUDE_CODE_SESSION_ID: 'S1' }, runtime: 'claude-code', projectsDir })
+  assert.deepEqual([out.valid, out.next], [false, 'retry'])
+  const refused = events(root).at(-1)
+  assert.match(refused.prose.none, /ENOTDIR/)
+  assert.equal(refused.next, 'retry')
 })
 
 // A valid NEEDS_CONTEXT reply after one schema retry once used up the limit by dispatch count, so

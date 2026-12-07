@@ -34,7 +34,7 @@
     },
     {
       "name": "adf-english-check",
-      "version": "0.8.2",
+      "version": "0.9.0",
       "description": "Stops an agent's git commit when the files in scope hold non-English text",
       "source": {
         "source": "local",

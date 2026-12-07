@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { run as dispatch } from '../dispatch.mjs'
 import { parseName } from '../lib/dispatch.mjs'
 import { checkReply, replyContext, ROLES } from '../lib/reply.mjs'
-import { runCovering } from '../lib/suite.mjs'
+import { NO_COUNT_LINE, runCovering } from '../lib/suite.mjs'
 import { run as runCli, UsageError } from '../reply.mjs'
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'reply.mjs')
@@ -199,6 +199,37 @@ test('a failing last run, or one that ran no test, is refused for done; blocked 
   assert.deepEqual([context.result.status, context.result.next, context.result.range, context.result.tests.result], ['NEEDS_CONTEXT', 'provide-context', null, null])
 })
 
+test('the count comes from the last run that printed a count line: a later run with none adds no concern, only uncounted runs add one, and a failed or empty counted run is refused', () => {
+  const { root } = host()
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  let minute = 0
+  const run = (mode) => covering(root, 'T1 impl', mode, `2026-10-19T10:${String(minute++).padStart(2, '0')}:00.000Z`)
+  const reply = (testRuns) => check(root, 'T1 impl', implReply({ commits: [sha], testRuns }))
+  // A type check after the tests prints no count line: the tests' run gives the count.
+  const counted = reply([run('pass'), run('none')])
+  assert.deepEqual(counted.errors, [])
+  assert.deepEqual([counted.result.status, counted.result.concerns, counted.result.tests.counts, counted.result.tests.result], ['DONE', [], { pass: 1, fail: 0, skipped: 0, total: 1 }, 'pass'])
+  const none = run('none')
+  const uncounted = reply([none])
+  assert.deepEqual([uncounted.result.status, uncounted.result.concerns, uncounted.result.tests.counts], ['DONE_WITH_CONCERNS', [{ text: NO_COUNT_LINE, file: none, source: 'script' }], null])
+  const red = run('fail')
+  assert.deepEqual(reply([red, run('none')]).errors, [`$.testRuns: the last run that counted tests, ${red}, failed (exit 1, failing parses); a done reply needs a passing run`])
+  const zero = run('zero')
+  assert.deepEqual(reply([zero, run('none')]).errors, [`$.testRuns: the last run that counted tests, ${zero}, ran no test`])
+})
+
+test('a failed counted run, then a passing counted run, then a run with no count line, is DONE with the passing run\'s count', () => {
+  const { root } = host()
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  let minute = 0
+  const run = (mode) => covering(root, 'T1 impl', mode, `2026-10-19T11:${String(minute++).padStart(2, '0')}:00.000Z`)
+  const red = run('fail')
+  const green = run('pass')
+  const done = check(root, 'T1 impl', implReply({ commits: [sha], testRuns: [red, green, run('none')] }))
+  assert.deepEqual(done.errors, [])
+  assert.deepEqual([done.result.status, done.result.concerns, done.result.tests.counts, done.result.tests.result], ['DONE', [], { pass: 1, fail: 0, skipped: 0, total: 1 }, 'pass'])
+})
+
 test('a test-run record of another dispatch, outside the tests directory or not a record, is refused', () => {
   const { root } = host()
   const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
@@ -226,7 +257,7 @@ test('a file outside the task scope, and a run with no count line, make DONE_WIT
   const fix = covering(root, 'fix r1', 'none')
   const final = check(root, 'fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [fix] }))
   assert.deepEqual([final.result.status, final.result.next, final.result.outOfScope], ['DONE_WITH_CONCERNS', 'read-concerns', ['README.md']])
-  assert.deepEqual(final.result.concerns[0], { text: `the last covering run ${fix} printed no count line, so what it ran is unconfirmed`, file: fix, source: 'script' })
+  assert.deepEqual(final.result.concerns[0], { text: NO_COUNT_LINE, file: fix, source: 'script' })
   // A fix within its task's files is DONE and goes to its re-review.
   const fixed = commit(root, { 'src/a.mjs': 'export const a = 3\n' })
   const task = check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [fixed], testRuns: [covering(root, 'T1 fix r1', 'pass')] }))

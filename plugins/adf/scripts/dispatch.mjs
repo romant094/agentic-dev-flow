@@ -89,14 +89,17 @@
 //       `retry` (the first) or `stop` (the second: BLOCKED, nothing it reported is recorded,
 //       `reset` as `attempt` gives it);
 //       mode `resume` on a retry, `fresh` when --resume no says the harness cannot resume the
-//       agent, else null. A missing reply file is a refused reply. The checkers: lib/reply.mjs
+//       agent, else null. A missing reply file is a refused reply: its `invalid` event keeps
+//       `prose`, the agent's last run read from its transcript (lib/attempts.mjs missingReply),
+//       and the output does not carry it. The checkers: lib/reply.mjs
 //       for the apply roles, whose computed `result` (the impl status, the review verdicts, ...)
 //       the valid event records and the output carries; review.mjs checkFindings for ai-review,
 //       checkFix for ai-fix (its finding must be the name's), spec-merge.mjs
 //       checkSpecMergeReply against the capability's conflicts,
 //       ingest.mjs checkIngestFile against the ingest input; lib/verify-reply.mjs for `verify c4`
 //       and `verify c8`, which on a valid reply also writes the section verify.mjs verdict reads
-//       (and, for c8, verify/c8.diff), returned as `section`; their retries count from the verify
+//       (and its joined patches: verify/c8.diff for c8, verify/c4.diff for c4), returned as
+//       `section`; their retries count from the verify
 //       session's start. A valid `sweep p1` or `sweep p2` reply's dispositions are written as
 //       `debt` records in the same call, once per requirement over both passes (lib/sweep.mjs
 //       recordDispositions), listed as `debt`: each id, or why it was skipped
@@ -129,7 +132,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readArchiveState } from './lib/archive.mjs'
-import { attemptsFile, recordDispatch, recordReply, resetAttempts, runSince, standingOf } from './lib/attempts.mjs'
+import { attemptsFile, missingReply, recordDispatch, recordReply, resetAttempts, runSince, standingOf } from './lib/attempts.mjs'
 import {
   dispatchAgent,
   ARCHIVE_ROLES,
@@ -178,7 +181,7 @@ import {
 } from './lib/loop.mjs'
 import { readTaskProof, taskProof } from './lib/tdd-proof.mjs'
 import { gitIn } from './lib/workspace.mjs'
-import { c4Inputs, candidatesFile, recordVerifyReply, schemaPath } from './lib/verify-reply.mjs'
+import { c4Inputs, c4Scope, candidatesFile, recordVerifyReply, schemaPath } from './lib/verify-reply.mjs'
 import { skillCandidates } from './lib/verify.mjs'
 import { CHANGES_DIR, GUIDE_FILE, SETTINGS_FILE } from './lib/layout.mjs'
 import { getSetting } from './lib/settings.mjs'
@@ -478,11 +481,10 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     if (run === null) throw new DispatchError(`no ${join(verify, 'run.json')}: run verify.mjs run first`)
     const { base, head } = JSON.parse(run)
     fields.push(['Base', base], ['Range', base && head ? `${base}..${head}` : undefined], ['Run record', join(verify, 'run.json')])
-    const changeDir = join(root, CHANGES_DIR, change)
     if (inputs.check === 'c4') {
-      // The checks run with the developer are recorded runs: what they exercised counts.
-      const developer = join(verify, 'developer.txt')
-      fields.push(['Files in scope', [join(changeDir, 'design.md'), join(changeDir, 'specs'), join(changeDir, 'tasks.md'), join(changeDir, 'plan.md'), ...(existsSync(developer) ? [developer] : [])]])
+      // One list with the checker of `untestable.where` (lib/verify-reply.mjs c4Scope); the checks
+      // run with the developer (developer.txt) are recorded runs: what they exercised counts.
+      fields.push(['Files in scope', c4Scope(root, change)])
       // The lists the reply answers entry by entry, from the script (lib/verify-reply.mjs).
       let listed
       try {
@@ -563,12 +565,14 @@ function replyErrors(parts, text, { root, change, file, main }) {
   throw new DispatchError(`a ${role} reply has no checker here`)
 }
 
-function recordReplyOf(values, { root, change, main }) {
+// `transcripts` ({ env, runtime, projectsDir }) is where a reply in prose is read from
+// (lib/attempts.mjs missingReply).
+function recordReplyOf(values, { root, change, main, transcripts }) {
   const { name, file } = values
   const parts = parseName(name)
   if (!parts) throw new DispatchError(`"${name}" is not a dispatch name in the fixed form`)
   if (values.resume !== undefined && !['yes', 'no'].includes(values.resume)) throw new UsageError('--resume is yes or no')
-  if (parts.role === 'verify') return recordVerifyReply(root, change, { name, file, resume: values.resume !== 'no' })
+  if (parts.role === 'verify') return recordVerifyReply(root, change, { name, file, resume: values.resume !== 'no', transcripts })
   const path = resolve(root, file)
   // The review stage and an apply round's restarted roles count only their current run's events
   // (lib/attempts.mjs runSince).
@@ -576,12 +580,12 @@ function recordReplyOf(values, { root, change, main }) {
   // A stopped dispatch's reply is not checked: recordReply refuses it.
   const stopped = standingOf(root, change, name, { since }).next === 'stop'
   const text = stopped ? null : readOr(path)
-  const { errors, result } = stopped
+  const { errors, result, prose } = stopped
     ? { errors: [] }
     : text === null
-      ? { errors: [`no reply file ${path}: a reply that is prose and no file is a refusal`] }
+      ? missingReply(path, { name, repoPath: root, ...transcripts })
       : replyCheck(parts, text, { root, change, name, file: path, main })
-  const recorded = recordReply(root, change, { name, file: path, errors, result, resume: values.resume !== 'no', since })
+  const recorded = recordReply(root, change, { name, file: path, errors, result, prose, resume: values.resume !== 'no', since })
   // The deferred list follows every accepted review and re-review.
   if (recorded.valid && LOOP_ROLES.includes(parts.role)) writeDeferred(root, change)
   // An accepted sweep's dispositions become debt records in the same call (lib/sweep.mjs).
@@ -617,7 +621,7 @@ function forRuntime(plan, runtime, levelModels) {
   return runtime === 'codex' ? { ...rest, level, ...fields } : { ...plan, ...fields }
 }
 
-export function run(argv, { cwd = process.cwd(), main, env = process.env, runtime = detectRuntime({ env, scriptPath: PLUGIN_ROOT }) } = {}) {
+export function run(argv, { cwd = process.cwd(), main, env = process.env, runtime = detectRuntime({ env, scriptPath: PLUGIN_ROOT }), projectsDir } = {}) {
   const { values, rest } = parse(argv)
   const [command, ...extra] = rest
   if (extra.length > 0 || !['plan', 'prompt', 'attempt', 'reset', 'round', 'reply'].includes(command) || !values.change) throw new UsageError(USAGE)
@@ -641,7 +645,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
 
   if (command === 'reply') {
     if (!values.name || !values.file || Object.keys(values).some((k) => !['change', 'name', 'file', 'resume', 'root'].includes(k))) throw new UsageError(USAGE)
-    return { name: values.name, ...recordReplyOf(values, { root, change, main: main ?? mainCheckout(root) }) }
+    return { name: values.name, ...recordReplyOf(values, { root, change, main: main ?? mainCheckout(root), transcripts: { env, runtime, projectsDir } }) }
   }
 
   if (command === 'round') {

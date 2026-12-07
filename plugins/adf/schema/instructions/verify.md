@@ -41,11 +41,11 @@ A run in a session other than the one that wrote `<verify>run.json`, or at a HEA
 the one it names, clears `<verify>` first and starts a new verify session: a section left by an
 earlier session describes a HEAD that may have moved. HEAD moved only by commits under the
 change's own directory or of files the review filter excludes, verify's own record among them,
-keeps the session. `--fresh` forces the clearing. The approved skill edits are read from the ledger. It prints one result per check
+keeps the session. So does a `verify.mjs doc-edit` commit. `--fresh` forces the clearing. The approved skill edits are read from the ledger. It prints one result per check
 (`id`, `title`, `verdict`, `summary`, `output`); read the summaries, and leave the files to the
 dispatches. Exit 1 means a check failed or the run was refused; an `error` field is the refusal.
 The verdicts: `pass`; `warn`, which never blocks; `fail`, which blocks; `not-run`, which is not a
-pass. What resolves each check:
+pass. A warning opens no work: it is for the developer to read, and no step acts on it. What resolves each check:
 
 - `validation`: the change's own artifacts validate strictly. A failure is this change's: fix
   the artifact and re-run; a fixed delta block takes the `specs-base` step below. The rest of
@@ -56,7 +56,7 @@ pass. What resolves each check:
   task names, by the rule the tasks instruction states and its `tasks-lint` gate applied at
   propose; a change with no key to map passes with a note.
 - `deltas`: each capability's delta against its main spec. `needs sync` is expected before
-  archive, which merges the deltas: a warning naming the capabilities, not a failure. A
+  archive, which merges the deltas: a pass whose summary names the capabilities, not a warning. A
   `conflict` is a delta archive could not apply, and fails. A change that skipped `specs`
   passes this check and `validation` as N/A with its skip reason, and fails `deltas` if it holds
   a delta spec all the same: delete the delta, or keep it and take `specs` out of `skipped` in
@@ -76,7 +76,8 @@ pass. What resolves each check:
   stopped, most likely at a blocked group; it fails whatever the other checks say. Resolve it
   through apply, never by deleting it from verify.
 - `out-of-plan`: a file that no task's `**Files:**` block names, outside the change's own
-  directory, the registry's `outsidePlan` globs, the approved skill edits and the settings
+  directory, the registry's `outsidePlan` globs, the approved skill edits, the files of a doc
+  edit and the settings
   (`adf/settings.json`) in a commit `suite.mjs set --commit` or `settings.mjs set --commit` made
   (its message `docs(adf): record the whole-suite command`, or `docs(adf): record <key> in the
   settings`), fails with its commit. The resolution is a plan amendment the developer approves, an "Added during apply"
@@ -123,12 +124,13 @@ under.
 **Test counts are reconciled by count, not by verdict.**
 
 `verify.mjs run` reads the computed result of every accepted `impl` and `fix` reply in the
-change's attempts log, and the test-run record of each one's last covering run, which
-`suite.mjs covering` wrote. A done reply that names no covering run, a run that printed no count
-line, or one that counts more tests than the apply record shows, is a warning. A free-text
-summary that cannot show a suite that never loaded once read as green over one; the counts come
-from the records, never from a reply's prose. The re-run's section carries these warning lines
-over.
+change's attempts log, and the test-run records of its covering runs, which `suite.mjs covering`
+wrote. A reply's count is its last covering run that printed a count line; a later run that
+prints none, such as a type check, changes nothing. These are warnings: a done reply that names
+no covering run; a reply none of whose runs printed a count line; a counted run with more tests
+than the apply record. A free-text summary that cannot show a suite that never loaded once read
+as green over one; the counts come from the records, never from a reply's prose. The re-run's
+section carries these warning lines over.
 
 **The judgement checks are dispatches; each writes a section file.**
 
@@ -173,7 +175,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" reply --change <change> --name
 It checks the reply against its schema and against what the script itself listed, records the
 reply's event in the change's attempts log, and on a valid reply computes the verdict and writes
 the section `<verify><id>.json` from it, returned as `section`; for `verify c8` it also joins the
-CONFIRMED patches into `<verify>c8.diff`. `verify.mjs verdict` accepts a `c4` or `c8` section only
+CONFIRMED patches into `<verify>c8.diff`, and for `verify c4` the doc-drift patches into
+`<verify>c4.diff`. `verify.mjs verdict` accepts a `c4` or `c8` section only
 as the section of the last accepted reply of this verify session, with its computed verdict: a
 section written by hand is refused. On a refusal, `next` is `retry` the first time: resume the same
 agent with the `errors` (`mode: resume`), or, where the harness cannot resume it, pass `--resume
@@ -187,8 +190,10 @@ starts again with each verify session, at `started` in `run.json`.
   with the decisions. Read every decision and requirement, not a sample, and open what a
   decision names: the command, script or skill it changes, including one a command hands
   control to. A row that cites only the file that agrees is no evidence.
-- Drift between two documents is a warning, with file and line on both sides. A contradiction
-  between two executable surfaces (code, scripts, commands that run) fails.
+- Drift between two documents is a warning, with file and line on both sides. A drift whose
+  stale side the agent can fix carries that fix as a patch, which verify applies before the
+  record. A contradiction between two executable surfaces (code, scripts, commands that run)
+  fails.
 - No delta specs: the check covers the design against the tasks. No design: it covers the specs
   against the implementation. The section says which case applied.
 - A commit in the range that edits a capability's prose above `## Requirements` in
@@ -200,7 +205,9 @@ starts again with each verify session, at `started` in `run.json`.
   contradicts, a missing one, or an old path still reachable fails. This is the verifier of the
   disposition apply's sweep recorded.
 - New mechanisms: for each one the change adds, which of its paths a test or a recorded run
-  exercised and which nothing exercised. A green gate never stands in for a path that ran.
+  exercised and which nothing exercised. A green gate never stands in for a path that ran. A
+  path nothing exercised fails, unless a line of the change's files records why no test can
+  cover it; with that line it is a warning.
 
 The script lists the commits of the range that edit a capability's `spec.md`, each with the
 edit's position against `## Requirements`, and the `REMOVED` and `RENAMED` requirements of the
@@ -208,14 +215,59 @@ deltas; the reply's `proseEdits` and `removalAccounting` answer each listed entr
 and its `case` is the one the change's files give. The verdict is computed from the reply: it
 fails on an `exec-contradiction`, a `prose-edit-below-requirements`, a `disposition-contradicted`,
 a `disposition-missing` or an `old-path-reachable` finding, on an edit at or below `##
-Requirements`, and on a removal with no disposition, one the code does not hold, or one whose old
-path is still reachable; it warns on a `doc-drift`, a `prose-edit-unstated`, a
-`decision-untraced` or a `requirement-contradicts-decision` finding, on an edit with no stated
-reason, and on a path of a new mechanism nothing exercised (`exercisedBy: null`); it passes
-otherwise. The record renders the section from the reply: the case, the findings, the
-hand-edited capability prose with each edit's position and reason, and the removal accounting,
-or `N/A: no REMOVED or RENAMED requirement`; under `## Exercised and not exercised`, each entry
-of `exercised` as its mechanism, its path and what exercised it, or `not exercised (warning)`.
+Requirements`, on a removal with no disposition, one the code does not hold, or one whose old
+path is still reachable, and on a path of a new mechanism nothing exercised with no recorded
+reason (`exercisedBy: null`, `untestable: null`); it warns on a `doc-drift` with no patch, a
+`prose-edit-unstated`, a `decision-untraced` or a `requirement-contradicts-decision` finding, on
+an edit with no stated reason, and on a path nothing exercised whose reply cites the line that
+records why no test can cover it; it passes otherwise. `untestable` cites a line of a file of the
+prompt's Files in scope, by its path relative to `<root>`. A reason on an exercised path, or a
+citation outside those files, past the file's end, by an absolute path or of a file with
+uncommitted changes, is a refused reply. The record renders the
+section from the reply: the case, the findings, the hand-edited capability prose with each edit's
+position and reason, and the removal accounting, or `N/A: no REMOVED or RENAMED requirement`;
+under `## Exercised and not exercised`, each entry of `exercised` as its mechanism, its path and
+what exercised it, `not exercised: <reason> (<file>:<line>) (warning)`, or
+`not exercised, no recorded reason (failure)`.
+
+A path nothing exercised with no recorded reason has four remedies: an apply round whose task
+adds the test (`plan.mjs reopen`); a check run with the developer (`verify.mjs developer`), which
+makes `verify c4` run again; the developer's reason written in `design.md` and committed, then
+`verify.mjs run` (the session stays: the commit is under the change's own directory) and
+`verify c4` again; or a ruling on `c4`.
+
+**A doc drift that `verify c4` can fix is fixed by script, before the record.**
+
+A `doc-drift` finding may carry `patch`, the fix of its stale side: a unified diff that `git
+apply` accepts in `<root>`, whose paths are files the finding's `where` names. A doc edit changes
+the text of committed files and nothing else. The reply is refused when a finding of another kind
+carries a patch, when its finding gives a `where` file by an absolute path, when a patch edits a
+file its `where` does not name, a path whose first segment starts with a dot (agent, hook,
+permission and CI configuration: `.claude/`, `.github/`, a root dotfile), a file under `adf/`
+other than the change's own `design.md` (the specs are archive's, the records the scripts'), or a
+path that is no tracked file by its exact name; when it edits a binary file, or creates, deletes,
+renames, copies or changes the mode of a file; and when `git apply --check` refuses it, alone or
+joined with the others. A drift with a patch is a doc edit, not a warning. Apply the doc edits in
+one call, and ask no approval: the review reads the commit.
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs" doc-edit --change <change> --message "<type(scope): description>" --root <root>
+```
+
+It refuses, changing nothing: a `c4` section that lists no doc edit, or that is not the section of
+the last accepted `verify c4` reply of the session; a reply a `doc-edit` record already names
+(`already committed in <sha>`); a `<verify>c4.diff` that is missing or is not that reply's patches
+joined; a path the rules above refuse, checked again; a tree that already holds a change; and a
+`<verify>c4.diff` that no longer applies. A commit that fails (a host hook, the format command)
+leaves nothing committed: the script reverses the patch, and its error names the state of the
+tree. Then it applies `<verify>c4.diff` with
+`git apply`, all patches or none, commits their files alone, writes the ledger's `doc-edit` record
+(the commit, the `c4` reply and the files), and runs the checks again, and the whole suite when
+the edit made the record stale: wait for it as for `verify.mjs run --suite`. The commit keeps the
+verify session, so the `c4` and `c8` sections stay. `out-of-plan` exempts its files, and no
+"Added during apply" line is written: the ledger record and the record's `c4` section name the
+edit. The verdict refuses while a doc edit waits. A decline is the developer's: record it as a
+ruling on `doc-edit`. `c4` then shows the decline and counts as a warning.
 
 **`verify c8`: stale skills.**
 
@@ -252,8 +304,9 @@ dismissal looks exactly like a missed defect.
   It applies the diff with `git apply` from its first `diff --git` line, and refuses, changing
   nothing, a diff with a path outside `<root>/.claude/skills/`, a tree that already holds a
   change, and a diff that does not apply cleanly. Then it commits, records the sha in the
-  ledger, where every later run reads it, and runs the checks again. No plan task is
-  back-filled for it. Then run `verify.mjs prompts` and dispatch `verify c8` again, so the
+  ledger, where every later run reads it, and runs the checks again, and the whole suite when
+  the edit made the record stale, as `verify.mjs run --suite` does: wait for it by the same
+  rule. No plan task is back-filled for it. Then run `verify.mjs prompts` and dispatch `verify c8` again, so the
   section shows the finding resolved.
 - **Declined with a reason**: record the decline as a ruling on `c8`. It resolves the finding.
 
@@ -307,7 +360,9 @@ it, each with its exact command: `redispatchCommands`, one per section to write 
 `dispatch.mjs prompt` call of a dispatch, whose prompt you dispatch; the suite run; the
 developer call; `null` for a stray section file, which you remove); `rulingCommands`, one per
 check that waits for the developer's ruling, with the reason left for their words; and
-`rerunCommand`. Run them, then compute again.
+`rerunCommand`. While a doc edit of `verify c4` waits, it also names `docEditCommand`, the
+`verify.mjs doc-edit` call, and `declineCommand`, the ruling on `doc-edit` for the developer's
+decline. Run them, then compute again.
 
 **The record is rendered and committed by script, alone, and verify pushes nothing.**
 
@@ -317,10 +372,11 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs" assemble --change <change> --roo
 
 It renders `adf/changes/<change>/verify.md` from the template, `run.json`, the sections in
 the template's order (a script check with the verbatim content of its output file, `c4` and `c8`
-from their recorded replies), the verdict, the rulings and the approved skill edits, deciding
-nothing; the record's last line is the verdict's `line`. It
+from their recorded replies), the verdict, the rulings, the approved skill edits and the doc
+edits, deciding nothing; the record's last line is the verdict's `line`. It
 refuses while the verdict refuses, and when HEAD moved since the run: run the checks again. The
-commit holds `verify.md` and nothing else; an approved skill edit is its own commit. Show the
+commit holds `verify.md` and nothing else; an approved skill edit is its own commit, and so is a
+doc edit. Show the
 result's `report`. Verify calls no forge operation: the record reaches the remote with a later
 push. Verify offers no worktree removal either: the review runs next in this worktree, and
 archive removes it.

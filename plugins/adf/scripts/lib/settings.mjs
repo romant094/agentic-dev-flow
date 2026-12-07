@@ -5,6 +5,8 @@
 //
 //   readSettings  the file's values over DEFAULTS; a missing file reads as DEFAULTS; a file that
 //                 is not JSON or fails the schema throws, naming the file and each error
+//   settingsOf    the same from a settings text and the place it was read, such as a ref's tree
+//                 (lib/window.mjs reads `sharedFiles` so); a null text reads as DEFAULTS
 //   getSetting    one key's value
 //   setSetting    writes one key, checked first; the other keys stay as they are
 //   recordLevelModels  sets levelModels for one runtime and keeps the other runtime's map
@@ -37,7 +39,8 @@ export const DEFAULTS = Object.freeze({
   worktreeCopies: [],
   worktreePreparation: [],
   formatCommand: null,
-  levelModels: {}
+  levelModels: {},
+  sharedFiles: []
 })
 export const KEYS = Object.keys(DEFAULTS)
 // What /adf:init writes into a new project: every key, the test-first proof on with no share.
@@ -45,7 +48,7 @@ export const INITIAL = Object.freeze({ ...DEFAULTS, testFirstShares: [] })
 
 // The keys that hold one command line, and the keys that hold paths inside the project.
 const ONE_LINE = ['wholeSuiteCommand', 'affectedTestsCommand', 'failedTestsCommand', 'freshRunProof', 'formatCommand']
-const PATHS = ['packages', 'testFirstShares', 'worktreeCopies']
+const PATHS = ['packages', 'testFirstShares', 'worktreeCopies', 'sharedFiles']
 const inside = (path) => !isAbsolute(path) && !normalize(path).startsWith('..') && !path.includes('`')
 
 let schema = null
@@ -58,6 +61,11 @@ export function settingsErrors(value) {
   if (errors.length > 0) return errors
   for (const key of ONE_LINE) if (typeof value[key] === 'string' && /[\r\n]/.test(value[key])) errors.push(`$.${key}: must be one line`)
   for (const key of PATHS) for (const path of value[key] ?? []) if (!inside(path)) errors.push(`$.${key}: "${path}" is not a path inside the project`)
+  // A shared-files glob is matched against paths relative to the project root (globToRegExp): a
+  // leading `./` or a trailing `/` matches no file, and the rule would do nothing.
+  for (const glob of value.sharedFiles ?? []) {
+    if (glob.startsWith('./') || glob.endsWith('/')) errors.push(`$.sharedFiles: "${glob}" matches no file: write a glob relative to the project root, with no leading ./ and no trailing /, such as i18n/locales/*.json`)
+  }
   for (const [i, step] of (value.worktreePreparation ?? []).entries()) {
     if (/[\r\n]/.test(step.command)) errors.push(`$.worktreePreparation[${i}].command: must be one line`)
     for (const path of step.inputs) if (!inside(path)) errors.push(`$.worktreePreparation[${i}].inputs: "${path}" is not a path inside the project`)
@@ -70,23 +78,34 @@ export function settingsErrors(value) {
 
 const fileOf = (root) => join(resolve(root), SETTINGS_FILE)
 
-// The file's own object, or null when there is none; throws when it cannot be used.
-function readRaw(root) {
-  const file = fileOf(root)
-  if (!existsSync(file)) return null
+// A settings text's own object, or null for a null text; throws, naming `where`, when it cannot
+// be used.
+function parseRaw(text, where) {
+  if (text === null) return null
   let value
   try {
-    value = JSON.parse(readFileSync(file, 'utf8'))
+    value = JSON.parse(text)
   } catch (error) {
-    throw new Error(`${SETTINGS_FILE} is not valid JSON: ${error.message}`)
+    throw new Error(`${where} is not valid JSON: ${error.message}`)
   }
   const errors = settingsErrors(value)
-  if (errors.length > 0) throw new Error(`${SETTINGS_FILE} fails its schema: ${errors.join('; ')}`)
+  if (errors.length > 0) throw new Error(`${where} fails its schema: ${errors.join('; ')}`)
   return value
 }
 
+// The file's text, or null when there is none.
+const textOf = (root) => (existsSync(fileOf(root)) ? readFileSync(fileOf(root), 'utf8') : null)
+
+// The file's own object, or null when there is none; throws when it cannot be used.
+const readRaw = (root) => parseRaw(textOf(root), SETTINGS_FILE)
+
+// A settings text's values over DEFAULTS; `where` names the text in an error.
+export function settingsOf(text, where = SETTINGS_FILE) {
+  return { ...DEFAULTS, ...(parseRaw(text, where) ?? {}) }
+}
+
 export function readSettings(root) {
-  return { ...DEFAULTS, ...(readRaw(root) ?? {}) }
+  return settingsOf(textOf(root))
 }
 
 export function getSetting(root, key) {

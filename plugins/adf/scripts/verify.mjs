@@ -22,11 +22,13 @@
 //       section ids to dispatch again), `needsRuling` (the not-run checks) and `rerun`, and the
 //       exact command for each: `redispatchCommands` (the dispatch.mjs prompt call of c4 and c8,
 //       the suite run, the developer call), `rulingCommands` (the ledger ruling, the reason left
-//       to the developer) and `rerunCommand`. --out
+//       to the developer) and `rerunCommand`; while a doc edit of verify c4 waits, also
+//       `docEditCommand` (verify.mjs doc-edit) and `declineCommand` (the ledger ruling on doc-edit
+//       that records the developer's decline). --out
 //       also writes the result to a file; --report adds `report`, the text block to show
 //   verify.mjs assemble --change <name> [--root <dir>] [--commit]
 //       render adf/changes/<change>/verify.md from the template, run.json, the sections,
-//       the verdict, the rulings and the approved skill edits; its last line is the verdict's
+//       the verdict, the rulings, the approved skill edits and the doc edits; its last line is the verdict's
 //       `line`. --commit commits the record alone ("docs(adf): verify <change>").
 //       Refused when the verdict refuses: { ok:false, refusals, redispatch, needsRuling, report }.
 //       Otherwise { ok:true, file, verdict, line, commit, report }, also on a FAIL verdict
@@ -37,7 +39,19 @@
 //       already holds a change, or when it does not apply cleanly. Without it, a clean tree takes
 //       verify/c8.diff, the CONFIRMED patches of the accepted c8 reply, when it exists, and a tree
 //       holding the edit already is committed as it is. Then commit the skill edit, refused when any staged, changed or
-//       untracked path lies outside .claude/skills/; record its sha in the ledger; run again
+//       untracked path lies outside .claude/skills/; record its sha in the ledger; run again, and on a
+//       stale test record the suite, as run --suite does
+//   verify.mjs doc-edit --change <name> --message "<type(scope): description>" [--root <dir>]
+//       apply verify/c4.diff, the doc-drift patches of the accepted verify c4 reply, all or none,
+//       with `git apply`; commit their files alone; write the ledger's doc-edit record (the sha, the
+//       c4 reply, the files). Refused, writing nothing, when the c4 section lists no doc edit or
+//       is not the section of the last accepted verify c4 reply, when a doc-edit record already
+//       names that reply, when c4.diff is missing or is not that reply's patches joined, when the
+//       guard refuses a path (a dot path, adf/ but the change's design.md, a file not tracked by
+//       that exact name, more than a text edit), when the tree already holds a change, and when
+//       the diff no longer applies; a failed commit reverses the patch, and the error names the
+//       state. Then run again, and on a stale test record the suite, as run --suite does. The
+//       commit keeps the verify session, and out-of-plan exempts its files. No approval is asked
 //   verify.mjs skill-candidates --change <name> [--root <dir>]
 //       the lines of each host .claude/skills/*/SKILL.md and README.md that name a path,
 //       symbol, command or route the range's diff changed; the listing also goes to
@@ -60,13 +74,14 @@ import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
 import { schemaOf } from './lib/schema.mjs'
 import { runSuite, SECTION_ID } from './lib/suite.mjs'
-import { assemble, computeVerdict, REQUIRED_SECTIONS, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from './lib/verify.mjs'
+import { assemble, computeVerdict, docEdit, REQUIRED_SECTIONS, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from './lib/verify.mjs'
 
 export const USAGE = `usage:
   verify.mjs run --change <name> [--root <dir>] [--fresh] [--suite] [--skill-edit <sha> ...]
   verify.mjs verdict --change <name> [--root <dir>] [--out <file>] [--report]
   verify.mjs assemble --change <name> [--root <dir>] [--commit]
   verify.mjs skill-edit --change <name> --message <message> [--diff-file <file>] [--root <dir>]
+  verify.mjs doc-edit --change <name> --message <message> [--root <dir>]
   verify.mjs skill-candidates --change <name> [--root <dir>]
   verify.mjs prompts --change <name> [--root <dir>]
   verify.mjs developer --change <name> --text-file <file> --verdict <verdict> [--summary <text>] [--root <dir>]`
@@ -81,6 +96,7 @@ const TAKES = {
   verdict: ['out', 'report'],
   assemble: ['commit'],
   'skill-edit': ['message', 'diff-file'],
+  'doc-edit': ['message'],
   'skill-candidates': [],
   prompts: [],
   developer: ['text-file', 'verdict', 'summary']
@@ -125,6 +141,12 @@ function withSuite(root, change, result) {
   return { ...result, suite, ok: !verdicts.includes('fail') }
 }
 
+// An edit that commits changes HEAD, so the test record may turn stale: the run after it takes
+// the suite as run --suite does (skill-edit, doc-edit). The edit's own ok stays true; the run's result is under `run`.
+function afterEdit(root, change, edit) {
+  return { ...edit, run: withSuite(root, change, edit.run) }
+}
+
 export function run(argv, { cwd = process.cwd(), env = process.env, runtime = detectRuntime({ env, scriptPath: fileURLToPath(import.meta.url) }) } = {}) {
   const { values, rest } = parse(argv)
   const [command, ...extra] = rest
@@ -148,13 +170,16 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
       return assemble(root, { change, commit: Boolean(values.commit) })
     case 'skill-edit':
       if (!values.message) throw new UsageError('skill-edit needs --message')
-      return skillEdit(root, {
+      return afterEdit(root, change, skillEdit(root, {
         change,
         message: values.message,
         diff: values['diff-file'] === undefined ? null : readFileSync(resolve(cwd, values['diff-file']), 'utf8'),
         tracks: tracks(),
         env
-      })
+      }))
+    case 'doc-edit':
+      if (!values.message) throw new UsageError('doc-edit needs --message')
+      return afterEdit(root, change, docEdit(root, { change, message: values.message, tracks: tracks(), env }))
     case 'skill-candidates':
       return skillCandidates(root, { change })
     case 'prompts': {
