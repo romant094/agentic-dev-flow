@@ -117,8 +117,8 @@
 // .superpowers/sdd/<change>/deferred.json and carries what the earlier reviews deferred. In an
 // apply round the final review's loop, the sweep's findings and consolidation rounds and the
 // deferred list read only the round's events and records. A task's
-// `review` carries `Acceptance`, the task's acceptance items numbered from 1 (lib/plan.mjs
-// acceptanceItems; no field for a task with none): its reply answers each item with a test or
+// `review` carries `Acceptance`, the task's acceptance items numbered from 1 (lib/reply.mjs
+// acceptanceContext, as the reply's check reads them; no field for a task with none): its reply answers each item with a test or
 // null, and lib/reply.mjs checks each test and turns each null into a finding. The `review` of a test-first task runs its proof first when the
 // settings' `testFirstShares` is a list (lib/tdd-proof.mjs taskProof) and carries
 // the result; without it, the reviewer runs tdd-proof. reply then adds to a task review's result
@@ -152,9 +152,9 @@ import { changeArtifacts, checkIngestFile, findChangeDir, ingestInputFile } from
 import { mainCheckout } from './lib/installed.mjs'
 import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
-import { acceptanceItems, parsePlan, unplannedIn } from './lib/plan.mjs'
+import { unplannedIn } from './lib/plan.mjs'
 import { parsePlanTasks } from './lib/plan-symbols.mjs'
-import { checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
+import { acceptanceContext, checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
 import { checkFindings, checkFix } from './lib/review.mjs'
 import { reviewPackage } from './lib/sdd.mjs'
 import { checkSpecMergeReply, writeConflictTexts } from './lib/spec-merge.mjs'
@@ -387,7 +387,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Files in scope', task.files.map((f) => `${f.verb}: ${join(plan.worktree, f.path)}${f.to ? ` -> ${join(plan.worktree, f.to)}` : ''}`)])
     // A task review answers each acceptance item by its number (lib/reply.mjs checks the answer).
     if (inputs.role === 'review') {
-      const items = acceptanceItems(parsePlan(planText).tasks.find((t) => t.number === inputs.task)).items
+      const { items } = acceptanceContext(planText, inputs.task)
       fields.push(['Acceptance', items.map((item, i) => `${i + 1}. ${item}`)])
     }
     // A fix round is a fresh dispatch: it reads the implementer's brief as the implementer did.
