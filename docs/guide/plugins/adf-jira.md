@@ -298,10 +298,11 @@ Each skill writes its plans under `.adf/jira/<skill>/` in the main checkout, lik
 - a project outside the allowlist;
 - a create of a name that exists;
 - a rename, dates change or release of a name that does not exist;
-- a rename to a name that exists;
+- a rename to a name that exists, or that any version holds now even when an earlier change frees it (rename to it in a later plan);
 - a release of a released version;
-- a `moveUnfixedTo` that names a missing version, a released one, the released version itself, or a version that the same plan creates (create it in an earlier plan first);
-- a date that is not `YYYY-MM-DD`, or a malformed file.
+- a `moveUnfixedTo` that names a missing version, a released one, the released version itself, a version that the same plan creates (create it in an earlier plan first), or a version that another change of the same plan releases (release it in a later plan);
+- a date that is not `YYYY-MM-DD`;
+- a key outside the fields of its change kind (`create` and `dates`: `name`, `startDate`, `releaseDate`; `rename`: `name`, `to`; `release`: `name`, `date`, `moveUnfixedTo`), a change with zero or several kinds, or an unknown top-level key (the file takes `version`, `project`, `changes`).
 
 A row is one version. The changes to one version merge into one row with one `version` step: a rename and a dates change make one update, and a dates change of a version created in the same plan joins its create. The row holds `key` (the name as read now), `project`, `expect: { name, released }` for an update, and a step `{ action: "create", fields }` (`POST /rest/api/2/version`) or `{ action: "update", id, fields }` (`PUT /rest/api/2/version/{id}`). A release sends `released: true`, `releaseDate` and `moveUnfixedIssuesTo`, the `self` URL of the target version.
 

@@ -66,7 +66,7 @@ describe('checkChanges', () => {
     assert.deepEqual(rows, [])
     assert.equal(errors.length, 10)
     const text = errors.join('\n')
-    for (const re of [/project OTHER is not in the allowlist/, /version 1\.1 already exists/, /version 9\.9 does not exist/, /version 8\.8 does not exist/, /version 7\.7 does not exist/, /to 1\.2: that version exists/, /version 1\.0 is already released/, /moveUnfixedTo 6\.6 does not exist/, /moveUnfixedTo 1\.0 is released/, /moveUnfixedTo 2\.0 is created in this plan; create it in an earlier plan first/]) {
+    for (const re of [/project OTHER is not in the allowlist/, /version 1\.1 already exists/, /version 9\.9 does not exist/, /version 8\.8 does not exist/, /version 7\.7 does not exist/, /to 1\.2: another version holds that name now/, /version 1\.0 is already released/, /moveUnfixedTo 6\.6 does not exist/, /moveUnfixedTo 1\.0 is released/, /moveUnfixedTo 2\.0 is created in this plan; create it in an earlier plan first/]) {
       assert.match(text, re)
     }
   })
@@ -107,6 +107,31 @@ describe('checkChanges', () => {
     assert.match(errors[0], /releaseDate must be YYYY-MM-DD/)
     assert.match(errors[1], /startDate must be YYYY-MM-DD/)
     assert.match(errors[2], /date must be YYYY-MM-DD/)
+  })
+
+  it('refuses a moveUnfixedTo whose target another change of the plan releases', () => {
+    const three = [...VERSIONS, { id: '103', name: '1.3', released: false, archived: false, self: self('103') }]
+    const { errors } = check([{ rename: { name: '1.2', to: '1.2.0' } }, { release: { name: '1.1', date: '2026-12-15', moveUnfixedTo: '1.2.0' } }, { release: { name: '1.2.0', date: '2026-12-20', moveUnfixedTo: '1.3' } }], three)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /moveUnfixedTo 1\.2\.0 is released by another change of this plan; release it in a later plan/)
+  })
+
+  it('refuses a rename to a name another version holds now, even when an earlier change frees it', () => {
+    const chain = check([{ dates: { name: '1.1', releaseDate: '2026-12-20' } }, { rename: { name: '1.2', to: '1.2.0' } }, { rename: { name: '1.1', to: '1.2' } }])
+    assert.equal(chain.errors.length, 1)
+    assert.match(chain.errors[0], /cannot rename 1\.1 to 1\.2: another version holds that name now.*in a later plan/)
+    const swap = check([{ rename: { name: '1.1', to: 'tmp' } }, { rename: { name: '1.2', to: '1.1' } }, { rename: { name: 'tmp', to: '1.2' } }])
+    assert.equal(swap.errors.length, 2)
+  })
+
+  it('refuses a key outside the fields of a change kind and an unknown top-level key', () => {
+    const { errors } = checkChanges(
+      { version: 1, project: 'PROJ', extra: 1, changes: [{ create: { name: '2.0', relaseDate: '2027-01-01' } }, { release: { name: '1.1', date: '2027-01-01', releaseDate: '2030-01-01' } }, { rename: { name: '1.1', to: 'x', date: '2027-01-01' } }, { dates: { name: '1.1', releaseDate: '2027-01-01', to: 'y' } }, {}, { create: { name: 'a' }, dates: { name: 'b' } }] },
+      VERSIONS,
+      ALLOW
+    )
+    const text = errors.join('\n')
+    for (const re of [/unknown key extra/, /change 1 \(create\) has unknown key relaseDate/, /change 2 \(release\) has unknown key releaseDate/, /change 3 \(rename\) has unknown key date/, /change 4 \(dates\) has unknown key to/, /change 5 must hold exactly one/, /change 6 must hold exactly one/]) assert.match(text, re)
   })
 
   it('refuses a malformed intent with every error', () => {

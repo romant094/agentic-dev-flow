@@ -3,6 +3,8 @@
 // version merge into one row with one step. Pure: the caller reads the versions and writes the plan.
 export const DATE = /^\d{4}-\d{2}-\d{2}$/
 const KINDS = ['create', 'rename', 'dates', 'release']
+const FIELDS = { create: ['name', 'startDate', 'releaseDate'], rename: ['name', 'to'], dates: ['name', 'startDate', 'releaseDate'], release: ['name', 'date', 'moveUnfixedTo'] }
+const TOP = ['version', 'project', 'changes']
 
 export const projectError = (project, allowlist) =>
   `project ${String(project)} is not in the allowlist (${allowlist.join(', ')})`
@@ -16,6 +18,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 export function intentErrors(intent) {
   if (!isObject(intent)) return ['the changes file is not an object']
   const errors = []
+  for (const key of Object.keys(intent)) if (!TOP.includes(key)) errors.push(`unknown key ${key}; the file takes ${TOP.join(', ')}`)
   if (intent.version !== 1) errors.push(`unsupported version ${String(intent.version)}; expected 1`)
   if (!isName(intent.project)) errors.push('project is missing')
   if (!Array.isArray(intent.changes) || intent.changes.length === 0) {
@@ -35,6 +38,7 @@ export function intentErrors(intent) {
       errors.push(`${at} (${kind}) must be an object`)
       return
     }
+    for (const key of Object.keys(body)) if (!FIELDS[kind].includes(key)) errors.push(`${at} (${kind}) has unknown key ${key}; it takes ${FIELDS[kind].join(', ')}`)
     if (!isName(body.name)) errors.push(`${at} (${kind}) needs a name`)
     if (kind === 'rename' && !isName(body.to)) errors.push(`${at} (rename) needs a "to" name`)
     if (kind === 'release' && body.moveUnfixedTo !== undefined && !isName(body.moveUnfixedTo)) errors.push(`${at} (release) moveUnfixedTo must be a version name`)
@@ -58,6 +62,9 @@ export function checkChanges(intent, versions, allowlist) {
   // The versions by their current name; a rename moves an entry to its new name.
   const state = new Map(versions.map((v) => [v.name, { name: v.name, was: v.name, wasReleased: v.released === true, id: v.id, self: v.self, released: v.released === true, created: false, row: null }]))
   const rows = []
+  // The names held now, and the moves checked after all changes: a target a later change releases.
+  const heldNow = new Set(versions.map((v) => v.name))
+  const moves = []
   const rowOf = (entry) => {
     if (entry.row === null) {
       entry.row = entry.created
@@ -96,6 +103,10 @@ export function checkChanges(intent, versions, allowlist) {
       return
     }
     if (kind === 'rename') {
+      if (heldNow.has(body.to)) {
+        errors.push(`${at}: cannot rename ${body.name} to ${body.to}: another version holds that name now, even if an earlier change frees it; rename to it in a later plan`)
+        return
+      }
       if (state.has(body.to)) {
         errors.push(`${at}: cannot rename ${body.name} to ${body.to}: that version exists`)
         return
@@ -136,12 +147,16 @@ export function checkChanges(intent, versions, allowlist) {
         return
       }
       fields.moveUnfixedIssuesTo = target.self
+      moves.push({ at, target })
       text += `, unresolved issues to ${body.moveUnfixedTo}`
     }
     entry.released = true
     touch(entry, fields, text)
   })
 
+  for (const { at, target } of moves) {
+    if (target.released) errors.push(`${at}: moveUnfixedTo ${target.name} is released by another change of this plan; release it in a later plan`)
+  }
   return errors.length > 0 ? { errors, rows: [] } : { errors, rows }
 }
 
