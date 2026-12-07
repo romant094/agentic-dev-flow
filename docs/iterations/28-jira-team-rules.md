@@ -311,11 +311,11 @@ day.
 
 ## Release
 
-No release in this iteration. Settled by the developer (2026-12-07): more issues get fixed
-first, and one release carries them all. This iteration bumps no version, writes no
-`CHANGELOG.md` section, makes no release commit and no tag. The work goes on the branch
-`feat/28-jira-team-rules` and a pull request. The guide page `docs/guide/plugins/adf-jira.md`
-and the roadmap change with the code.
+`adf-jira` goes to 0.7.0, with its entries under `## [Unreleased]` in `CHANGELOG.md`. The
+package version stays 0.22.0: settled by the developer (2026-12-07), more issues get fixed
+first, and one package release carries them all, with its release commit and tag. The work
+goes on the branch `feat/28-jira-team-rules` and a pull request. The guide page
+`docs/guide/plugins/adf-jira.md` and the roadmap change with the code.
 
 ## Left to the builder
 

@@ -16,7 +16,7 @@
 - Gate every commit on the tests: `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add ... && git commit ...`, never `;`. Push after each commit. Never force-push, never amend.
 - Generic only: no host project name, issue key or path in plugin code, tests or docs. Tests use `PROJ`.
 - Every deterministic step is a script; the model only reasons. A model reply the flow reads is JSON a script checks.
-- No release in this iteration: no version bump in `plugin.json` or `marketplace.json`, no `CHANGELOG.md` section, no release commit, no tag.
+- No package release in this iteration: `metadata.version` stays 0.22.0, no release commit, no tag. `adf-jira` goes to 0.7.0 with its entries under `## [Unreleased]` in `CHANGELOG.md` (the developer, 2026-12-07).
 - Branch `feat/28-jira-team-rules`; one pull request into `main`.
 - Trigger phrases in English, followed by "Triggers may be phrased in any language."
 - Login placeholders are exactly `<JIRA_ASSIGNEE>`, `<JIRA_PM>`, `<JIRA_QA>`; the plan keeps them, `apply-plan.mjs` resolves them.

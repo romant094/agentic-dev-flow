@@ -62,7 +62,7 @@
     {
       "name": "adf-jira",
       "description": "ADF tracker for Jira: gathers issues at propose, starts them and hands them to the tester after the merge, plus guarded two-phase Jira skills",
-      "version": "0.6.1",
+      "version": "0.7.0",
       "source": "./plugins/adf-jira"
     }
   ]
