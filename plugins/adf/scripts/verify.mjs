@@ -37,7 +37,8 @@
 //       already holds a change, or when it does not apply cleanly. Without it, a clean tree takes
 //       verify/c8.diff, the CONFIRMED patches of the accepted c8 reply, when it exists, and a tree
 //       holding the edit already is committed as it is. Then commit the skill edit, refused when any staged, changed or
-//       untracked path lies outside .claude/skills/; record its sha in the ledger; run again
+//       untracked path lies outside .claude/skills/; record its sha in the ledger; run again, and on a
+//       stale test record the suite, as run --suite does
 //   verify.mjs skill-candidates --change <name> [--root <dir>]
 //       the lines of each host .claude/skills/*/SKILL.md and README.md that name a path,
 //       symbol, command or route the range's diff changed; the listing also goes to
@@ -125,6 +126,12 @@ function withSuite(root, change, result) {
   return { ...result, suite, ok: !verdicts.includes('fail') }
 }
 
+// An edit that commits changes HEAD, so the test record may turn stale: the run after it takes
+// the suite as run --suite does. The edit's own ok stays true; the run's result is under `run`.
+function afterEdit(root, change, edit) {
+  return { ...edit, run: withSuite(root, change, edit.run) }
+}
+
 export function run(argv, { cwd = process.cwd(), env = process.env, runtime = detectRuntime({ env, scriptPath: fileURLToPath(import.meta.url) }) } = {}) {
   const { values, rest } = parse(argv)
   const [command, ...extra] = rest
@@ -148,13 +155,13 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
       return assemble(root, { change, commit: Boolean(values.commit) })
     case 'skill-edit':
       if (!values.message) throw new UsageError('skill-edit needs --message')
-      return skillEdit(root, {
+      return afterEdit(root, change, skillEdit(root, {
         change,
         message: values.message,
         diff: values['diff-file'] === undefined ? null : readFileSync(resolve(cwd, values['diff-file']), 'utf8'),
         tracks: tracks(),
         env
-      })
+      }))
     case 'skill-candidates':
       return skillCandidates(root, { change })
     case 'prompts': {

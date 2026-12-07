@@ -265,8 +265,9 @@ dismissal looks exactly like a missed defect.
   It applies the diff with `git apply` from its first `diff --git` line, and refuses, changing
   nothing, a diff with a path outside `<root>/.claude/skills/`, a tree that already holds a
   change, and a diff that does not apply cleanly. Then it commits, records the sha in the
-  ledger, where every later run reads it, and runs the checks again. No plan task is
-  back-filled for it. Then run `verify.mjs prompts` and dispatch `verify c8` again, so the
+  ledger, where every later run reads it, and runs the checks again, and the whole suite when
+  the edit made the record stale, as `verify.mjs run --suite` does: wait for it by the same
+  rule. No plan task is back-filled for it. Then run `verify.mjs prompts` and dispatch `verify c8` again, so the
   section shows the finding resolved.
 - **Declined with a reason**: record the decline as a ruling on `c8`. It resolves the finding.
 

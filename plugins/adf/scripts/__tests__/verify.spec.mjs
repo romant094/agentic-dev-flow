@@ -784,6 +784,22 @@ test('run --suite re-runs a missing or stale record in the same call, and drops 
   assert.equal(existsSync(join(verifyDir(root, CHANGE), 'test-record.json')), false, 'the current record is cited')
 })
 
+test('skill-edit runs the suite on a stale record, as run --suite does', () => {
+  const { root } = host({ record: false, outsidePlan: ['adf/settings.json'] })
+  writeCommand(root, 'node -e "console.log(\'# tests 1\'); console.log(\'# pass 1\')"')
+  git(root, 'add', '.')
+  git(root, 'commit', '-q', '-m', 'planning')
+  commit(root, { [changeFile('.apply-test-record.md')]: `**Commit:** \`${git(root, 'rev-parse', 'HEAD')}\`\n\n# tests 1\n` }, 'record')
+  write(root, '.claude/skills/s/SKILL.md', 'Run new-command.\n')
+  const out = verifyCli(['skill-edit', '--change', CHANGE, '--root', root, '--message', 'docs(skills): s'], { env: {} })
+  assert.equal(byId(out.run)['test-record'].verdict, 'fail', 'the edit made the record stale')
+  assert.equal(out.run.suite.status, 'pass')
+  assert.equal(out.run.ok, true)
+  assert.equal(existsSync(join(verifyDir(root, CHANGE), 'test-record.json')), true)
+  assert.equal(out.ok, true)
+  assert.equal(out.record, 'skill-edit-1')
+})
+
 test('prompts lists the skill candidates and writes the c4 and c8 prompts in one call', () => {
   const { root } = host()
   runChecks(root, { change: CHANGE })

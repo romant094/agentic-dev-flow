@@ -35,6 +35,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 - The tree guard reports a move in another change's worktree or in a worktree of no change as `foreign`: a commit, an uncommitted edit, a branch switch, a rewind or a removed worktree. Such a move fails the round only when it touches a file that the round's tasks name, and the report names those files. The main checkout and the change's own worktrees keep the old rule.
 - Verify's `deltas` check passes a capability at `needs sync`, the normal state before archive; its summary still names the capabilities. Before, every change with a delta spec read `PASS WITH WARNINGS`. A verify warning opens no work: it is for the developer to read.
 - A reply's test count comes from its last covering run that printed a count line. A run with no count line after it, such as a type check, adds no implementer concern and no verify warning; a reply none of whose runs printed one still gets both. A done reply whose last counted run failed is refused.
+- `verify.mjs skill-edit` runs the whole suite when the skill edit makes the apply test record stale, as `verify.mjs run --suite` does. Before, an approved skill edit left a failing `test-record`.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
 
