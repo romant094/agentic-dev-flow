@@ -610,6 +610,16 @@ export function countsOf(text) {
   return found
 }
 
+// A reply's count comes from its last run that printed a count line: a run with none, such as a
+// type check after the tests, changes nothing. lib/reply.mjs implFacts and lib/verify.mjs
+// reconcileCounts read it; NO_COUNT_LINE is their text when no run of the reply printed one.
+export const NO_COUNT_LINE = 'no covering run printed a count line, so what it ran is unconfirmed'
+
+// The last run whose `counts` is not null, or null.
+export function lastCounted(runs) {
+  return runs.findLast((run) => run.counts !== null) ?? null
+}
+
 // A covering or proof command that names the worktree or the main checkout by absolute path is
 // pinned to that tree: the test-first proof runs the same command in a throwaway worktree of the
 // commit's parent, and a pinned command tests the new code there, so the proof says a new test

@@ -34,13 +34,16 @@
 //       range: { base, head } | null          the review package: the first commit's parent
 //                                             to the last commit,
 //       tests: { result: pass | fail | null, counts, runs: [{ file, command, exit, counts,
-//                failing, timedOut? }] }     the last run by its stamp gives result and counts,
+//                failing, timedOut? }] }     result from the last run by its stamp, counts
+//                                            from the last run that printed a count line
+//                                            (lib/suite.mjs lastCounted),
 //       concerns: [{ text, file?, source: agent | script }], outOfScope: [file], blocker? }
 //     Each commit must lie in the change's commits of the dispatch worktree (the merge-base of
-//     the metadata's base with HEAD, to HEAD). A done reply needs a last run that passed (exit 0,
-//     not timed out, no failed count) and ran a test (a total of 0 is refused). A last run with
-//     no count line, and a file outside the scope's **Files:** (the task's; a group's tasks for
-//     `fix <G>`; every task for the final `fix`), are script concerns: DONE_WITH_CONCERNS.
+//     the metadata's base with HEAD, to HEAD). A done reply needs a passing last run (exit 0, not
+//     timed out, no failed count). Its last counted run must pass and count a test (a total of 0
+//     is refused). No counted run, and a file outside the scope's **Files:** (the task's; a
+//     group's tasks for `fix <G>`; every task for the final `fix`), are script concerns:
+//     DONE_WITH_CONCERNS.
 //
 //   review, final-review, merge-review
 //     { subject, findings: [{ id, ...finding, planMandated }], spec: pass | fail,
@@ -76,7 +79,7 @@ import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf,
 import { dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
-import { readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
+import { lastCounted, NO_COUNT_LINE, readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
 import { dupFilter, locationErrors, sweepInputs } from './sweep.mjs'
 import { relativeFindings } from './dup.mjs'
 import { gitIn } from './workspace.mjs'
@@ -228,7 +231,8 @@ function readRuns(reply, ctx, errors) {
 }
 
 // What git and the test-run records say about an impl or fix reply: { errors, commits, runs,
-// last, concerns, outOfScope }. Memoised per reply object, since check and compute both read it.
+// last, counted, concerns, outOfScope }. Memoised per reply object, since check and compute both
+// read it.
 const FACTS = new WeakMap()
 function implFacts(reply, ctx) {
   if (FACTS.has(reply)) return FACTS.get(reply)
@@ -237,6 +241,7 @@ function implFacts(reply, ctx) {
   const commits = readCommits(reply, ctx, git, errors)
   const runs = readRuns(reply, ctx, errors)
   const last = runs.at(-1)
+  const counted = lastCounted(runs)
 
   const concerns = reply.concerns.map((c) => ({ ...c, source: 'agent' }))
   if (reply.outcome === 'done' && reply.commits.length === 0) {
@@ -245,12 +250,14 @@ function implFacts(reply, ctx) {
       errors.push(`$.commits: a done reply names at least one commit${task ? `; Task ${task.number}'s Commit step does not say none` : ''}`)
     }
   }
+  // The last run must pass; the last run that printed a count line must pass and count a test.
+  const how = (run) => (run.timedOut ? 'timed out' : `exit ${run.exit}${run.failing.length ? `, failing ${run.failing.join(', ')}` : ''}`)
+  const named = (run) => (run === last ? `the last covering run ${run.file}` : `the last run that counted tests, ${run.file},`)
   if (reply.outcome === 'done' && last) {
-    if (!passed(last)) {
-      const how = last.timedOut ? 'timed out' : `exit ${last.exit}${last.failing.length ? `, failing ${last.failing.join(', ')}` : ''}`
-      errors.push(`$.testRuns: the last covering run ${last.file} failed (${how}); a done reply needs a passing run`)
-    } else if (last.counts?.total === 0) errors.push(`$.testRuns: the last covering run ${last.file} ran no test`)
-    else if (last.counts === null) concerns.push({ text: `the last covering run ${last.file} printed no count line, so what it ran is unconfirmed`, file: last.file, source: 'script' })
+    if (!passed(last)) errors.push(`$.testRuns: ${named(last)} failed (${how(last)}); a done reply needs a passing run`)
+    else if (counted === null) concerns.push({ text: NO_COUNT_LINE, file: last.file, source: 'script' })
+    else if (!passed(counted)) errors.push(`$.testRuns: ${named(counted)} failed (${how(counted)}); a done reply needs a passing run`)
+    else if (counted.counts.total === 0) errors.push(`$.testRuns: ${named(counted)} ran no test`)
   }
 
   const covers = taskMatchers(parsePlan(ctx.planText).tasks)
@@ -265,7 +272,7 @@ function implFacts(reply, ctx) {
   const scopeName = ctx.parts.task !== undefined ? `Task ${ctx.parts.task}` : ctx.parts.group !== undefined ? `group ${ctx.parts.group}'s tasks` : 'any task of the plan'
   for (const file of outOfScope) concerns.push({ text: `changed outside the **Files:** of ${scopeName}`, file, source: 'script' })
 
-  const facts = { errors, commits, runs, last, concerns, outOfScope }
+  const facts = { errors, commits, runs, last, counted, concerns, outOfScope }
   FACTS.set(reply, facts)
   return facts
 }
@@ -277,7 +284,7 @@ const impl = {
   schema: APPLY_SCHEMAS.impl,
   check: (reply, ctx) => implFacts(reply, ctx).errors,
   compute(reply, ctx) {
-    const { commits, runs, last, concerns, outOfScope } = implFacts(reply, ctx)
+    const { commits, runs, last, counted, concerns, outOfScope } = implFacts(reply, ctx)
     const status = STATUS[reply.outcome] ?? (concerns.length ? 'DONE_WITH_CONCERNS' : 'DONE')
     const base = commits.length ? attempt(() => gitIn(ctx.worktree)('rev-parse', `${commits[0].sha}^`)) : null
     return {
@@ -285,7 +292,7 @@ const impl = {
       next: NEXT[status] ?? (ctx.parts.role === 'fix' ? 're-review' : 'review'),
       commits,
       range: base ? { base, head: commits.at(-1).sha } : null,
-      tests: { result: last ? (passed(last) ? 'pass' : 'fail') : null, counts: last?.counts ?? null, runs },
+      tests: { result: last ? (passed(last) ? 'pass' : 'fail') : null, counts: counted?.counts ?? null, runs },
       concerns,
       outOfScope,
       ...(reply.blocker ? { blocker: reply.blocker } : {})

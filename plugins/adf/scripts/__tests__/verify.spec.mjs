@@ -102,14 +102,20 @@ function host({ outsidePlan, extensions, plan = PLAN, tasks = '- [x] 1.1 greet\n
 const byId = (result) => Object.fromEntries(result.checks.map((c) => [c.id, c]))
 const runIn = (root, opts = {}) => byId(runChecks(root, { change: CHANGE, now: 'T', ...opts }))
 
-// An accepted impl or fix reply whose covering run printed `out`: the test-run record runCovering
-// writes and the valid event dispatch.mjs reply records, with the computed result's tests.
+// An accepted impl or fix reply whose covering runs printed `out`: one output, null for no run, or
+// an array of outputs, one run each in order. The test-run records runCovering writes and the
+// valid event dispatch.mjs reply records, with the computed result's tests: every run, and the
+// counts of the last run that printed a count line.
 function implRun(root, name, out, status = 'DONE') {
-  const printed = join(mkdtempSync(join(tmpdir(), 'adf-out-')), 'out.txt')
-  writeFileSync(printed, out ?? '')
-  const run = out === null ? null : runCovering(root, { change: CHANGE, name, command: `cat "${printed}"`, worktree: root })
-  const runs = run ? [{ file: run.file, command: run.command, exit: run.exit, counts: run.counts, failing: run.failing }] : []
-  recordReply(root, CHANGE, { name, file: join(root, `.superpowers/sdd/${CHANGE}/replies/${name.replace(/ /g, '-')}.json`), result: { status, tests: { result: run ? 'pass' : null, counts: run?.counts ?? null, runs } } })
+  const outs = out === null ? [] : Array.isArray(out) ? out : [out]
+  const runs = outs.map((text, i) => {
+    const printed = join(mkdtempSync(join(tmpdir(), 'adf-out-')), 'out.txt')
+    writeFileSync(printed, text)
+    const run = runCovering(root, { change: CHANGE, name, command: `cat "${printed}"`, worktree: root, now: `2026-01-01T00:00:0${i}.000Z` })
+    return { file: run.file, command: run.command, exit: run.exit, counts: run.counts, failing: run.failing }
+  })
+  const counted = runs.findLast((r) => r.counts !== null)
+  recordReply(root, CHANGE, { name, file: join(root, `.superpowers/sdd/${CHANGE}/replies/${name.replace(/ /g, '-')}.json`), result: { status, tests: { result: runs.length ? 'pass' : null, counts: counted?.counts ?? null, runs } } })
 }
 
 function section(root, id, verdict, { output = `.superpowers/sdd/${CHANGE}/verify/${id}-agent.txt`, writeOutput = true } = {}) {
@@ -302,10 +308,28 @@ test('test-record warns on an impl or fix covering run with no count line, or on
   assert.equal(check.summary.endsWith('3 test count warning(s)'), true)
   const output = readFileSync(join(root, check.output), 'utf8')
   assert.match(output, /test counts: 5 impl\/fix replies read/)
-  assert.match(output, /T2 impl: the covering run \.superpowers\/sdd\/add-x\/tests\/T2-impl-[^ ]+\.json printed no count line/)
+  assert.match(output, /T2 impl: no covering run printed a count line/)
   assert.match(output, /T2 fix r1: the covering run [^ ]+ counts 17 tests, more than the apply record \(4\)/)
   assert.match(output, /T4 impl: the reply names no covering test run/)
   assert.doesNotMatch(output, /T1 impl|T3 impl|T5 impl/)
+})
+
+test('test-record reads the last run that printed a count line: a later run with none adds no warning, only uncounted runs do, and the record comparison reads the counted run', () => {
+  const { root } = host()
+  implRun(root, 'T1 impl', ['# tests 4\n# pass 4\n', 'tsc: no errors\n'])
+  assert.equal(runIn(root)['test-record'].verdict, 'pass')
+
+  implRun(root, 'T2 impl', ['tsc: no errors\n', 'lint clean\n'])
+  implRun(root, 'T3 fix r1', ['# tests 17\n# pass 17\n', 'tsc: no errors\n'])
+  const check = runIn(root)['test-record']
+  assert.equal(check.verdict, 'warn')
+  assert.equal(check.summary.endsWith('2 test count warning(s)'), true)
+  const output = readFileSync(join(root, check.output), 'utf8')
+  assert.match(output, /T2 impl: no covering run printed a count line, so what it ran is unconfirmed/)
+  assert.match(output, /T3 fix r1: the covering run \.superpowers\/sdd\/add-x\/tests\/T3-fix-r1-[^ ]+ counts 17 tests, more than the apply record \(4\)/)
+  // The counted run is the first one, not the type check after it.
+  assert.match(output, /T3-fix-r1-2026-01-01T00-00-00-000Z\.json counts 17 tests/)
+  assert.doesNotMatch(output, /T1 impl/)
 })
 
 test('countsIn reads the shapes a runner summary takes', () => {

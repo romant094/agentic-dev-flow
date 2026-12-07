@@ -21,9 +21,10 @@ You implement the work the question names, and nothing else:
   runs the builds the settings' worktree preparation lists; a build it does not run goes
   in `blocker`, not into a command of yours. Name the record of every run you made in the reply's
   `testRuns`. The last run is the evidence they pass, and nobody re-runs them: a `done` reply
-  whose last run failed, timed out or ran no test is refused. A change you made to the
-  environment to make them pass goes in `concerns`, since a green run is evidence only of the
-  configuration it ran under;
+  whose last run failed or timed out is refused, and so is one whose last run that printed a
+  count line failed or counted no test. A run that prints no count line, such as a type check,
+  may come after it. A change you made to the environment to make them pass goes in `concerns`,
+  since a green run is evidence only of the configuration it ran under;
 - self-review is a read of your diff against the task's **Behaviour and acceptance** and its
   Files: fix what does not match, and report only what that read changed. A checklist answered
   "yes" is no evidence;

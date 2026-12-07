@@ -27,7 +27,7 @@ import { c4Lines, c8Lines, fence as fenceText } from './reply-render.mjs'
 import { callHook, CORE, hookProviders, knowledgePaths } from './roles.mjs'
 import { scopeNaming } from './scope.mjs'
 import { checkSpecsBase, extractRequirementsSection, MESSAGES, parseDeltaSpec, validateProject } from './specs.mjs'
-import { countsOf, readTestRecord, SET_MESSAGE } from './suite.mjs'
+import { countsOf, lastCounted, NO_COUNT_LINE, readTestRecord, SET_MESSAGE } from './suite.mjs'
 import { defaultHome } from './runtime.mjs'
 import { gitIn } from './workspace.mjs'
 import { CHANGES_DIR, COMMIT_SCOPE, SETTINGS_FILE, SPECS_DIR } from './layout.mjs'
@@ -281,9 +281,11 @@ export function countsIn(text) {
 }
 
 // The accepted impl and fix replies (their `valid` events in attempts.jsonl, lib/attempts.mjs)
-// whose last covering test-run record (lib/suite.mjs runCovering) printed no count line, counts
-// more tests than the apply record, or cannot be read; a done reply that names no run at all. One
-// task's tests are a part of the whole suite, so a larger total means the record missed a suite.
+// with a covering test-run record (lib/suite.mjs runCovering) that cannot be read, with no run
+// that printed a count line, or whose last run that printed one (lib/suite.mjs lastCounted)
+// counts more tests than the apply record; a done reply that names no run at all. A run with no
+// count line after a counted one, such as a type check, changes nothing. One task's tests are a
+// part of the whole suite, so a larger total means the record missed a suite.
 // The record's total is the runner summary countsOf reads in it, else its largest count.
 export function reconcileCounts(root, change, recordText) {
   const events = parseEvents(readLog(attemptsFile(root, change))).filter(
@@ -292,21 +294,22 @@ export function reconcileCounts(root, change, recordText) {
   const recordTotal = recordText === null ? null : countsOf(recordText)?.total ?? Math.max(0, ...countsIn(recordText))
   const warnings = []
   for (const { name, result } of events) {
-    const last = (result.tests.runs ?? []).at(-1)
-    if (!last) {
+    const runs = result.tests.runs ?? []
+    if (runs.length === 0) {
       if (/^DONE/.test(result.status ?? '')) warnings.push(`${name}: the reply names no covering test run`)
       continue
     }
-    let record
+    let records
     try {
-      record = readTestRecord(resolve(root, last.file))
+      records = runs.map((run) => ({ file: run.file, counts: readTestRecord(resolve(root, run.file)).counts }))
     } catch (error) {
       warnings.push(`${name}: ${error.message}`)
       continue
     }
-    if (record.counts === null) warnings.push(`${name}: the covering run ${last.file} printed no count line`)
-    else if (recordTotal !== null && record.counts.total > recordTotal) {
-      warnings.push(`${name}: the covering run ${last.file} counts ${record.counts.total} tests, more than the apply record (${recordTotal})`)
+    const counted = lastCounted(records)
+    if (counted === null) warnings.push(`${name}: ${NO_COUNT_LINE}`)
+    else if (recordTotal !== null && counted.counts.total > recordTotal) {
+      warnings.push(`${name}: the covering run ${counted.file} counts ${counted.counts.total} tests, more than the apply record (${recordTotal})`)
     }
   }
   return { replies: events.length, warnings }

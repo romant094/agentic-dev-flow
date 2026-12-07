@@ -123,12 +123,13 @@ under.
 **Test counts are reconciled by count, not by verdict.**
 
 `verify.mjs run` reads the computed result of every accepted `impl` and `fix` reply in the
-change's attempts log, and the test-run record of each one's last covering run, which
-`suite.mjs covering` wrote. A done reply that names no covering run, a run that printed no count
-line, or one that counts more tests than the apply record shows, is a warning. A free-text
-summary that cannot show a suite that never loaded once read as green over one; the counts come
-from the records, never from a reply's prose. The re-run's section carries these warning lines
-over.
+change's attempts log, and the test-run records of its covering runs, which `suite.mjs covering`
+wrote. A reply's count is its last covering run that printed a count line; a later run that
+prints none, such as a type check, changes nothing. These are warnings: a done reply that names
+no covering run; a reply none of whose runs printed a count line; a counted run with more tests
+than the apply record. A free-text summary that cannot show a suite that never loaded once read
+as green over one; the counts come from the records, never from a reply's prose. The re-run's
+section carries these warning lines over.
 
 **The judgement checks are dispatches; each writes a section file.**
 

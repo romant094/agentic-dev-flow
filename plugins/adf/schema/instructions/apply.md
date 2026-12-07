@@ -250,7 +250,7 @@ reply file, and record no reply a second time through another call. Route on `ne
     and `result.next` what follows: `review` (after an `impl`) or `re-review` (after a `fix`),
     over `result.range`, the review package's base and head; `read-concerns`, read
     `result.concerns` first, each marked `agent` or `script` (a file outside the task's
-    `**Files:**`, a covering run with no count line); `provide-context`, answer
+    `**Files:**`, no covering run that printed a count line); `provide-context`, answer
     `result.blocker` and resume the agent, or, where the harness cannot resume it, dispatch the
     prompt afresh with the answer in its question; `blocked`, assess `result.blocker` as the skill's
     BLOCKED handling does. `result.commits` and `result.tests` are read from git and from the

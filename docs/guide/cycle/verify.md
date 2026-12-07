@@ -39,6 +39,8 @@ The mechanical checks:
 
 The check `test-record` cites the record while no commit outside the change directory follows it. Otherwise the whole suite runs again in the same call, with a base check.
 
+A reply's test count comes from its last covering run that printed a count line, so a type check after the tests adds no warning. The check warns when no run of a reply printed one, or when a run counts more tests than the record.
+
 The two agents judge what a script cannot:
 
 - `verify c4` compares the design and the specs with each other and with the code. It also lists which paths of each new mechanism a test or a run exercised.
