@@ -22,7 +22,7 @@ function host({ config = { baseUrl: 'https://jira.example.com', allowlist: ['PRO
   writeFileSync(join(root, '.claude', 'adf-extensions.json'), JSON.stringify({ contract: '1.7', extensions: [{ plugin: 'adf-jira@agentic-dev-flow', config }] }))
   writeFileSync(
     join(root, '.claude', 'jira', 'profile', 'discovered.json'),
-    JSON.stringify({ discoveredAt: DISCOVERED_AT, instance: {}, project: { key: 'PROJ' }, issueTypes: [], fieldMap: {}, workflow: WORKFLOW, unsampledStatuses: [], permissions: {} })
+    JSON.stringify({ discoveredAt: DISCOVERED_AT, instance: {}, project: { key: 'PROJ' }, issueTypes: [], linkTypes: [{ id: '1', name: 'Relates', inward: 'relates to', outward: 'relates to' }], fieldMap: {}, workflow: WORKFLOW, unsampledStatuses: [], permissions: {} })
   )
   return root
 }
@@ -95,6 +95,18 @@ describe('apply-plan.mjs', () => {
     assert.equal(jira.calls.length, 0)
   })
 
+  it('apply-plan refuses a plan with an unknown link type before rendering and records no digest', async () => {
+    const root = host()
+    const jira = fakeJira({ issues: { 'PROJ-1': issue('PROJ-1', { status: 'In Progress' }) } })
+    const linkRow = { key: 'PROJ-1', summary: 'S', steps: [{ link: { type: 'Duplicate', inwardIssue: 'PROJ-1', outwardIssue: 'PROJ-2' } }], state: 'pending' }
+    const path = planFile(root, [linkRow], { operation: 'link' })
+    const { lines, deps: d } = deps(root, { fetch: jira.fetch })
+    await assert.rejects(applyPlan([path], d), /Plan rejected: link type/)
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).digest, undefined)
+    assert.deepEqual(lines.out, [])
+    assert.equal(jira.calls.length, 0)
+  })
+
   it('refuses to apply a plan whose summary was never printed', async () => {
     const root = host()
     const jira = fakeJira({ issues: { 'PROJ-1': issue('PROJ-1', { status: 'In Progress' }) } })
@@ -159,7 +171,8 @@ function discoveryFetch() {
     calls.push(pathname)
     if (pathname === '/rest/api/2/serverInfo') return json({ baseUrl: 'https://jira.example.com', version: '9.12.0', deploymentType: 'Server' })
     if (pathname === '/rest/api/2/project/PROJ') return json({ key: 'PROJ', name: 'Example' })
-    if (pathname === '/rest/api/2/issue/createmeta') return json({ projects: [{ issuetypes: [{ id: '1', name: 'Task', subtask: false, fields: { summary: { required: true } } }] }] })
+    if (pathname === '/rest/api/2/issue/createmeta') return json({ projects: [{ issuetypes: [{ id: '1', name: 'Task', subtask: false, fields: { summary: { required: true }, priority: { allowedValues: [{ name: 'Major' }, { name: 'Minor' }] } } }] }] })
+    if (pathname === '/rest/api/2/issueLinkType') return json({ issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks', self: 'x' }, { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to', self: 'x' }] })
     if (pathname === '/rest/api/2/field') return json([{ id: 'customfield_1', name: 'Reproduce steps', custom: true }])
     if (pathname === '/rest/api/2/project/PROJ/statuses') return json([{ name: 'Task', statuses: [{ name: 'Opened' }] }])
     if (pathname === '/rest/api/2/search') return json({ startAt: 0, total: 1, issues: [{ key: 'PROJ-1', fields: {} }] })
@@ -188,6 +201,13 @@ describe('discover.mjs', () => {
     assert.deepEqual(facts.fieldMap, { 'Reproduce steps': 'customfield_1' })
     assert.ok(lines.out.some((l) => /JIRA_PAT\s+project\s+11 chars/.test(l)))
     assert.ok(!lines.out.join('\n').includes('token-value'))
+  })
+
+  it('discover.mjs prints the link types and whether each type takes a priority', async () => {
+    const { lines, deps: d } = deps(host(), { fetch: discoveryFetch().fetch, ignored: () => true })
+    assert.equal(await discover(['PROJ'], d), 0)
+    assert.ok(lines.out.some((l) => /Link types: Blocks \(blocks \/ is blocked by\), Relates/.test(l)))
+    assert.ok(lines.out.some((l) => /Task: priority on the create screen \(Major, Minor\)/.test(l)))
   })
 
   it('prints each issue type\'s statuses and transitions, conditional ones marked, for setup to recommend from', async () => {

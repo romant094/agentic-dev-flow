@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyPlan } from '../lib/apply.mjs'
+import { applyPlan, mergeBlock } from '../lib/apply.mjs'
 import { JiraError } from '../lib/client.mjs'
 
 function planWith(rows) {
@@ -303,6 +303,7 @@ describe('applyPlan for link steps', () => {
   function linkStub() {
     const posts = []
     const client = {
+      get: async () => ({ fields: { issuelinks: [] } }),
       post: async (path, body) => {
         posts.push({ path, body })
         return undefined
@@ -359,6 +360,7 @@ describe('applyPlan for link steps', () => {
       ]
     }
     const client = {
+      get: async () => ({ fields: { issuelinks: [] } }),
       post: async (path, body) => {
         posts.push({ path, body })
         return path === '/rest/api/2/issue' ? { key: 'PROJ-999' } : undefined
@@ -376,6 +378,7 @@ describe('applyPlan for link steps', () => {
 
   it('marks the row failed and preserves the error when the link request fails', async () => {
     const client = {
+      get: async () => ({ fields: { issuelinks: [] } }),
       post: async () => {
         throw new JiraError(400, ['Cannot link an issue to itself.'])
       }
@@ -386,6 +389,164 @@ describe('applyPlan for link steps', () => {
     assert.equal(outcome.failed, 1)
     assert.equal(plan.rows[0].state, 'failed')
     assert.match(plan.rows[0].error, /Cannot link an issue to itself/)
+  })
+})
+
+describe('applyPlan idempotent create and link', () => {
+  const createStep = { create: { fields: { project: { key: 'PROJ' }, issuetype: { name: 'Sub-task' } } } }
+  const newLink = (type = 'Relates') => ({ link: { type, inwardIssue: '(new)', outwardIssue: 'PROJ-1' } })
+  const makePlan = (row, operation = 'create') => ({
+    version: 1,
+    operation,
+    allowlist: ['PROJ'],
+    discoveredAt: '2026-09-09T13:06:36.000+03:00',
+    rows: [row]
+  })
+  function client(issuelinks = []) {
+    const posts = []
+    return {
+      posts,
+      client: {
+        get: async () => ({ fields: { issuelinks } }),
+        post: async (path, body) => {
+          posts.push({ path, body })
+          return path === '/rest/api/2/issue' ? { key: 'PROJ-999' } : undefined
+        }
+      }
+    }
+  }
+
+  it('skips the create step on a rerun when the row already has createdKey, and runs its later steps', async () => {
+    const c = client()
+    const plan = makePlan({ key: '(new)', project: 'PROJ', summary: 's', createdKey: 'PROJ-999', state: 'failed', steps: [createStep, newLink()] })
+    await applyPlan({ plan, client: c.client, persist: noop })
+    assert.deepEqual(c.posts.map((p) => p.path), ['/rest/api/2/issueLink'])
+    assert.deepEqual(c.posts[0].body.inwardIssue, { key: 'PROJ-999' })
+    assert.equal(plan.rows[0].state, 'done')
+  })
+
+  it('reads (new) in a link step as the key the create step recorded', async () => {
+    const c = client()
+    const plan = makePlan({ key: '(new)', project: 'PROJ', summary: 's', state: 'pending', steps: [createStep, newLink()] })
+    await applyPlan({ plan, client: c.client, persist: noop })
+    assert.equal(c.posts[1].body.inwardIssue.key, 'PROJ-999')
+    assert.equal(c.posts[1].body.outwardIssue.key, 'PROJ-1')
+  })
+
+  it('fails a (new) link step when the row has no created issue yet', async () => {
+    const c = client()
+    const plan = makePlan({ key: '(new)', project: 'PROJ', summary: 's', state: 'pending', steps: [newLink()] }, 'link')
+    await applyPlan({ plan, client: c.client, persist: noop })
+    assert.equal(plan.rows[0].state, 'failed')
+    assert.match(plan.rows[0].error, /no created issue yet/)
+  })
+
+  it('posts no link when one of the same type between the same two issues exists, and notes it', async () => {
+    const c = client([{ type: { name: 'Relates' }, inwardIssue: { key: 'PROJ-1' } }])
+    const plan = makePlan({ key: '(new)', project: 'PROJ', summary: 's', createdKey: 'PROJ-999', state: 'pending', steps: [newLink()] })
+    await applyPlan({ plan, client: c.client, persist: noop })
+    assert.equal(c.posts.length, 0)
+    assert.equal(plan.rows[0].state, 'done')
+    assert.match(plan.rows[0].note, /already exists/)
+  })
+
+  it('posts the link when the existing link has another type', async () => {
+    const c = client([{ type: { name: 'Blocks' }, outwardIssue: { key: 'PROJ-1' } }])
+    const plan = makePlan({ key: '(new)', project: 'PROJ', summary: 's', createdKey: 'PROJ-999', state: 'pending', steps: [newLink()] })
+    await applyPlan({ plan, client: c.client, persist: noop })
+    assert.equal(c.posts.length, 1)
+  })
+
+  it('admits a link plan through the operation guard', async () => {
+    const c = client()
+    const plan = makePlan({ key: 'PROJ-999', summary: 's', state: 'pending', steps: [{ link: { type: 'Relates', inwardIssue: 'PROJ-999', outwardIssue: 'PROJ-1' } }] }, 'link')
+    assert.ok(await applyPlan({ plan, client: c.client, persist: noop }))
+  })
+})
+
+describe('applyPlan descriptionBlock steps', () => {
+  const TEXT = 'h3. Technical debt\n* new\n\nMirrored from the technical debt tree debt: z'
+  const block = (extra = {}) => ({ start: 'h3. Technical debt', end: '^Mirrored from the technical debt tree', text: TEXT, ...extra })
+  function run(description, blockSpec = block()) {
+    const puts = []
+    const client = {
+      get: async () => ({ fields: { description } }),
+      put: async (path, body) => {
+        puts.push({ path, body })
+      }
+    }
+    const plan = {
+      version: 1,
+      operation: 'edit',
+      allowlist: ['PROJ'],
+      discoveredAt: '2026-09-09T13:06:36.000+03:00',
+      rows: [{ key: 'PROJ-1', summary: 's', steps: [{ descriptionBlock: blockSpec }], state: 'pending' }]
+    }
+    return applyPlan({ plan, client, persist: noop }).then((outcome) => ({ outcome, plan, puts }))
+  }
+
+  it('descriptionBlock: replaces the whole description that matches whole', async () => {
+    const whole = '^[^\n]*\nAnchors: .*\nClass: debt\nMirrored from the technical debt tree: .*\n$'
+    const { puts } = await run('Old title\nAnchors: a\nClass: debt\nMirrored from the technical debt tree: x\n', block({ whole }))
+    assert.equal(puts[0].body.fields.description, TEXT)
+  })
+
+  it('descriptionBlock: replaces the part from start to end and keeps the text around it', async () => {
+    const { puts } = await run('Intro by a person\n\nh3. Technical debt\n* old\n\nMirrored from the technical debt tree debt: y\n\nOutro')
+    assert.equal(puts[0].body.fields.description, `Intro by a person\n\n${TEXT}\n\nOutro`)
+  })
+
+  it('descriptionBlock: appends the block after a blank line when no marker is found', async () => {
+    const { puts } = await run('Written by hand')
+    assert.equal(puts[0].body.fields.description, `Written by hand\n\n${TEXT}`)
+  })
+
+  it('descriptionBlock: sends nothing and counts the row unchanged when the result equals the description', async () => {
+    const { outcome, plan, puts } = await run(`Intro\n\n${TEXT}\n\nOutro`)
+    assert.equal(puts.length, 0)
+    assert.equal(outcome.unchanged, 1)
+    assert.equal(outcome.applied, 0)
+    assert.equal(plan.rows[0].state, 'done')
+    assert.equal(plan.rows[0].note, 'the description is already up to date; nothing was sent')
+  })
+
+  it('descriptionBlock: a start line without a later end line skips the row as drifted', async () => {
+    const { outcome, plan, puts } = await run('Intro\n\nh3. Technical debt\n* old\n')
+    assert.equal(puts.length, 0)
+    assert.equal(outcome.skippedDrift, 1)
+    assert.equal(plan.rows[0].state, 'skipped-drift')
+    assert.match(plan.rows[0].error, /the block's end line is missing; fix the description by hand/)
+  })
+
+  it('descriptionBlock: an end line without a start line skips the row as drifted, and appends no second block', async () => {
+    const { outcome, plan, puts } = await run('Intro\n\n* old\n\nMirrored from the technical debt tree debt: y\n')
+    assert.equal(puts.length, 0)
+    assert.equal(outcome.skippedDrift, 1)
+    assert.equal(plan.rows[0].state, 'skipped-drift')
+    assert.match(plan.rows[0].error, /the block's first line is missing; fix the description by hand/)
+  })
+
+  it('descriptionBlock: a line a person wrote that only begins with the start text is not the block start', async () => {
+    const { puts } = await run('Intro\nh3. Technical debt review notes\n* human item\n\nh3. Technical debt\n* old\nMirrored from the technical debt tree debt: y')
+    assert.equal(puts[0].body.fields.description, `Intro\nh3. Technical debt review notes\n* human item\n\n${TEXT}`)
+    const only = await run('h3. Technical debt review notes by a person')
+    assert.equal(only.outcome.skippedDrift, 0)
+    assert.equal(only.puts[0].body.fields.description, `h3. Technical debt review notes by a person\n\n${TEXT}`)
+  })
+
+  it('descriptionBlock: finds the markers in a description with CRLF line ends', async () => {
+    const crlf = (t) => t.replace(/\n/g, '\r\n')
+    const { puts } = await run(crlf('Intro\n\nh3. Technical debt\n* old\n\nMirrored from the technical debt tree debt: y\n\nOutro'))
+    assert.equal(puts[0].body.fields.description, `Intro\n\n${TEXT}\n\nOutro`)
+    const same = await run(crlf(`Intro\n\n${TEXT}\n\nOutro`))
+    assert.equal(same.puts.length, 0)
+  })
+})
+
+describe('mergeBlock', () => {
+  it('returns the text alone for an empty description', () => {
+    const r = mergeBlock('', { start: 'a', end: 'b', text: 'T' })
+    assert.deepEqual(r, { description: 'T' })
   })
 })
 
@@ -485,5 +646,62 @@ describe('applyPlan with a description guard', () => {
     assert.deepEqual(plan.rows.map((r) => r.state), ['done', 'skipped-drift', 'done'])
     assert.equal(plan.rows[1].error, 'The description was not built from the template; left untouched.')
     assert.equal(plan.rows[2].note, 'the description is already up to date; nothing was sent')
+  })
+})
+
+describe('applyPlan version steps', () => {
+  const plan = (row) => ({ version: 1, operation: 'version', purpose: 'versions', allowlist: ['PROJ'], discoveredAt: '2026-09-09T13:06:36.000+03:00', rows: [row] })
+  const update = (extra = {}) => ({ key: '1.2', project: 'PROJ', summary: 's', expect: { name: '1.2', released: false }, steps: [{ version: { action: 'update', id: '102', fields: { name: '1.2.0' } } }], state: 'pending', ...extra })
+  const create = () => ({ key: '1.3.0', project: 'PROJ', summary: 's', steps: [{ version: { action: 'create', fields: { name: '1.3.0', project: 'PROJ' } } }], state: 'pending' })
+  function client({ version, versions = [] }) {
+    const sent = []
+    return {
+      sent,
+      client: {
+        get: async (path) => (path.endsWith('/versions') ? versions : version),
+        post: async (path, body) => sent.push({ method: 'POST', path, body }),
+        put: async (path, body) => sent.push({ method: 'PUT', path, body })
+      }
+    }
+  }
+
+  it('skips a version update as drifted when its name or released differ from expect', async () => {
+    for (const version of [{ id: '102', name: '1.2-renamed', released: false }, { id: '102', name: '1.2', released: true }]) {
+      const c = client({ version })
+      const p = plan(update())
+      const outcome = await applyPlan({ plan: p, client: c.client, persist: noop })
+      assert.equal(outcome.skippedDrift, 1)
+      assert.equal(p.rows[0].state, 'skipped-drift')
+      assert.match(p.rows[0].error, /Expected version "1\.2"/)
+      assert.deepEqual(c.sent, [])
+    }
+  })
+
+  it('sends a version update as a PUT when the version matches expect', async () => {
+    const c = client({ version: { id: '102', name: '1.2', released: false } })
+    const p = plan(update())
+    const outcome = await applyPlan({ plan: p, client: c.client, persist: noop })
+    assert.equal(outcome.applied, 1)
+    assert.deepEqual(c.sent, [{ method: 'PUT', path: '/rest/api/2/version/102', body: { name: '1.2.0' } }])
+  })
+
+  it('a create of a name that exists now is done with a note', async () => {
+    const c = client({ versions: [{ id: '5', name: '1.3.0' }] })
+    const p = plan(create())
+    await applyPlan({ plan: p, client: c.client, persist: noop })
+    assert.equal(p.rows[0].state, 'done')
+    assert.equal(p.rows[0].note, 'the version already exists; nothing was sent')
+    assert.deepEqual(c.sent, [])
+  })
+
+  it('a create of a new name is a POST', async () => {
+    const c = client({ versions: [] })
+    await applyPlan({ plan: plan(create()), client: c.client, persist: noop })
+    assert.deepEqual(c.sent, [{ method: 'POST', path: '/rest/api/2/version', body: { name: '1.3.0', project: 'PROJ' } }])
+  })
+
+  it('admits a version plan through the operation guard', async () => {
+    const c = client({ version: { id: '102', name: '1.2', released: false } })
+    assert.ok(await applyPlan({ plan: plan(update()), client: c.client, persist: noop }))
   })
 })

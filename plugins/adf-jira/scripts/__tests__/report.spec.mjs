@@ -234,6 +234,25 @@ describe('renderPlan for link plans', () => {
   })
 })
 
+describe('renderPlan for descriptionBlock and (new) link steps', () => {
+  it('renders a descriptionBlock step as the block text and a (new) link with the row summary', () => {
+    const plan = {
+      ...base,
+      rows: [
+        { key: 'PROJ-5', summary: 'Debt item', steps: [{ descriptionBlock: { start: 'a', end: 'b', text: 'h3. Technical debt\n* entry' } }], state: 'pending' },
+        { key: '(new)', project: 'PROJ', summary: 'New child', steps: [{ link: { type: 'Relates', inwardIssue: '(new)', outwardIssue: 'PROJ-1' } }], state: 'pending' }
+      ]
+    }
+    const text = renderPlan({ plan, planPath: 'p.json', title: 't' })
+    assert.doesNotMatch(text, /field edit/)
+    assert.ok(text.includes('description block'))
+    assert.ok(text.includes('* entry'))
+    assert.ok(text.includes('(new) Relates PROJ-1'))
+    assert.ok(text.includes('PROJ-1'))
+    assert.ok(text.includes('New child'))
+  })
+})
+
 describe('renderPlan for comment plans', () => {
   const commentPlan = () => ({
     ...base,
@@ -261,5 +280,53 @@ describe('renderPlan for comment plans', () => {
     const text = renderPlan({ plan, planPath: 'p.json', title: 't' })
     assert.ok(text.includes(`${'x'.repeat(100)}…`))
     assert.ok(!text.includes('x'.repeat(101)))
+  })
+})
+
+describe('renderPlan version rows', () => {
+  it('renders a version create and a version update with their fields', () => {
+    const plan = {
+      ...base,
+      operation: 'version',
+      rows: [
+        { key: '1.3.0', project: 'PROJ', summary: 'create', steps: [{ version: { action: 'create', fields: { name: '1.3.0', project: 'PROJ', releaseDate: '2027-08-17' } } }], state: 'pending' },
+        { key: '1.2', project: 'PROJ', summary: 'rename', expect: { name: '1.2', released: false }, steps: [{ version: { action: 'update', id: '102', fields: { name: '1.2.0', released: true } } }], state: 'pending' }
+      ]
+    }
+    const text = renderPlan({ plan, planPath: 'p.json', title: 't' })
+    assert.match(text, /1 × version create 1\.3\.0 in PROJ\n\s+releaseDate: 2027-08-17/)
+    assert.match(text, /1 × version update 1\.2 in PROJ\n\s+name: 1\.2\.0\n\s+released: true/)
+  })
+})
+
+describe('renderPlan link lines', () => {
+  const linkTypes = [{ name: 'Duplicate', inward: 'is duplicated by', outward: 'duplicates' }]
+  const link = (type, inwardIssue, outwardIssue) => ({ link: { type, inwardIssue, outwardIssue } })
+  const render = (rows) => renderPlan({ plan: { ...base, rows }, planPath: 'p.json', title: 't', linkTypes })
+
+  it('prints each link of a link row as inward, outward text, outward', () => {
+    const text = render([{ key: 'PROJ-5', summary: 's', steps: [link('Duplicate', 'PROJ-5', 'PROJ-4'), link('Duplicate', 'PROJ-6', 'PROJ-4')], state: 'pending' }])
+    assert.ok(text.includes('PROJ-5 duplicates PROJ-4'))
+    assert.ok(text.includes('PROJ-6 duplicates PROJ-4'))
+  })
+
+  it('prints the links of a create row, which keeps the create shape', () => {
+    const create = { create: { fields: { project: { key: 'PROJ' }, issuetype: { name: 'Task' }, summary: 'x' } } }
+    const text = render([{ key: '(new)', project: 'PROJ', summary: 'x', steps: [create, link('Duplicate', '(new)', 'PROJ-1'), link('Duplicate', '(new)', 'PROJ-2')], state: 'pending' }])
+    assert.ok(text.includes('create Task in PROJ'))
+    assert.ok(text.includes('(new) duplicates PROJ-1'))
+    assert.ok(text.includes('(new) duplicates PROJ-2'))
+  })
+
+  it('keeps the hop visible when a row has a transition and a link', () => {
+    const text = render([{ key: 'PROJ-5', summary: 's', from: 'Opened', steps: [{ transitionId: '9', to: 'Closed' }, link('Duplicate', 'PROJ-5', 'PROJ-4')], state: 'pending' }])
+    assert.ok(text.includes('Opened → Closed'))
+    assert.ok(text.includes('PROJ-5 duplicates PROJ-4'))
+  })
+
+  it('falls back to the type name when the type is unknown or linkTypes is not passed', () => {
+    const rows = [{ key: 'PROJ-5', summary: 's', steps: [link('Relates', 'PROJ-5', 'PROJ-4')], state: 'pending' }]
+    assert.ok(render(rows).includes('PROJ-5 Relates PROJ-4'))
+    assert.ok(renderPlan({ plan: { ...base, rows }, planPath: 'p.json', title: 't' }).includes('PROJ-5 Relates PROJ-4'))
   })
 })

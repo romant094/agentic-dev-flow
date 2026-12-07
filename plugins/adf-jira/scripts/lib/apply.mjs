@@ -7,13 +7,20 @@
 // status, and the row is skipped as drifted when it does not match `shape`, a regular expression
 // tested against its lines (bodyLines); when it already equals the description the row's
 // `fields` step would write, nothing is sent and the row is done, counted as unchanged.
+// A create step is skipped when its row already holds `createdKey`, so a rerun creates no second
+// issue. A link step reads `(new)` as that key, and posts no link when the issue already holds
+// one of the same type to the same other issue. A `descriptionBlock` step rewrites only the part
+// of the description the script owns (see mergeBlock) and sends nothing when it would not change.
+// A version row with `expect` reads the version first and is skipped as drifted when its name or
+// `released` differs; a version create is done with a note when the name exists already.
 // A transition step marked `check` (a hand-off's) runs only when Jira offers it to the current
 // user now and its screen requires no field the step does not fill; else the row fails with a
 // reason that names the transition and the status, and nothing more is sent for it.
+import { NEW_KEY } from './plan.mjs'
 import { resolvePlaceholders } from './placeholders.mjs'
 import { readAllComments } from './readers.mjs'
 
-const SUPPORTED_OPERATIONS = ['transition', 'edit', 'worklog', 'create', 'comment']
+const SUPPORTED_OPERATIONS = ['transition', 'edit', 'worklog', 'create', 'comment', 'link', 'version']
 
 // `values` resolves the plan's login placeholders inside this process; the plan keeps them.
 export async function applyPlan({ plan, client, persist, maxConsecutiveFailures = 3, values = {} }) {
@@ -38,6 +45,17 @@ export async function applyPlan({ plan, client, persist, maxConsecutiveFailures 
     }
 
     try {
+      if (row.expect !== undefined) {
+        const id = row.steps.find((s) => s.version?.action === 'update')?.version.id
+        const version = await client.get(`/rest/api/2/version/${id}`)
+        if (version?.name !== row.expect.name || (version?.released === true) !== row.expect.released) {
+          row.state = 'skipped-drift'
+          row.error = `Expected version "${row.expect.name}" (released: ${row.expect.released}) but found "${version?.name ?? 'unknown'}" (released: ${version?.released === true}); left untouched.`
+          outcome.skippedDrift += 1
+          persist(plan)
+          continue
+        }
+      }
       if (row.from !== undefined || row.body !== undefined) {
         const issue = await currentIssue(client, row.key, row.body !== undefined)
         const current = issue.fields.status?.name
@@ -70,12 +88,31 @@ export async function applyPlan({ plan, client, persist, maxConsecutiveFailures 
         }
       }
 
+      const results = []
+      let drifted
       for (const step of row.steps) {
-        await runStep(client, row, resolvePlaceholders(step, values))
+        const result = await runStep(client, row, resolvePlaceholders(step, values))
+        if (result?.drift !== undefined) {
+          drifted = result.drift
+          break
+        }
+        results.push(result)
+      }
+      if (drifted !== undefined) {
+        row.state = 'skipped-drift'
+        row.error = drifted
+        outcome.skippedDrift += 1
+        persist(plan)
+        continue
       }
       row.state = 'done'
       row.error = undefined
-      outcome.applied += 1
+      if (results.length > 0 && results.every((r) => r === UNCHANGED)) {
+        row.note = 'the description is already up to date; nothing was sent'
+        outcome.unchanged += 1
+      } else {
+        outcome.applied += 1
+      }
       consecutiveFailures = 0
     } catch (error) {
       row.state = 'failed'
@@ -116,8 +153,61 @@ async function alreadyPosted(client, key, body) {
   return comments.some((c) => sameBody(c.body) === sameBody(body))
 }
 
+const UNCHANGED = 'unchanged'
+
+// The description with the owned block merged in, or { drift } when the block cannot be placed.
+// Lines are split with `\r` removed. In order: `whole` (a regular expression tested against
+// bodyLines of the description) replaces all of it; else the lines from the first one that
+// equals `start` to the next one that `end` matches (tested on the trimmed line) are
+// replaced; a start line without a later end line, or an end line without a start line, is drift; else the text is appended after a
+// blank line.
+export function mergeBlock(description, { start, end, whole, text }) {
+  const source = String(description ?? '')
+  if (whole !== undefined && new RegExp(whole).test(bodyLines(source))) return { description: text }
+  const lines = source.replace(/\r/g, '').split('\n')
+  const from = lines.findIndex((l) => l.trim() === start.trim())
+  if (from >= 0) {
+    const endRe = new RegExp(end)
+    const to = lines.findIndex((l, i) => i > from && endRe.test(l.trim()))
+    if (to < 0) return { drift: `the block's end line is missing; fix the description by hand` }
+    const head = from > 0 ? `${lines.slice(0, from).join('\n')}\n` : ''
+    const tail = to + 1 < lines.length ? `\n${lines.slice(to + 1).join('\n')}` : ''
+    return { description: `${head}${text}${tail}` }
+  }
+  const endRe = new RegExp(end)
+  if (lines.some((l) => endRe.test(l.trim()))) return { drift: `the block's first line is missing; fix the description by hand` }
+  const kept = source.replace(/\s+$/, '')
+  return { description: kept === '' ? text : `${kept}\n\n${text}` }
+}
+
 async function runStep(client, row, step) {
+  if (step.descriptionBlock !== undefined) {
+    const key = row.key === NEW_KEY ? row.createdKey : row.key
+    if (key === undefined) throw new Error('the row has no created issue yet')
+    const issue = await client.get(`/rest/api/2/issue/${key}?fields=description`)
+    const current = issue?.fields?.description ?? ''
+    const merged = mergeBlock(current, step.descriptionBlock)
+    if (merged.drift !== undefined) return { drift: merged.drift }
+    if (bodyLines(merged.description) === bodyLines(current)) return UNCHANGED
+    await client.put(`/rest/api/2/issue/${key}`, { fields: { description: merged.description } })
+    return
+  }
+  if (step.version !== undefined) {
+    const { action, id, fields } = step.version
+    if (action === 'create') {
+      const existing = await client.get(`/rest/api/2/project/${encodeURIComponent(fields.project)}/versions`)
+      if ((existing ?? []).some((v) => v.name === fields.name)) {
+        row.note = 'the version already exists; nothing was sent'
+        return
+      }
+      await client.post('/rest/api/2/version', fields)
+    } else {
+      await client.put(`/rest/api/2/version/${id}`, fields)
+    }
+    return
+  }
   if (step.create !== undefined) {
+    if (row.createdKey !== undefined) return
     const created = await client.post('/rest/api/2/issue', { fields: step.create.fields })
     if (created?.key === undefined) {
       throw new Error(`Jira accepted the create for ${row.key} but returned no issue key.`)
@@ -164,7 +254,22 @@ async function runStep(client, row, step) {
     return
   }
   if (step.link !== undefined) {
-    const { type, inwardIssue, outwardIssue } = step.link
+    const { type } = step.link
+    const resolveKey = (key) => {
+      if (key !== NEW_KEY) return key
+      if (row.createdKey === undefined) throw new Error('the row has no created issue yet')
+      return row.createdKey
+    }
+    const inwardIssue = resolveKey(step.link.inwardIssue)
+    const outwardIssue = resolveKey(step.link.outwardIssue)
+    const existing = await client.get(`/rest/api/2/issue/${inwardIssue}?fields=issuelinks`)
+    const exists = (existing?.fields?.issuelinks ?? []).some(
+      (l) => l.type?.name === type && (l.inwardIssue?.key === outwardIssue || l.outwardIssue?.key === outwardIssue)
+    )
+    if (exists) {
+      row.note = `a ${type} link to ${outwardIssue} already exists; not posted again`
+      return
+    }
     await client.post('/rest/api/2/issueLink', {
       type: { name: type },
       inwardIssue: { key: inwardIssue },
@@ -172,7 +277,7 @@ async function runStep(client, row, step) {
     })
     return
   }
-  throw new Error(`Step for ${row.key} has no create, worklog, comment, transitionId, fields or link.`)
+  throw new Error(`Step for ${row.key} has no create, worklog, comment, transitionId, fields, link, version or descriptionBlock.`)
 }
 
 // What Jira offers the calling user on the issue now, for one transition step: whether the

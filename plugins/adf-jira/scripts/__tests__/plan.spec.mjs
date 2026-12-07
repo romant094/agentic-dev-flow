@@ -81,6 +81,23 @@ describe('assertAllowlist for link steps', () => {
     assert.doesNotThrow(() => assertAllowlist(linkPlan('PROJ-1', 'PROJ-999')))
   })
 
+  it('reads (new) in a link step as the row project', () => {
+    const p = {
+      version: 1,
+      operation: 'create',
+      allowlist: ['PROJ'],
+      discoveredAt: '2026-09-09T13:06:36.000+03:00',
+      rows: [{ key: '(new)', project: 'PROJ', steps: [{ link: { type: 'Relates', inwardIssue: '(new)', outwardIssue: 'PROJ-9' } }], state: 'pending' }]
+    }
+    assert.doesNotThrow(() => assertAllowlist(p))
+  })
+
+  it('admits the link and version operations', () => {
+    for (const operation of ['link', 'version']) {
+      assert.doesNotThrow(() => validatePlan({ version: 1, operation, allowlist: ['PROJ'], rows: [] }))
+    }
+  })
+
   it('accepts a link step on a create row, checked against the row project rather than its (new) key', () => {
     const p = {
       version: 1,
@@ -160,7 +177,7 @@ describe('savePlan and loadPlan', () => {
   it('keeps each skill\'s plans in a directory of its own', () => {
     assert.deepEqual(
       PLAN_SKILLS.map((skill) => plansDir('/repo', skill)),
-      ['bulk', 'comment', 'epic', 'setup', 'sync-debt', 'task', 'worklog'].map((skill) => join('/repo', '.adf', 'jira', skill))
+      ['bulk', 'comment', 'epic', 'setup', 'sync-debt', 'task', 'versions', 'worklog'].map((skill) => join('/repo', '.adf', 'jira', skill))
     )
     assert.throws(() => plansDir('/repo', 'bulk/../x'), /Unknown skill: bulk\/\.\.\/x/)
   })

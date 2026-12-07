@@ -142,7 +142,7 @@ async function check(ctx) {
 
 const keyNumber = (key) => Number(key.split('-').at(-1))
 
-function kindOf(issuetype) {
+export function kindOf(issuetype) {
   const name = String(issuetype?.name ?? '').toLowerCase()
   if (name.includes('bug')) return 'bug'
   if (issuetype?.subtask) return 'sub-task'

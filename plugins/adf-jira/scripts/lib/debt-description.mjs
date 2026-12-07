@@ -8,12 +8,11 @@
 // with {{id}}, {{title}}, {{anchors}}, {{class}} and {{block}}; {{root}}, the debt tree's
 // directory, may stand anywhere.
 //
-// The shape of a rendered description (debtShape) is what lets sync-debt rewrite only a
-// description it built: a regular expression over the description's non-blank lines
-// (lib/apply.mjs bodyLines), the head and the tail literal, the entries block repeated once or
-// more with any value in each placeholder. A description of the previous, one-entry template
-// (PREVIOUS_SHAPE) is sync-debt's own too: rewritableShape accepts both, so the first sync
-// renders such a description again as the group's list.
+// The rendered description is a block sync-debt owns inside the issue's description: its first
+// head line and its last tail line mark it (blockMarkers), so a rerun replaces only the block and
+// a person's text above or below it stays. A template must have a non-blank head and tail. A
+// description of the previous, one-entry template (PREVIOUS_SHAPE) is sync-debt's own whole: the
+// first sync renders it again as the group's block.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeWiki, parseTemplate } from './comment.mjs'
@@ -74,8 +73,8 @@ export function renderDebtDescription(template, { root, entries }) {
 
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-// One trimmed, non-blank template line as a pattern: {{root}} literal, any other placeholder
-// any text on the line.
+// One trimmed, non-blank template line as a pattern of that line alone, without its line end:
+// {{root}} literal, any other placeholder any text on the line.
 function linePattern(line, root) {
   let out = ''
   let last = 0
@@ -84,22 +83,43 @@ function linePattern(line, root) {
     out += m[2] === 'root' ? escapeRe(escapeWiki(root)) : '[^\\n]*'
     last = m.index + m[0].length
   }
-  return `${out}${escapeRe(line.slice(last))}\\n`
+  return `${out}${escapeRe(line.slice(last))}`
 }
 
-const patterns = (lines, root) => lines.map((l) => l.trim()).filter(Boolean).map((l) => linePattern(l, root)).join('')
-
-// The shape every description this template renders has, for any non-empty list of entries.
-export function debtShape(template, { root }) {
-  return `^${patterns(template.head, root)}(?:${patterns(template.entry, root)})+${patterns(template.tail, root)}$`
-}
+const nonBlank = (lines) => lines.map((l) => l.trim()).filter(Boolean)
 
 // The shape of the description sync-debt wrote before the group template, one issue per entry:
 // the entry's full title, its Anchors and Class lines, and the footer naming the tree's block
 // index. Issues filed then are mirrors still, and an entry joining one must not wait forever.
 export const PREVIOUS_SHAPE = '^[^\\n]*\\nAnchors: [^\\n]*\\nClass: [^\\n]*\\nMirrored from the technical debt tree: [^\\n]*\\n$'
 
-// The shapes sync-debt may rewrite: the template's (debtShape), or the previous template's.
-export function rewritableShape(template, { root }) {
-  return `${debtShape(template, { root })}|${PREVIOUS_SHAPE}`
+// The markers of the block sync-debt owns in a description (lib/apply.mjs mergeBlock): `start`
+// the template's first non-blank head line as rendered (a description line equal to it opens the
+// block), `end` a pattern of its last non-blank tail line (tested on one trimmed line, it closes
+// the block), `whole` the previous one-entry shape (such a description is replaced whole). A
+// person's text above or below the block stays. A template whose head or tail is blank has no
+// markers and is refused.
+//
+// The last line must be unique: mergeBlock closes the block at the first later line `end`
+// matches, so a line of the block that can render as the last line would close it early, and
+// the rest of the old block would stay below as a person's text, one more copy each run. The
+// last line holds no placeholder but {{root}} (parseDebtTemplate), so it renders as one fixed
+// line. Refused: a head line or an earlier tail line that renders as that line, and an entry
+// line that can render as it for some values (the line's own pattern, each placeholder any text
+// on the line, empty included, matches it).
+export function blockMarkers(template, { root }) {
+  const head = nonBlank(template.head)
+  const tail = nonBlank(template.tail)
+  const refuse = (where, which) => {
+    throw new Error(`the debt template has no non-blank line ${where} its entries block; its ${which} line marks the block sync-debt owns in a description`)
+  }
+  if (head.length === 0) refuse('above', 'first')
+  if (tail.length === 0) refuse('below', 'last')
+  const last = fill(tail.at(-1), { root }).trim()
+  const rendersAsLast = (line) => new RegExp(`^${linePattern(line, root)}$`).test(last)
+  const clash = [...head, ...nonBlank(template.entry), ...tail.slice(0, -1)].find(rendersAsLast)
+  if (clash !== undefined) {
+    throw new Error(`the debt template's last line below the entries block ("${last}") is not unique: the line "${clash}" can render as it, and the block sync-debt owns would end there; make the last line one no other template line renders as`)
+  }
+  return { start: fill(head[0], { root }).trim(), end: `^${linePattern(tail.at(-1), root)}$`, whole: PREVIOUS_SHAPE }
 }

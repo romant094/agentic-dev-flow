@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { JiraError } from '../lib/client.mjs'
 import { buildWorkflowGraph, discover } from '../lib/discovered.mjs'
 
 describe('buildWorkflowGraph', () => {
@@ -56,12 +57,21 @@ describe('buildWorkflowGraph', () => {
   })
 })
 
+const LINK_TYPES = [
+  { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks', self: 'https://jira.example.com/rest/api/2/issueLinkType/10000' },
+  { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to', self: 'https://jira.example.com/rest/api/2/issueLinkType/10003' }
+]
+
 function makeClient(cfg) {
   const get = async (path) => {
     if (cfg.serverInfoError && path === '/rest/api/2/serverInfo') throw new Error(cfg.serverInfoError)
     if (path === '/rest/api/2/serverInfo') return { baseUrl: 'https://jira.example.com', version: '8.20.2', deploymentType: 'Server' }
     if (path === '/rest/api/2/project/DEMO') return { key: 'DEMO', name: 'Demo Project', issueTypes: [] }
     if (path.startsWith('/rest/api/2/issue/createmeta')) return { projects: [{ issuetypes: [] }] }
+    if (path === '/rest/api/2/issueLinkType') {
+      if (cfg.linkTypeError) throw cfg.linkTypeError
+      return cfg.linkTypeReply ?? { issueLinkTypes: LINK_TYPES }
+    }
     if (path === '/rest/api/2/field') return []
     if (path === '/rest/api/2/project/DEMO/statuses') return [{ name: 'wf', statuses: cfg.statuses.map((name) => ({ name })) }]
     const transitionsMatch = path.match(/^\/rest\/api\/2\/issue\/([^/]+)\/transitions/)
@@ -123,6 +133,23 @@ describe('discover', () => {
     assert.deepEqual(facts.unsampledStatuses, [])
   })
 
+  it('records no link types when the link type request answers 404, as on an instance with issue linking disabled', async () => {
+    const client = makeClient({ statuses: [], perStatus: {}, linkTypeError: new JiraError(404, ['No link types']) })
+    const facts = await discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z'))
+    assert.deepEqual(facts.linkTypes, [])
+  })
+
+  it('records no link types when the reply has no issueLinkTypes array', async () => {
+    const client = makeClient({ statuses: [], perStatus: {}, linkTypeReply: {} })
+    const facts = await discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z'))
+    assert.deepEqual(facts.linkTypes, [])
+  })
+
+  it('still rejects on any other error of the link type request', async () => {
+    const client = makeClient({ statuses: [], perStatus: {}, linkTypeError: new JiraError(500, ['boom']) })
+    await assert.rejects(discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z')), /boom/)
+  })
+
   it('still rejects when serverInfo fails, since that is not a per-status probe', async () => {
     const client = makeClient({ statuses: [], perStatus: {}, serverInfoError: 'connection refused' })
 
@@ -132,14 +159,15 @@ describe('discover', () => {
 
 // A project whose issue types run different workflows: the stub answers by issue type and
 // status, the way a real instance does, and records every request.
-function makeTypedClient({ types, pairs }) {
+function makeTypedClient({ types, pairs, issueTypes: cfgIssueTypes = [] }) {
   const gets = []
   const jqls = []
   const get = async (path) => {
     gets.push(path)
     if (path === '/rest/api/2/serverInfo') return { baseUrl: 'https://jira.example.com', version: '8.20.2', deploymentType: 'Server' }
     if (path === '/rest/api/2/project/DEMO') return { key: 'DEMO', name: 'Demo Project' }
-    if (path.startsWith('/rest/api/2/issue/createmeta')) return { projects: [{ issuetypes: [] }] }
+    if (path.startsWith('/rest/api/2/issue/createmeta')) return { projects: [{ issuetypes: cfgIssueTypes }] }
+    if (path === '/rest/api/2/issueLinkType') return { issueLinkTypes: LINK_TYPES }
     if (path === '/rest/api/2/field') return []
     if (path === '/rest/api/2/project/DEMO/statuses') return Object.entries(types).map(([name, statuses]) => ({ name, statuses: statuses.map((s) => ({ name: s })) }))
     const m = path.match(/^\/rest\/api\/2\/issue\/([^/]+)\/transitions/)
@@ -164,6 +192,10 @@ describe('discover per issue type', () => {
   const typed = () =>
     makeTypedClient({
       types: { Task: ['Opened', 'In Progress'], Bug: ['Opened', 'Verified'] },
+      issueTypes: [
+        { id: '1', name: 'Task', subtask: false, fields: { summary: { required: true }, priority: { required: false, allowedValues: [{ name: 'Major' }, { name: 'Minor' }] } } },
+        { id: '2', name: 'Bug', subtask: false, fields: { summary: { required: true } } }
+      ],
       pairs: {
         'Task/Opened': { key: 'DEMO-1', mine: true, transitions: [{ id: '4', name: 'Start Progress', to: { name: 'In Progress' }, isConditional: true }] },
         'Task/In Progress': { key: 'DEMO-2', mine: false, transitions: [] },
@@ -230,5 +262,23 @@ describe('discover per issue type', () => {
   it('keeps the status-keyed graph as the union of the types, for the route solver', async () => {
     const facts = await discover(typed().client, 'DEMO', now)
     assert.deepEqual(facts.workflow.Opened.map((t) => t.id).sort(), ['11', '4'])
+  })
+
+  it('records the link types with their inward and outward texts', async () => {
+    const facts = await discover(typed().client, 'DEMO', now)
+    assert.deepEqual(facts.linkTypes, [
+      { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+      { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to' }
+    ])
+  })
+
+  it('records per issue type its create-screen fields and the allowed priorities, empty when the screen has none', async () => {
+    const facts = await discover(typed().client, 'DEMO', now)
+    const task = facts.issueTypes.find((t) => t.name === 'Task')
+    const bug = facts.issueTypes.find((t) => t.name === 'Bug')
+    assert.deepEqual(task.priorities, ['Major', 'Minor'])
+    assert.ok(task.fields.includes('priority'))
+    assert.deepEqual(bug.priorities, [])
+    assert.deepEqual(bug.fields, ['summary'])
   })
 })

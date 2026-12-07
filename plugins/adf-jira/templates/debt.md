@@ -10,9 +10,14 @@ Values: the lines between the entries block's opening and closing marker lines (
 slash before the name entries, in double braces, each on its own line) repeat once per entry
 of the group, in tree order. Inside them {{id}}, {{title}}, {{anchors}} (comma-separated),
 {{class}} and {{block}} are that entry's. {{root}}, the debt tree's directory, may stand
-anywhere. sync-debt rewrites a description only while its non-blank lines still have this
-template's shape, or the shape of the one-entry description it wrote before this template, so
-a description a person rewrote is left alone.
+anywhere. The first non-blank line above the entries block and the last non-blank line below
+it mark the block that sync-debt owns in the issue's description: a rerun replaces only that
+block, so a person's text above or below it stays. A template without these two lines is
+refused. The last line must be unique: no other line of the template may render as it, or the
+template is refused. Changing the template's first or last line orphans the blocks already in
+Jira: a rerun finds no marker of the old block, and drifts the row or appends a second block.
+Edit those lines by hand in each issue first. A description of the one-entry template that sync-debt wrote before this
+template is replaced whole.
 
 <!-- description -->
 h3. Technical debt
