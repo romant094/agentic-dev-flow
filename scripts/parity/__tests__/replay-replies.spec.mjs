@@ -304,7 +304,12 @@ test('a kept branch: the artifacts as first committed, the task replies from the
     assert.match(r1.missing, /no category and no title/)
     assert.deepEqual(r1.partial.findings, [{ id: 'F1', severity: 'HIGH', file: 'src/two.ts', line: 2, body: 'two returned one when the input was empty, so the caller stored a wrong count. The fix returns two in that case.' }])
     assert.deepEqual(find(r, 'ai-review r2').reply, { summary: 'round 2: no finding', findings: [] })
-    assert.deepEqual(find(r, 'ai-fix F1 r1').reply, { finding: 'F1', outcome: 'fixed', sha: F.fix, failureMode: 'two returned one when the input was empty, so the caller stored a wrong count.' })
+    // The record gives no finding title and no other place: the class is the failure mode, the
+    // one instance the finding's own place.
+    const aiFix = find(r, 'ai-fix F1 r1')
+    const failureMode = 'two returned one when the input was empty, so the caller stored a wrong count.'
+    assert.deepEqual(aiFix.reply, { finding: 'F1', outcome: 'fixed', sha: F.fix, failureMode, defectClass: failureMode, instances: [{ file: 'src/two.ts', line: 2, state: 'fixed' }] })
+    assert.deepEqual([aiFix.injected.map((x) => x.field), aiFix.check.valid], [['defectClass', 'instances'], true])
 
     // archive
     const ingest = find(r, 'ingest')

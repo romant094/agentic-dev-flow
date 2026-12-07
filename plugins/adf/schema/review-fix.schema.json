@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "adf/review-fix.schema.json",
   "title": "ADF review fix reply",
-  "description": "The fixer's reply for one finding: fixed with the commit, or a false-positive claim with its argument; the failure mode either way.",
+  "description": "The fixer's reply for one finding: fixed with the commit, the finding's defect class and every instance of it, or a false-positive claim with its argument; the failure mode either way.",
   "type": "object",
   "additionalProperties": false,
   "required": ["finding", "outcome", "failureMode"],
@@ -11,10 +11,32 @@
     "outcome": { "enum": ["fixed", "false-positive"] },
     "sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
     "failureMode": { "type": "string", "minLength": 1 },
-    "argument": { "type": "string", "minLength": 1 }
+    "argument": { "type": "string", "minLength": 1 },
+    "defectClass": { "type": "string", "minLength": 1, "description": "The rule the finding's code breaks, which the change can break in other places too." },
+    "instances": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Every place of the defect class, the finding's own place among them. review.mjs fix checks each fixed one against the commit and each left one against the review range.",
+      "items": { "$ref": "#/$defs/instance" }
+    }
   },
   "allOf": [
-    { "if": { "properties": { "outcome": { "const": "fixed" } } }, "then": { "required": ["sha"] } },
+    { "if": { "properties": { "outcome": { "const": "fixed" } } }, "then": { "required": ["sha", "defectClass", "instances"] } },
     { "if": { "properties": { "outcome": { "const": "false-positive" } } }, "then": { "required": ["argument"] } }
-  ]
+  ],
+  "$defs": {
+    "instance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One place of a defect class: its file relative to the repository root, its line, and its state: fixed, or left with the reason, for a place in code from before the change.",
+      "required": ["file", "line", "state"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "state": { "enum": ["fixed", "left"] },
+        "reason": { "type": "string", "minLength": 1 }
+      },
+      "allOf": [{ "if": { "properties": { "state": { "const": "left" } } }, "then": { "required": ["reason"] } }]
+    }
+  }
 }

@@ -16,7 +16,8 @@
 //            section, answered per candidate the replay lists (c8Reply); a ruling on a numbered
 //            check also in the port's shape, the check named by the section's title
 //   review   `ai-review r<k>` from review.md's findings table and rounds line; `ai-fix F<n> r1`
-//            from a `fixed in <sha>` disposition and the finding's paragraph
+//            from a `fixed in <sha>` disposition and the finding's paragraph, its class the
+//            failure mode and its one instance the row's place (injected)
 //   archive  `ingest` from the memory diff of the ingest commit (or the squash) and its log
 //            entry; the ledger's resolve records; `spec-merge <capability>` per conflict the
 //            replay finds (specMergeReply), from the origin's main spec after the merge
@@ -584,8 +585,23 @@ function reviewPhase(h, archived, records) {
     const name = dispatchName({ role: 'ai-fix', finding: `F${r.n}`, round: 1 })
     const para = findingParagraph(text, r.n)
     const failureMode = para ? para.text.split(/(?<=\.)\s+The fix\b/)[0].trim() : null
+    const at = /`([^`]+?)(?::(\d+))?`/.exec(r.where)
     if (!failureMode) out.push(missing('review', 'reply', name, `review.md has no paragraph for finding ${r.n} to give its failure mode`, { sha: fixed[1] }))
-    else out.push(replyItem('review', name, { finding: `F${r.n}`, outcome: 'fixed', sha: fixed[1], failureMode }, [src(h.merge, file, r.line), src(h.merge, file, para.line)], (t) => checkFix(t), { by: 'review.mjs checkFix', context: 'the sha is the origin\'s fix commit; the driver names its cherry-pick' }))
+    else if (!at) out.push(missing('review', 'reply', name, `the findings table names no file for finding ${r.n} to give its instance`, { sha: fixed[1], failureMode }))
+    else {
+      // The record gives no finding title and no other place: the class is the failure mode, the
+      // one instance the finding's own place.
+      const instances = [{ file: at[1], line: at[2] ? Number(at[2]) : null, state: 'fixed' }]
+      const reply = { finding: `F${r.n}`, outcome: 'fixed', sha: fixed[1], failureMode, defectClass: failureMode, instances }
+      out.push(replyItem('review', name, reply, [src(h.merge, file, r.line), src(h.merge, file, para.line)], (t) => checkFix(t), {
+        by: 'review.mjs checkFix',
+        injected: [
+          { field: 'defectClass', value: failureMode, why: 'the review record gives no finding title; the failure mode stands for the class' },
+          { field: 'instances', value: instances, why: "the review record names no other place; the finding's own place is its one fixed instance" }
+        ],
+        context: 'the sha is the origin\'s fix commit; the driver names its cherry-pick'
+      }))
+    }
   }
   return out
 }

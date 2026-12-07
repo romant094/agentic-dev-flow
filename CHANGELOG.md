@@ -38,6 +38,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 - A task review answers each acceptance item of the plan with the test that exercises it, and a script checks each named test. An item with no test is a finding: `important` in a test-first task, `minor` in another. Before, a behaviour that no test exercised reached verify.
 - A fix states the defect class of each open finding and every instance it found, and a script checks each instance against the fix's commits and the task's files. An instance left outside them is a concern. A re-review answers `not-addressed` with each place the fix missed, and the next fix sees them. Before, a fix closed the one place a finding named.
 - The fix task of an apply round after a verify `FAIL` carries a `**Defect class:**` field: the class and each instance as `path:line`. `plan.mjs reopen` refuses a task without it, or with an instance outside the task's Files.
+- A review-stage fix states the defect class of its finding and every instance, and may change the files of the instances it fixes in its one commit. A place left in code from before the change goes into the next round's input.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
 

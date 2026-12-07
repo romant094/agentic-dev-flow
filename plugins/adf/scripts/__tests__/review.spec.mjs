@@ -20,6 +20,7 @@ import {
   FINDINGS_SCHEMA_PATH,
   FIX_SCHEMA_PATH,
   parseRange,
+  previousBlock,
   proposeSlices,
   readSchema,
   renderFindings,
@@ -335,11 +336,33 @@ test('a findings reply is checked against the schema, ids distinct', () => {
 
 test('a fix reply needs the sha when fixed and the argument when a false positive', () => {
   const fix = (r) => checkFix(JSON.stringify(r))
-  assert.equal(fix({ finding: 'F1', outcome: 'fixed', sha: 'abc1234', failureMode: 'a null map crashed the page' }).valid, true)
+  const cls = { defectClass: 'a null map crashes', instances: [{ file: 'src/a.ts', line: 2, state: 'fixed' }, { file: 'a.txt', line: null, state: 'left', reason: 'older code' }] }
+  assert.equal(fix({ finding: 'F1', outcome: 'fixed', sha: 'abc1234', failureMode: 'a null map crashed the page', ...cls }).valid, true)
   assert.equal(fix({ finding: 'F2', outcome: 'false-positive', failureMode: 'none', argument: 'the value is checked above' }).valid, true)
-  assert.deepEqual(fix({ finding: 'F1', outcome: 'fixed', failureMode: 'x' }).errors, ['$: sha is required'])
+  assert.deepEqual(fix({ finding: 'F1', outcome: 'fixed', failureMode: 'x', ...cls }).errors, ['$: sha is required'])
+  // A fixed reply states the defect class of its finding and every instance of it.
+  assert.deepEqual(fix({ finding: 'F1', outcome: 'fixed', sha: 'abc1234', failureMode: 'x' }).errors, ['$: defectClass is required', '$: instances is required'])
+  assert.deepEqual(fix({ finding: 'F1', outcome: 'fixed', sha: 'abc1234', failureMode: 'x', defectClass: 'y', instances: [{ file: 'a.txt', line: 1, state: 'left' }] }).errors, ['$.instances[0]: reason is required'])
   assert.deepEqual(fix({ finding: 'F1', outcome: 'false-positive', failureMode: 'x' }).errors, ['$: argument is required'])
   assert.deepEqual(fix({ finding: 'F1', outcome: 'skipped', failureMode: 'x', sha: 'XYZ' }).errors, ['$.outcome: must be one of fixed, false-positive', '$.sha: "XYZ" does not match ^[0-9a-f]{7,40}$'])
+})
+
+test("the next round's input shows each fix's defect class and its instances", () => {
+  const entry = {
+    ...finding('F1', 'HIGH'),
+    state: 'fixed in `abc1234`',
+    failureMode: 'a null input crashed the page',
+    defectClass: 'a null input crashes',
+    instances: [{ file: 'src/a.ts', line: 2, state: 'fixed' }, { file: 'a.txt', line: null, state: 'left', reason: 'older code' }]
+  }
+  const text = previousBlock(2, [entry])
+  assert.ok(text.includes('Defect class: a null input crashes'), text)
+  assert.ok(text.includes('Instances: `src/a.ts:2` fixed; `a.txt` left: older code'), text)
+  assert.ok(text.indexOf('Failure mode:') < text.indexOf('Defect class:'), 'the class follows the failure mode')
+  // A finding no fixer answered with a class adds neither line.
+  const bare = previousBlock(2, [{ ...entry, defectClass: null, instances: [] }])
+  assert.doesNotMatch(bare, /Defect class:|Instances:/)
+  assert.match(bare, /Failure mode: a null input crashed the page/)
 })
 
 test('the verdict blocks while a finding of a blocking severity is open', () => {
@@ -355,7 +378,7 @@ test('response checks the reply and computes the verdict over the registry block
   const root = repo()
   write(root, 'high.json', reply(finding('F1', 'HIGH'), finding('F2', 'LOW')))
   write(root, 'bad.json', '{"summary": "x"}')
-  write(root, 'fix.json', JSON.stringify({ finding: 'F1', outcome: 'fixed', sha: 'abc1234', failureMode: 'x' }))
+  write(root, 'fix.json', JSON.stringify({ finding: 'F1', outcome: 'fixed', sha: 'abc1234', failureMode: 'x', defectClass: 'y', instances: [{ file: 'a.txt', line: 1, state: 'fixed' }] }))
   const blocked = cli(root, 'response', '--file', 'high.json')
   assert.equal(blocked.status, 1)
   assert.deepEqual([blocked.out.valid, blocked.out.verdict, blocked.out.blocking, blocked.out.counts.LOW], [true, 'BLOCKED', ['F1'], 1])
