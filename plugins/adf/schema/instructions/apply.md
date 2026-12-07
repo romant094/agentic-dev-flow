@@ -384,6 +384,20 @@ the guard's snapshot. These run: `T<n> impl`, the merge resolver `fix <G>`, `fin
 An `impl` result routes on `result.next`: `tick` in place of `review`; `read-concerns`,
 `provide-context` and `blocked` as the dispatch part says.
 
+**The tick in final-only.** Tick a task once its `impl` result says `tick`, after the round's
+guard compare:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.mjs" tick --plan-task <N> --change <change> --root <root> --commit
+```
+
+The script reads the task's last accepted `impl` result: it ticks on `DONE` or
+`DONE_WITH_CONCERNS` with a passing covering run, and refuses any other result. For a
+`read-concerns` result, read the concerns first, then tick: the final review reads them too. For
+a test-first task, when the settings' `testFirstShares` is a list, the tick runs the test-first
+proof and returns it as `proof`. A false proof does not refuse the tick; the final review gets
+it.
+
 <!-- part: groups | when a group's tasks are complete: work added during apply, a delta edited after propose, a bench pass, merging and pushing a group, wave 2 and a blocked group -->
 **Work added during apply is recorded against the plan.**
 

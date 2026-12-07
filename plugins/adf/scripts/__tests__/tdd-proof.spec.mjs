@@ -9,6 +9,7 @@ import { recordReply } from '../lib/attempts.mjs'
 import { appendScripted } from '../lib/ledger.mjs'
 import { acceptanceItems, parsePlan } from '../lib/plan.mjs'
 import { isTestFile, taskProof } from '../lib/tdd-proof.mjs'
+import { run as tasks } from '../tasks.mjs'
 import { run } from '../tdd-proof.mjs'
 import { commitIn, git, host, superpowersHome } from './git-host.mjs'
 
@@ -207,4 +208,25 @@ test('without testFirstShares the reviewer runs the proof, and the prompt says w
   assert.match(text, /the review proves the new test can fail/)
   assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/tdd/T1.json')), false)
   assert.equal(review().tddProof, undefined)
+})
+
+test('in review mode final-only the tick of a test-first task runs its proof and returns it; a false proof does not refuse', () => {
+  const tick = (change) => {
+    appendScripted(change, 'add-x', 'review-mode', { mode: 'final-only', source: 'settings' })
+    return tasks(['tick', '--plan-task', '1', '--change', 'add-x', '--root', change])
+  }
+  const { change } = doneTask(TEST, ['node_modules'])
+  const out = tick(change)
+  assert.equal(out.code, 0, JSON.stringify(out.result))
+  assert.deepEqual([out.result.ticked, out.result.proof.ran, out.result.proof.proof], [true, true, true])
+  assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/tdd/T1.json')), true)
+  // A test that passes without the code is a false proof: returned, and the task is ticked.
+  const weak = tick(doneTask("import { f } from '../src/f.mjs'\nif (typeof f !== 'function') process.exit(1)\n", []).change)
+  assert.equal(weak.code, 0, JSON.stringify(weak.result))
+  assert.equal(weak.result.ticked, true)
+  assert.deepEqual([weak.result.proof.proof, weak.result.proof.commitPasses], [false, true])
+  // Without testFirstShares nothing runs, and the tick returns the reason.
+  const unproved = tick(doneTask(TEST).change)
+  assert.deepEqual([unproved.code, unproved.result.ticked], [0, true])
+  assert.deepEqual(unproved.result.proof, { ran: false, reason: 'adf/settings.json sets no testFirstShares' })
 })
