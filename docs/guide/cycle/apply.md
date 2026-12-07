@@ -76,8 +76,6 @@ The command waits for the whole suite in the foreground, for up to 10 minutes. A
 
 Run `/adf:apply` again. A script reads the state again from the Execution Graph in `plan.md`, from git, from `tasks.md` and from the ledger. Ticked tasks and merged groups stay done.
 
-At a group boundary, the command can record a handoff and stop for a fresh session. The next run comes up from the same state.
-
 After a `FAIL` from `/adf:verify` that needs a code change, open an apply round:
 
 1. Write the text of the fix task into a file.

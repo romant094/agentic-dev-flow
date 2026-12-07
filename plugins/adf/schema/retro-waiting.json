@@ -2,12 +2,6 @@
   "description": "The flow rules waiting for data: every retrospective decides each one keep, remove or wait, citing the window's metric keys listed here (lib/window.mjs METRICS). The script inserts the values; the agent changes none. `lessons` names the lessons row that holds the rule, by its file and the start of its rule cell.",
   "items": [
     {
-      "id": "handoff-threshold",
-      "question": "Does the handoff threshold (finish the task group, record a handoff, continue in a fresh session) prevent the cost it is meant to, and which observed proxy should trigger it? It is the first removal candidate if it is not load-bearing.",
-      "metrics": ["context.peak", "context.compactions", "autonomy.sessions", "autonomy.clears", "efficiency.orchestratorShare", "efficiency.orchestratorPerDispatch"],
-      "lessons": { "file": "docs/lessons/apply.md", "row": "The handoff threshold is observable proxies" }
-    },
-    {
       "id": "fix-round-2-level-up",
       "question": "Does re-dispatching a fix loop one capability level higher when it enters round 2 end the loop sooner than it costs?",
       "metrics": ["efficiency.roundsPerTask", "quality.findings.re-review", "efficiency.outliers", "efficiency.mechanicalShare"],
