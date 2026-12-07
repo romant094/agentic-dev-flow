@@ -52,7 +52,7 @@ When the first wave holds one group, its tasks run in the change worktree. When 
 | Worktree | `.claude/worktrees/<change>--group-<n>` |
 | Branch | `<change branch>--group-<n>` |
 
-A group branch forks from the change branch. The flow merges the groups into the change branch one by one, with a merge commit, and a scoped review checks each merge. A conflict leaves the merge open for the agent that resolves it.
+A group branch forks from the change branch. The flow merges the groups into the change branch one by one, with a merge commit, and a scoped review checks each merge. A conflict leaves the merge open for the agent that resolves it. A group whose tasks committed nothing, such as a bench pass, first gets one empty commit `chore(adf): group <n> of <change> has no commits` on its branch, when the branch is still at the change branch's HEAD, so its merge commit has two parents.
 
 The flow removes the worktree and the branch of a merged group. A blocked group keeps both. See [/adf:apply](../cycle/apply.md).
 

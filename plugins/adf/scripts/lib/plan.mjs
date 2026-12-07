@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeDir, globToRegExp, readChangeMeta } from './changes.mjs'
-import { parseExecutionGraph as parseGraph, parseTaskList, stripComments } from './dispatch.mjs'
+import { parseExecutionGraph as parseGraph, parseTaskList, singleGroup, stripComments } from './dispatch.mjs'
 import { pathMatcher, plannedPaths } from './verify.mjs'
 import { baseRef, EXTENSIONS, parseNameStatus, parsePlanTasks } from './plan-symbols.mjs'
 import { readRegistry } from './registry.mjs'
@@ -708,8 +708,8 @@ export function graphFindings(planText, tasks = parsePlan(planText).tasks, { fro
 // Which groups run now. `state(n, letter)` → { merged, kept } is injected (git). `ticked(item)`
 // says whether a tasks.md item is ticked. Groups are numbered by their row, the first row 1.
 // The groups an apply round froze (`frozen`, letters) are merged, or done in the single-group
-// case, and do not count toward it: a round whose one live wave-1 group is its own runs in the
-// change worktree.
+// case, and do not count toward it (lib/dispatch.mjs singleGroup, the rule planDispatch places a
+// task by): a round whose one live wave-1 group is its own runs in the change worktree.
 export function schedule(planText, { state, ticked = () => false, cap = DEFAULT_CAP, frozen = [] }) {
   const graph = parseGraph(planText)
   const { tasks } = parsePlan(planText)
@@ -730,7 +730,7 @@ export function schedule(planText, { state, ticked = () => false, cap = DEFAULT_
     const done = g.tasks.every((t) => items[t] && ticked(items[t]))
     return { n, letter: g.letter, tasks: g.tasks, wave: g.wave, dependsOn, done, ...state(n, g.letter) }
   })
-  const single = wave1.length === 1
+  const single = singleGroup(rows, frozen)
   const byLetter = Object.fromEntries(groups.map((g) => [g.letter, g]))
   for (const g of groups) {
     if (frozen.includes(g.letter)) g.state = single ? 'done' : 'merged'
@@ -746,6 +746,14 @@ export function schedule(planText, { state, ticked = () => false, cap = DEFAULT_
 }
 
 // ---------------------------------------------------------------- added during apply
+
+// The tasks whose **Files:** bound a dispatch, from the parts of its name: its task, its group's
+// tasks in the Execution Graph ([] for an unknown group), or every task of the plan.
+export function dispatchTasks(planText, parts) {
+  if (parts.task !== undefined) return [parts.task]
+  if (parts.group !== undefined) return parseGraph(planText)?.groups.find((g) => g.letter === parts.group)?.tasks ?? []
+  return parsePlan(planText).tasks.map((t) => t.number)
+}
 
 // The paths each task's Files block names, as verify reads them.
 export function taskMatchers(tasks) {
