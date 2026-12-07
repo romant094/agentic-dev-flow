@@ -212,6 +212,18 @@ test('the count comes from the last run that printed a count line: a later run w
   assert.deepEqual(reply([zero, run('none')]).errors, [`$.testRuns: the last run that counted tests, ${zero}, ran no test`])
 })
 
+test('a failed counted run, then a passing counted run, then a run with no count line, is DONE with the passing run\'s count', () => {
+  const { root } = host()
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  let minute = 0
+  const run = (mode) => covering(root, 'T1 impl', mode, `2026-10-19T11:${String(minute++).padStart(2, '0')}:00.000Z`)
+  const red = run('fail')
+  const green = run('pass')
+  const done = check(root, 'T1 impl', implReply({ commits: [sha], testRuns: [red, green, run('none')] }))
+  assert.deepEqual(done.errors, [])
+  assert.deepEqual([done.result.status, done.result.concerns, done.result.tests.counts, done.result.tests.result], ['DONE', [], { pass: 1, fail: 0, skipped: 0, total: 1 }, 'pass'])
+})
+
 test('a test-run record of another dispatch, outside the tests directory or not a record, is refused', () => {
   const { root } = host()
   const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })

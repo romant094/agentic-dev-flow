@@ -53,7 +53,7 @@
 
 **Removal accounting:** <!-- the c4 section's `removalAccounting` -->
 
-**Doc edits:** <!-- the commit of each doc edit verify.mjs doc-edit applied, with its files; the developer's decline; or none -->
+**Doc edits:** <!-- the commit of each doc edit verify.mjs doc-edit applied in the verify session, with its files; the developer's decline; or none -->
 
 ```text
 <!-- verbatim output of c4 -->

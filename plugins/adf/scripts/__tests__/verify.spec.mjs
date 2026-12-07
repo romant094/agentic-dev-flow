@@ -333,6 +333,16 @@ test('test-record reads the last run that printed a count line: a later run with
   assert.doesNotMatch(output, /T1 impl/)
 })
 
+test('test-record compares the record with the last of two counted runs', () => {
+  const { root } = host()
+  implRun(root, 'T1 impl', ['# tests 17\n# pass 17\n', '# tests 4\n# pass 4\n', 'tsc: no errors\n'])
+  assert.equal(runIn(root)['test-record'].verdict, 'pass', 'the earlier run of 17 is not the last counted one')
+  implRun(root, 'T2 impl', ['# tests 4\n# pass 4\n', '# tests 17\n# pass 17\n', 'tsc: no errors\n'])
+  const check = runIn(root)['test-record']
+  assert.equal(check.verdict, 'warn')
+  assert.match(readFileSync(join(root, check.output), 'utf8'), /T2 impl: the covering run \.superpowers\/sdd\/add-x\/tests\/T2-impl-2026-01-01T00-00-01-000Z\.json counts 17 tests, more than the apply record \(4\)/)
+})
+
 test('countsIn reads the shapes a runner summary takes', () => {
   assert.deepEqual(countsIn('15 passed, 0 failed'), [15, 0])
   assert.deepEqual(countsIn('PASS (15)'), [15])
@@ -414,6 +424,10 @@ test('out-of-plan exempts the files of a recorded doc-edit commit, and only thos
   const check = runIn(root)['out-of-plan']
   assert.equal(check.summary, '1 file(s) outside every task: src/z.mjs')
   assert.match(readFileSync(join(root, check.output), 'utf8'), /^range .*; doc-edit commits: 1$/m)
+  appendScripted(root, CHANGE, 'doc-edit', { sha: '0000000', reply: 'r.json', files: 'src/z.mjs' }, { env: {} })
+  const stray = runIn(root)['out-of-plan']
+  assert.equal(stray.summary, '1 file(s) outside every task: src/z.mjs')
+  assert.match(readFileSync(join(root, stray.output), 'utf8'), /^doc-edit records whose sha is no commit, which exempt nothing: 0000000$/m)
 })
 
 test('out-of-plan exempts the settings in the commit suite.mjs set makes, and only there', () => {
@@ -1174,6 +1188,7 @@ test('verdict: a waiting doc edit refuses until doc-edit commits it or the devel
   assert.equal(result.docEditCommand, `node "${SCRIPTS}/verify.mjs" doc-edit --message "<type(scope): description>" --change ${CHANGE} --root "${root}"`)
   assert.equal(result.declineCommand, `node "${SCRIPTS}/ledger.mjs" ruling --check doc-edit --reason "<the developer's reason, in their words>" --change ${CHANGE} --root "${root}"`)
   assert.match(renderReport(result, { change: CHANGE }), /Doc edits to apply: node "[^"]+verify\.mjs" doc-edit/)
+  assert.match(renderReport(result, { change: CHANGE }), /^Next step: run each re-dispatch command and dispatch the prompt it writes, run the doc-edit command, or the decline command on the developer's decline, ask the developer for each ruling, then compute the verdict again\.$/m)
 
   const { record: ruling } = appendRecord(root, CHANGE, 'ruling', { check: 'doc-edit', reason: 'the spec is the side to fix' }, { env: {} })
   result = computeVerdict(root, { change: CHANGE })
@@ -1284,6 +1299,16 @@ test('doc-edit takes its patch back when the commit fails, and names that state'
   assert.equal(git(root, 'status', '--porcelain'), '')
   assert.equal(readFileSync(join(root, 'lib/a.mjs'), 'utf8'), '// greets once\nexport const a = 1\n')
   assert.equal(readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit').length, 0)
+})
+
+test('assemble names the doc-edit commits of the verify session after verify c4 runs again with no patch', () => {
+  const { root } = docJudged()
+  const out = verifyCli(['doc-edit', '--change', CHANGE, '--root', root, '--message', 'docs(adf): say twice'], { env: {} })
+  writeDeveloper(root, { change: CHANGE, text: 'The greeting was read aloud.', verdict: 'pass' })
+  judge(root, CHANGE, 'c4', c4Reply())
+  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS')
+  const record = readFileSync(join(root, assemble(root, { change: CHANGE }).file), 'utf8')
+  assert.match(record, new RegExp(`\\*\\*Doc edits:\\*\\*\\n\\n- \`${out.commit}\`: lib/a\\.mjs`))
 })
 
 test('a verify reply goes through dispatch.mjs reply: one retry, then stop; a new session starts the count again', () => {

@@ -452,11 +452,14 @@ function checkOutOfPlan(root, change, git, base, skillEdits, knowledge, docEdits
     if (!full) throw Object.assign(new Error(from === 'ledger' ? `the ledger's skill-edit ${sha} is not a commit` : `--skill-edit ${sha} is not a commit`), { skillEdit: true })
     return full
   })
-  // The files of each doc-edit commit, by its full sha; a record whose sha is no commit exempts nothing.
+  // The files of each doc-edit commit, by its full sha; a record whose sha is no commit (a rewritten
+  // history) exempts nothing, and the output names it.
   const docFiles = new Map()
+  const noCommit = []
   for (const { sha, files } of docEdits) {
     const full = attempt(() => git('rev-parse', '--verify', '--quiet', `${sha}^{commit}`))
     if (full) docFiles.set(full, new Set([...(docFiles.get(full) ?? []), ...files]))
+    else noCommit.push(sha)
   }
   const findings = []
   for (const { sha, subject, files } of commitsIn(git, `${base.ref}..HEAD`)) {
@@ -478,6 +481,7 @@ function checkOutOfPlan(root, change, git, base, skillEdits, knowledge, docEdits
   const { unparsed } = planned
   const lines = [
     `range ${base.ref}..HEAD; plan tasks: ${planned.tasks}; plan paths: ${entries.length}; outsidePlan globs: ${allowed.length}; skill-edit commits: ${exempt.length}; doc-edit commits: ${docFiles.size}`,
+    ...(noCommit.length ? [`doc-edit records whose sha is no commit, which exempt nothing: ${noCommit.join(', ')}`] : []),
     `knowledge paths: ${knowledge.state === 'done' ? knowledge.paths.join(', ') || 'none' : `none (knowledge role ${knowledge.state})`}${knowledge.error ? `; ${knowledge.error}` : ''}`,
     `out of plan: ${findings.length === 0 ? 'none' : ''}`,
     ...findings.map((f) => `  ${f.sha} ${f.file} (${f.why})`),
@@ -819,7 +823,7 @@ export function renderReport(result, { change, commit = null } = {}) {
       ...(result.docEditCommand ? [`Doc edits to apply: ${result.docEditCommand}`, `Or, on the developer's decline: ${result.declineCommand}`] : []),
       ...(result.rerunCommand ? [`Re-run (a check output file is gone): ${result.rerunCommand}`] : []),
       '',
-      'Next step: run each re-dispatch command and dispatch the prompt it writes, ask the developer for each ruling, then compute the verdict again.'
+      `Next step: run each re-dispatch command and dispatch the prompt it writes, ${result.docEditCommand ? "run the doc-edit command, or the decline command on the developer's decline, " : ''}ask the developer for each ruling, then compute the verdict again.`
     ].join('\n')
   }
   const failing = result.checks.filter((c) => c.verdict === 'fail' && !c.accepted)
@@ -1298,14 +1302,16 @@ export function assemble(rootArg, { change, commit = false, template = TEMPLATE,
   }
   const c4 = byId.has('c4') ? replyOf('c4') : null
   const c4l = c4 ? c4Lines(c4.reply, c4.result) : null
-  // The doc edits of the c4 reply: each doc-edit commit that answers it with its files, the
-  // developer's decline the verdict counted, or none.
+  // The doc edits of the verify session: each doc-edit commit since the session started, with its
+  // files (a c4 dispatched again after it, as after verify.mjs developer, has no patch left), and
+  // the developer's decline the verdict counted; or none. The refusal still reads the current
+  // reply (docEditState).
+  const since = run.started ?? run.at ?? null
   const docEditLine = (c) => {
-    const reply = resolve(root, extra('c4').reply)
-    const applied = docEditsOf(records).filter((d) => resolve(root, d.reply) === reply)
-    if (applied.length) return labelled('Doc edits', applied.map((d) => `\`${d.sha}\`: ${d.files.join(', ')}`))
-    if (c.declined) return `**Doc edits:** declined by the developer: ${c.declined} (${checkRulings(records).get('doc-edit').id})`
-    return '**Doc edits:** none'
+    const applied = docEditsOf(records.filter((r) => r.kind === 'doc-edit' && (since === null || String(r.at ?? '') >= since)))
+    const declined = c.declined ? `declined by the developer: ${c.declined} (${checkRulings(records).get('doc-edit').id})` : null
+    if (applied.length === 0 && declined) return `**Doc edits:** ${declined}`
+    return labelled('Doc edits', [...applied.map((d) => `\`${d.sha}\`: ${d.files.join(', ')}`), ...(declined ? [declined] : [])])
   }
   const renderers = {
     c4: (c) => sectionOf(c, [
