@@ -12,8 +12,8 @@ mirror grouped. One `adf-jira` release ships:
    skills, and a runner check of each link type before apply.
 3. Priority and assignee in the create request of `task`, `epic` and `sync-debt`.
 4. Jira project versions: create, rename, dates, release with the unresolved issues moved.
-
-Item 5 is a check only and needs no change (see Item 5).
+5. Item 5, widened: every adf-jira skill reads `conventions.md` first, then `local.md`, which
+   may override a team rule (see Item 5).
 
 ## Intent
 
@@ -258,13 +258,32 @@ A new skill `/adf-jira:versions` and script `versions.mjs`:
 - **Jira reads in `sync-debt`.** Picked: each command reads what it needs. Rejected: a state
   snapshot file read by later commands, which needs its own staleness rules.
 
-## Item 5: no change
+## Item 5: layer order in every skill
 
-`worklog` reads `local.md` only. The rule "no time on tech-debt issues" was a personal rule in
-a developer's `local.md`, and the team now logs that time. Settled by the developer
-(2026-12-07): the rule leaves `local.md`, and no rule goes to `conventions.md`. Neither the
-skill nor its scripts (`profile.mjs`, `apply-plan.mjs`) skip tech-debt issues, so with the rule
-gone `worklog` logs time on them like on any other issue.
+Found: `worklog` reads `local.md` only. The rule "no time on tech-debt issues" was a personal
+rule in a developer's `local.md`, and the team now logs that time. Neither the skill nor its
+scripts (`profile.mjs`, `apply-plan.mjs`) skip tech-debt issues, so with the rule gone from
+`local.md` `worklog` logs time on them like on any other issue. No rule goes to
+`conventions.md` for this.
+
+Settled by the developer (2026-12-07): when `conventions.md` has a rule, it comes first; then
+`local.md`, which may override that rule. This holds for every skill of the plugin, the new
+`versions` included.
+
+- Each skill that reads `conventions.md` (`task`, `epic`, `bulk`, `comment`, `sync-debt`,
+  `versions`) reads `local.md` right after it (`profile.mjs` prints both paths). On a point
+  both cover, `local.md` wins.
+- `worklog` reads `conventions.md` in full first, then `local.md` under `## Worklog practice`.
+  Where both are silent, Step 1 applies (ask, record in `local.md`). Step 5 and Step 6 stay:
+  answers go to `local.md` only, nothing goes to `conventions.md` unless the developer says a
+  rule is team-wide.
+- `setup` states the order under its layer table.
+- Designer's call: when an override in `local.md` decides an outcome, the preview names it once
+  ("local.md overrides the team rule on …"), so the run stays transparent.
+- Designer's call: `local.md` overrides rules the model applies, never what a script checks.
+  The allowlist, the `--confirm` gate, the link type and priority checks stay as they are.
+- Designer's call: each skill states the order in one sentence where it reads the profile; no
+  shared reference file, so no extra file read per run.
 
 ## What the host must set to use the release
 
