@@ -4,12 +4,14 @@
 // worked and writes no debt. Its findings stay in the sidecar; the `upstream` role files them.
 //
 //   input    the agent's input.json, from the sidecar (lib/window.mjs buildSidecar) and the
-//            window's records and attempts logs read from the ref's tree: per change a summary
-//            of its record, the ledger's deviations and rulings, the review stage's dispositions
-//            and verify's checks and warnings where the record has them, and the signals below;
+//            window's records, attempts logs, ledgers and review records read from the ref's
+//            tree: per change a summary of its record, the ledger's deviations and rulings, the
+//            review stage's dispositions and verify's checks and warnings where the record has
+//            them, and the signals below;
 //            the delta, the removal candidates and what else may be named, the waiting items,
 //            the ADF debt not yet filed (`adfDebt`, so a finding can name a record it relates
-//            to), the plugins in force, and `values`, every key the reply may cite with its value
+//            to), the plugins in force, the shared files in force (`sharedFiles`), and `values`,
+//            every key the reply may cite with its value
 //   check    the rules of a reply the schema cannot state (see `check`)
 //   compute  the reply with every key resolved to its value, each finding's plugin version from
 //            its manifest, the decisions in the waiting list's order and the improvements
@@ -25,39 +27,64 @@
 //   changes.<name>.values.<metric>    one change's value of a metric
 //   changes.<name>.tasks, changes.<name>.git.<diffLines | fixesAfter | exposureDays>
 //   changes.<name>.signals.<lateCaught | prematureDone>
+//   changes.<name>.refusals.<prose | atCeiling>  the replies refused for no reply file, and those
+//                                                 whose agent reached its turn ceiling
 //   changes.<name>.review.rounds, changes.<name>.review.dispositions.<as>
 //   changes.<name>.verify.checks.<id> (a verdict), changes.<name>.verify.warnings
 //   changes.<name>.ledger.deviations, changes.<name>.ledger.rulings
 //
+// A change's `refusals` holds one entry per reply refused for no reply file, `{ name, at,
+// ...prose }` (lib/attempts.mjs), in log order; with no attempts log it is `{ none }`. An entry's
+// own `none` holds no run: the reader's reason, or PROSE_NOT_RECORDED for a refusal logged
+// before the field. `refusals.prose` counts every entry, `refusals.atCeiling` only a measured
+// `atCeiling: true`.
+//
+// A change's `fixLinks` and `sharedOnly` are its sidecar's (lib/window.mjs mergeFigures): each
+// fix counted against it and each fix that shared only a file of `sharedFiles` with it, as
+// `{ sha, files }`; empty in a sidecar that has none. They add no key to `values`.
+//
 // A value that was not measured has no key: no data is never cited as a figure.
 //
-// The signals, computed per change from its record and its archived attempts.jsonl:
-//   lateCaught     the review stage's findings and the failed (or ruled) verify checks, when
-//                  every task's last accepted review or re-review passed: `clean`, or `rule`,
-//                  its findings sent to the developer's rulings; 0 when one did not pass
+// The signals, computed per change from its record and its archived attempts.jsonl, ledger.jsonl
+// and review.md. An absent or unparsable ledger.jsonl, an absent review.md, or a review.md with
+// no Round column is named in prematureDone's `gaps`; an absent or unparsable ledger.jsonl is
+// named in lateCaught's `ledger`, once its gate passes:
+//   lateCaught     the review stage's findings, the failed (or ruled) verify checks and each fix
+//                  task of an apply round (the archived ledger.jsonl), when every task's last
+//                  accepted review or re-review passed: `clean`, or `rule`, its findings sent to
+//                  the developer's rulings; 0 when one did not pass
 //   prematureDone  each impl or fix reply computed DONE that its task's next accepted review or
-//                  re-review sent back to fixing, or, for an impl, that a re-review round followed
+//                  re-review sent back to fixing, or, for an impl, that a re-review round followed;
+//                  each apply round whose verify FAIL names a check of the round before (the
+//                  archived ledger.jsonl); each review round with a finding on the file of a
+//                  finding fixed in the round before (the archived review.md)
 //   reDerivation   not counted: a record carries no file reads per dispatch
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { parseEvents, readLog, recordDispatchAt, recordReplyAt, standing } from './attempts.mjs'
+import { isMissingReplyError, missingReply, parseEvents, readLog, recordDispatchAt, recordReplyAt, standing } from './attempts.mjs'
+import { LEDGER_FILE } from './changes.mjs'
 import { dispatchName, parseName, retroDir } from './dispatch.mjs'
 import { installedPath } from './installed.mjs'
+import { readLedger } from './ledger.mjs'
 import { generatorOf, RECORD_FILE } from './metrics.mjs'
 import { LAYERS } from './metrics-records.mjs'
 import { checkReply, replyContext } from './reply.mjs'
+import { checkRecord } from './review-state.mjs'
 import { defaultHome } from './runtime.mjs'
 import { readJson } from './superpowers.mjs'
 import { cycleOf, readBlobs, recordOf } from './window.mjs'
 
 export const INPUT_VERSION = 1
 export const ATTEMPTS_FILE = 'attempts.jsonl'
+export const REVIEW_FILE = 'review.md'
 export const NONE = 'none'
 export const STATS = ['n', 'mean', 'median', 'perTask', 'perKloc', 'iqr', 'cv']
 export const RE_DERIVATION_REASON = 'not counted: a metrics record carries no file reads per dispatch'
+export const PROSE_NOT_RECORDED = 'not recorded: the refusal predates the prose field'
 export const retroAttemptsFile = (root, id) => join(retroDir(root, id), ATTEMPTS_FILE)
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v)
+const absent = (file) => ({ none: `no ${file} in the archive directory` })
 const round4 = (v) => Number(v.toFixed(4))
 const readOr = (path) => {
   try {
@@ -76,8 +103,14 @@ const PASSED = ['clean', 'rule']
 const DONE_ROLES = ['impl', 'fix']
 const taskOf = (e) => parseName(e.name)
 
-// Review-stage findings and failed verify checks once every task review passed.
-export function lateCaught(record, events) {
+// The ledger's fix tasks of the apply rounds, `{ round, task, checks }`: `checks` the failing
+// check ids of the verify FAIL the round answers, `none` read as no id.
+const applyTasks = (ledger) =>
+  ledger.filter((r) => r.kind === 'apply-round').map((r) => ({ round: Number(r.round), task: r.task, checks: typeof r.checks === 'string' && r.checks !== NONE ? r.checks.split(',') : [] }))
+
+// Review-stage findings, failed verify checks and the apply rounds' fix tasks once every task
+// review passed. `ledger` is the archived ledger's records, or `{ none }` when it cannot be read.
+export function lateCaught(record, events, { ledger = absent(LEDGER_FILE) } = {}) {
   if (events === null) return { value: null, reason: `no ${ATTEMPTS_FILE} in the archive directory` }
   const last = new Map()
   for (const e of events) {
@@ -91,14 +124,52 @@ export function lateCaught(record, events) {
   const review = record?.findings?.['ai-review']?.findings
   if (num(review) && review > 0) caught.push({ stage: 'review', findings: review })
   for (const [check, verdict] of Object.entries(record?.verify?.checks ?? {})) if (verdict === 'fail' || verdict === 'ruled') caught.push({ stage: 'verify', check, verdict })
+  if (Array.isArray(ledger)) for (const t of applyTasks(ledger)) caught.push({ stage: 'apply-round', ...t })
   const ruled = [...last].filter(([, result]) => result === 'rule').map(([task]) => task)
-  return { value: caught.reduce((n, c) => n + (c.findings ?? 1), 0), taskReviewsPassed: true, ruled: ruled.sort((a, b) => a - b), caught }
+  return { value: caught.reduce((n, c) => n + (c.findings ?? 1), 0), taskReviewsPassed: true, ruled: ruled.sort((a, b) => a - b), caught, ...(Array.isArray(ledger) ? {} : { ledger }) }
+}
+
+// Groups items by their whole-number round: [[round, items]], the rounds ascending.
+function byRound(items) {
+  const out = new Map()
+  for (const item of items) if (Number.isInteger(item.round)) out.set(item.round, [...(out.get(item.round) ?? []), item])
+  return [...out].sort(([a], [b]) => a - b)
+}
+
+// Each apply round k >= 2 whose checks, the union over its fix tasks, share an id with round k-1's.
+function repeatedChecks(ledger) {
+  const rounds = new Map(byRound(applyTasks(ledger)).map(([k, tasks]) => [k, new Set(tasks.flatMap((t) => t.checks))]))
+  const cases = []
+  for (const [k, checks] of rounds) {
+    const before = rounds.get(k - 1)
+    const common = before ? [...checks].filter((c) => before.has(c)).sort() : []
+    if (common.length > 0) cases.push({ how: 'apply round', round: k, after: k - 1, checks: common })
+  }
+  return cases
+}
+
+// The file of a findings row: its Where cell without a trailing `:<n>` or `:<n>-<m>`.
+const fileOf = (where) => (where ?? '').replace(/:\d+(?:-\d+)?$/, '')
+
+// Each review round k >= 2 with a finding on the file of a round k-1 finding that was fixed.
+function refoundFiles(review) {
+  const rounds = new Map(byRound(review))
+  const cases = []
+  for (const [k, rows] of rounds) {
+    const fixed = (rounds.get(k - 1) ?? []).filter((d) => d.kind === 'fixed' && fileOf(d.where) !== '')
+    const pairs = rows.flatMap((d) => fixed.filter((f) => fileOf(f.where) === fileOf(d.where)).map((f) => ({ finding: d.id, fixed: f.id, file: fileOf(d.where) })))
+    if (pairs.length > 0) cases.push({ how: 'review round', round: k, after: k - 1, pairs })
+  }
+  return cases
 }
 
 // Each DONE impl or fix reply of a task that the task's next events show was not done: up to the
 // task's next accepted impl or fix, an accepted review or re-review with result `fix`, or, after
-// an impl, a re-review dispatched at all.
-export function prematureDone(events) {
+// an impl, a re-review dispatched at all. Then each apply round that repeats a check of the round
+// before, and each review round that finds again the file of a finding fixed in the round before.
+// `ledger` is the archived ledger's records and `review` the archived review.md's dispositions
+// (`checkRecord`); either is `{ none }` when it cannot be read, and `gaps` names what was not read.
+export function prematureDone(events, { ledger = absent(LEDGER_FILE), review = absent(REVIEW_FILE) } = {}) {
   if (events === null) return { value: null, reason: `no ${ATTEMPTS_FILE} in the archive directory` }
   const cases = []
   events.forEach((e, i) => {
@@ -112,7 +183,13 @@ export function prematureDone(events) {
     const by = failing ?? round
     if (by) cases.push({ task: p.task, done: e.name, at: e.at ?? null, by: by.name, how: failing ? 'failing review' : 're-review round' })
   })
-  return { value: cases.length, cases }
+  const gaps = []
+  if (Array.isArray(ledger)) cases.push(...repeatedChecks(ledger))
+  else gaps.push(ledger.none)
+  if (!Array.isArray(review)) gaps.push(review.none)
+  else if (review.length > 0 && review.every((d) => d.round === null)) gaps.push(`${REVIEW_FILE} has no Round column`)
+  else cases.push(...refoundFiles(review))
+  return { value: cases.length, cases, gaps }
 }
 
 // ---------------------------------------------------------------- input
@@ -143,15 +220,47 @@ export function pluginsInForce(root, { home = defaultHome() } = {}) {
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]))
 
-// One change of the input, and the keys it adds to `values`.
-function changeInput(c, record, events, put) {
+// The archived ledger's records; `{ none }` when the blob is absent or a line does not parse.
+function ledgerOf(text) {
+  if (text == null) return absent(LEDGER_FILE)
+  try {
+    return readLedger(text)
+  } catch (err) {
+    return { none: `${LEDGER_FILE} does not parse: ${err.message}` }
+  }
+}
+
+// The archived review record's findings rows (`checkRecord`); `{ none }` when the blob is absent.
+const reviewOf = (text) => (text == null ? absent(REVIEW_FILE) : checkRecord(text).dispositions)
+
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+// The replies refused for no reply file, `[{ name, at, ...prose }]` in log order; `{ none }` with
+// no log. A refusal is an `invalid` event whose first error is lib/attempts.mjs missingReplyError
+// or that carries an object `prose`. One logged before the field existed carries no prose: its
+// entry is `{ name, at, none: PROSE_NOT_RECORDED }`, so it counts, never as at the ceiling.
+function refusalsOf(events) {
+  if (events === null) return { none: `no ${ATTEMPTS_FILE} in the archive directory` }
+  return events
+    .filter((e) => e.event === 'invalid' && (isObject(e.prose) || isMissingReplyError(Array.isArray(e.errors) ? e.errors[0] : undefined)))
+    .map((e) => ({ name: e.name, at: e.at, ...(isObject(e.prose) ? e.prose : { none: PROSE_NOT_RECORDED }) }))
+}
+
+// One change of the input, and the keys it adds to `values`. `ledger` and `review` are what the
+// two signals read from the archived ledger.jsonl and review.md.
+function changeInput(c, record, events, { ledger, review }, put) {
   const at = `changes.${c.change}`
   for (const [metric, value] of Object.entries(c.values ?? {})) put(`${at}.values.${metric}`, value)
   put(`${at}.tasks`, c.tasks)
   for (const field of ['diffLines', 'fixesAfter', 'exposureDays']) put(`${at}.git.${field}`, c.git?.[field])
-  const signals = { lateCaught: lateCaught(record, events), prematureDone: prematureDone(events), reDerivation: { value: null, reason: RE_DERIVATION_REASON } }
+  const signals = { lateCaught: lateCaught(record, events, { ledger }), prematureDone: prematureDone(events, { ledger, review }), reDerivation: { value: null, reason: RE_DERIVATION_REASON } }
   put(`${at}.signals.lateCaught`, signals.lateCaught.value)
   put(`${at}.signals.prematureDone`, signals.prematureDone.value)
+  const refusals = refusalsOf(events)
+  if (Array.isArray(refusals)) {
+    put(`${at}.refusals.prose`, refusals.length)
+    put(`${at}.refusals.atCeiling`, refusals.filter((r) => r.atCeiling === true).length)
+  }
   const out = {
     change: c.change,
     archiveDir: c.archiveDir,
@@ -163,7 +272,10 @@ function changeInput(c, record, events, put) {
     gaps: Object.fromEntries(Object.entries(c.coverage ?? {}).filter(([, v]) => v?.none).map(([group, v]) => [group, v.none])),
     cycle: cycleOf(record),
     summary: record ? pick(record, ['impl', 'replies', 'tests', 'outliers']) : null,
-    signals
+    signals,
+    refusals,
+    fixLinks: c.git?.fixLinks ?? [],
+    sharedOnly: c.git?.sharedOnly ?? []
   }
   if (record?.ledger) {
     const { deviations, rulings } = record.ledger
@@ -196,7 +308,8 @@ export function cyclesOf(changes) {
 }
 
 // The retro agent's input.json from a sidecar. `root` is a checkout holding the sidecar's ref,
-// whose tree gives each change's record and attempts log; `home` the runtime's home.
+// whose tree gives each change's record, attempts log, ledger and review.md; `home` the runtime's
+// home.
 export function input(sidecar, { root, home = defaultHome() } = {}) {
   const values = {}
   const put = (key, value) => {
@@ -211,13 +324,13 @@ export function input(sidecar, { root, home = defaultHome() } = {}) {
   put('candidates.records', sidecar.candidates?.records)
 
   const file = (c, name) => `${c.archiveDir}/${name}`
-  const blobs = readBlobs(root, sidecar.ref, sidecar.changes.flatMap((c) => [file(c, RECORD_FILE), file(c, ATTEMPTS_FILE)]))
+  const blobs = readBlobs(root, sidecar.ref, sidecar.changes.flatMap((c) => [file(c, RECORD_FILE), file(c, ATTEMPTS_FILE), file(c, LEDGER_FILE), file(c, REVIEW_FILE)]))
   const records = []
   const changes = sidecar.changes.map((c) => {
     const { record } = recordOf(blobs.get(file(c, RECORD_FILE)), `${sidecar.ref}:${file(c, RECORD_FILE)}`)
     if (record) records.push(record)
     const text = blobs.get(file(c, ATTEMPTS_FILE))
-    return changeInput(c, record, text == null ? null : parseEvents(text), put)
+    return changeInput(c, record, text == null ? null : parseEvents(text), { ledger: ledgerOf(blobs.get(file(c, LEDGER_FILE))), review: reviewOf(blobs.get(file(c, REVIEW_FILE))) }, put)
   })
 
   const waiting = (sidecar.waiting ?? []).map((item) => {
@@ -234,6 +347,7 @@ export function input(sidecar, { root, home = defaultHome() } = {}) {
     cutoff: sidecar.cutoff ?? null,
     previous: sidecar.previous ?? null,
     flowVersions: sidecar.flowVersions ?? [],
+    sharedFiles: sidecar.sharedFiles ?? [],
     changes,
     // The changes by cycle (a record with no `cycle` is a full change): the figures the report shows.
     cycles: cyclesOf(sidecar.changes),
@@ -348,22 +462,24 @@ export function recordRetroDispatch(root, id, options) {
 // The retro's reply file checked (lib/reply.mjs, the input read from the retrospective's
 // input.json) and recorded: { name, ok, valid, errors, next, mode, invalid, replyFile, log,
 // result? }. A refused reply gives `retry` once, then `stop`; a stopped retro's reply is not
-// checked, and recording it is refused. A missing reply file is a refused reply.
-export function recordRetroReply(root, id, { file, resume = true, now } = {}) {
+// checked, and recording it is refused. A missing reply file is a refused reply, and its event
+// keeps `prose`, read through `transcripts` (lib/attempts.mjs missingReply).
+export function recordRetroReply(root, id, { file, resume = true, now, transcripts = {} } = {}) {
   const name = dispatchName({ role: 'retro', id })
   const log = retroAttemptsFile(root, id)
   const path = resolve(root, file)
   let errors = []
   let result
+  let prose
   if (standing(readLog(log), name).next !== 'stop') {
     const text = readOr(path)
-    if (text === null) errors = [`no reply file ${path}: a reply that is prose and no file is a refusal`]
+    if (text === null) ({ errors, prose } = missingReply(path, { name, repoPath: root, ...transcripts }))
     else {
       const checked = checkReply('retro', text, () => replyContext(root, undefined, name))
       errors = checked.errors
       if (checked.valid) result = checked.result
     }
   }
-  const recorded = recordReplyAt(log, { name, file: path, errors, result, resume, ...(now ? { now } : {}) })
+  const recorded = recordReplyAt(log, { name, file: path, errors, result, prose, resume, ...(now ? { now } : {}) })
   return { name, ...recorded, ...(result === undefined ? {} : { result }) }
 }

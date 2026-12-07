@@ -255,7 +255,7 @@ step's rule below says how to settle it here. Never edit `state.json` by hand.
 
 9. **`metrics`.** `archive.mjs metrics`: the change's metrics record, built by script after the
    ingest is committed so that the ingest is measured, written as `metrics.json` in the archived
-   directory with a copy of `attempts.jsonl`; the price table is updated from the registry's
+   directory with a copy of `attempts.jsonl` that names no machine path; the price table is updated from the registry's
    `metrics.pricesUrl`. A failed price fetch is recorded as `stale` or `none` and does not fail
    the step; with no transcripts the step is `degraded`, the record written with the gap named.
    Neither stops archive. A record that fails its schema fails the step and writes nothing.

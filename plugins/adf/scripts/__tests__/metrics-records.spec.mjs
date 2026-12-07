@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordDispatch, recordReply } from '../lib/attempts.mjs'
 import { archiveChange } from '../lib/changes.mjs'
-import { appendRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted } from '../lib/ledger.mjs'
 import {
   FANOUT_RULE,
   readCompliance,
@@ -148,10 +148,30 @@ test('wave-1 fan-out: required from the plan groups, performed from the group di
   applyLog(single, { merged: [] })
   assert.deepEqual(readCompliance(single, CHANGE).value, [{ rule: FANOUT_RULE, required: [], performed: [] }], 'one wave-1 group has nothing to fan out')
 
+  // An apply round adds its own wave-1 row and freezes the groups merged before it: each run
+  // counts only its own live groups. Round 1 adds B with A frozen: no run had two.
+  const round = (root, fields) => appendScripted(root, CHANGE, 'apply-round', { round: '1', checks: 'tests', task: '9.1', base: 'b0', verify: 'v0', ...fields }, { env: {} })
+  const added = host({ 'plan.md': graph([['A', '1', '1'], ['B', '2', '1']]) }).change
+  applyLog(added, { merged: [] })
+  round(added, { group: 'B', frozen: 'A' })
+  assert.deepEqual(readCompliance(added, CHANGE).value, [{ rule: FANOUT_RULE, required: [], performed: [] }], 'a round group with the original group frozen is no fan-out')
+
+  // A and B fanned out in round 0; round 1 adds C with both frozen.
+  const fanned = host({ 'plan.md': graph([['A', '1', '1'], ['B', '2', '1'], ['C', '3', '1']]) }).change
+  applyLog(fanned)
+  round(fanned, { group: 'C', frozen: 'A,B' })
+  assert.deepEqual(readCompliance(fanned, CHANGE).value, [{ rule: FANOUT_RULE, required: ['A', 'B'], performed: ['A', 'B'] }], 'round 0 fanned out A and B; round 1 has one live group')
+
   const noGraph = host({ 'plan.md': '# Plan\n' }).change
   assert.match(readCompliance(noGraph, CHANGE).reason, /no Execution Graph/)
   const noLog = host({ 'plan.md': PLAN }).change
   assert.match(readCompliance(noLog, CHANGE).reason, /attempts\.jsonl/)
+  // A ledger that does not parse leaves the runs unknown: no value, never a guess.
+  const torn = host({ 'plan.md': PLAN }).change
+  applyLog(torn)
+  writeFileSync(sdd(torn, 'ledger.jsonl'), '{"kind":"apply-round"')
+  assert.deepEqual(readCompliance(torn, CHANGE).value, null)
+  assert.match(readCompliance(torn, CHANGE).reason, /^\.superpowers\/sdd\/add-x\/ledger\.jsonl does not parse: /)
 })
 
 test('test runs from the suite records: runs, failed, uncounted, and a file that is no record', () => {

@@ -9,12 +9,15 @@ import {
   autonomyOf,
   commandsOf,
   encodeKeys,
+  lastRun,
   parseRecords,
   projectKeys,
   readTranscripts,
+  refusedRun,
   responses,
   sliceByBranch
 } from '../lib/transcripts.mjs'
+import { meta, prompt, response, toolResult, toolRun, writeAgents } from './agent-transcripts.mjs'
 
 const REPO = '/work/repo'
 const MAIN = '-work-repo'
@@ -349,4 +352,79 @@ test('a session off the change branch that ran no other change\'s agents is meas
   assert.equal(o1.scope, 'session')
   assert.deepEqual(o1.responses.map((r) => r.id), ['o-before', 'o-a', 'o-b', 'o-after'])
   assert.deepEqual(o1.subagents.map((s) => s.agentId), ['qa', 'ta'])
+})
+
+// ---------------------------------------------------------------- the refused agent's last run
+
+const T = (s) => new Date(Date.parse('2026-10-01T10:00:00.000Z') + s * 1000).toISOString()
+
+test('lastRun: the turns after the last prompt or resume message, the last stop reason, the tail of the last text', () => {
+  const first = [
+    prompt(T(0), 'Implement Task 3.'),
+    response('r1', T(1)),
+    toolResult(T(2)),
+    response('r2', T(3)),
+    toolResult(T(4)),
+    response('r3', T(5), { text: 'step one\nstep two\n', stopReason: 'end_turn' })
+  ]
+  const resumed = [...first, prompt(T(6), 'Write the reply file.'), response('r4', T(7)), toolResult(T(8)), response('r5', T(9))]
+  assert.deepEqual(lastRun(resumed), { turns: 2, stopReason: 'tool_use', tail: null, truncated: false })
+  assert.deepEqual(lastRun(first), { turns: 3, stopReason: 'end_turn', tail: 'step one\nstep two', truncated: false })
+})
+
+test('lastRun: a meta record, a compaction summary and a tool result start no new run', () => {
+  const records = [
+    prompt(T(0), 'Implement Task 3.'),
+    response('r1', T(1)),
+    response('r2', T(2)),
+    meta(T(3), 'A skill was loaded.'),
+    { type: 'user', isSidechain: true, isCompactSummary: true, timestamp: T(4), message: { role: 'user', content: 'The earlier work, summarized.' } },
+    toolResult(T(5)),
+    response('r3', T(6))
+  ]
+  assert.equal(lastRun(records).turns, 3)
+})
+
+test('lastRun: a run whose responses hold no text has no tail', () => {
+  assert.deepEqual(lastRun([prompt(T(0), 'Implement Task 3.'), ...toolRun(4, T(1))]), { turns: 4, stopReason: 'tool_use', tail: null, truncated: false })
+})
+
+test('lastRun: the tail keeps the last 20 lines, at most 2000 characters cut at the start, and says when it cut', () => {
+  const tailOf = (text) => lastRun([prompt(T(0), 'Implement Task 3.'), response('r1', T(1), { text, stopReason: 'end_turn' })])
+  const lines = Array.from({ length: 25 }, (_, i) => `l${i + 1}`)
+  assert.deepEqual(tailOf(lines.join('\n')), { turns: 1, stopReason: 'end_turn', tail: lines.slice(5).join('\n'), truncated: true })
+  const long = tailOf('x'.repeat(2500))
+  assert.deepEqual([long.tail, long.truncated], ['x'.repeat(2000), true])
+  const short = tailOf('short')
+  assert.deepEqual([short.tail, short.truncated], ['short', false])
+})
+
+test('refusedRun: finds the agent of the dispatch name in the session, the newer of two', () => {
+  const projectsDir = writeAgents({
+    repoPath: REPO,
+    agents: [
+      { id: 'a1', description: 'T3 impl', records: [prompt('2026-10-01T10:00:00.000Z', 'Implement Task 3.'), response('m1', '2026-10-01T10:00:10.000Z')] },
+      {
+        id: 'a2',
+        description: 'T3 impl',
+        key: WORKTREE,
+        records: [prompt('2026-10-01T11:00:00.000Z', 'Implement Task 3.'), response('m2', '2026-10-01T11:00:10.000Z'), response('m3', '2026-10-01T11:00:20.000Z')]
+      },
+      { id: 'a3', description: 'T4 impl', records: [prompt('2026-10-01T12:00:00.000Z', 'Implement Task 4.'), response('m4', '2026-10-01T12:00:10.000Z')] }
+    ]
+  })
+  const run = refusedRun({ name: 'T3 impl', sessionId: 'S1', repoPath: REPO, commonDir: '/work/repo/.git', projectsDir })
+  assert.deepEqual(run, { agentId: 'a2', agentType: 'adf:mechanical', turns: 2, stopReason: 'tool_use', tail: null, truncated: false })
+})
+
+test('refusedRun: none for Codex, no session id, no project key, and no agent of the name', () => {
+  const projectsDir = writeAgents({ repoPath: REPO, agents: [{ id: 'a1', description: 'T3 impl', records: [prompt(T(0), 'Implement Task 3.'), response('m1', T(1))] }] })
+  const ask = (over) => refusedRun({ name: 'T3 impl', sessionId: 'S1', repoPath: REPO, projectsDir, ...over })
+  assert.equal(ask({}).agentId, 'a1')
+  assert.deepEqual(ask({ runtime: 'codex' }), { none: 'transcripts of runtime codex are not read' })
+  assert.deepEqual(ask({ sessionId: null }), { none: 'no session id: CLAUDE_CODE_SESSION_ID is not set' })
+  assert.deepEqual(ask({ projectsDir: join(projectsDir, 'absent') }), { none: 'no transcript directory' })
+  assert.deepEqual(ask({ repoPath: '/elsewhere' }), { none: "no project key of the change's checkout" })
+  assert.deepEqual(ask({ name: 'T9 impl' }), { none: 'no agent "T9 impl" in session S1' })
+  assert.deepEqual(ask({ sessionId: 'S2' }), { none: 'no agent "T3 impl" in session S2' })
 })

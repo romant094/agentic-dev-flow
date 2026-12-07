@@ -10,6 +10,19 @@ candidates, the items waiting for data, the ADF debt not yet filed (`adfDebt`), 
 force, and `values`, every key you may cite with its value. Open a flow file only when a signal
 needs it to be understood.
 
+Each change's `refusals` lists the replies refused because the agent wrote prose and no reply
+file: the turns of its last run, its turn ceiling, whether it reached it, the stop reason and the
+last lines of its text. An agent at its ceiling ran out of turns; one below it skipped the write.
+An entry with `none` in place of these fields holds no run, and `none` says why: the script
+could not read the agent's transcript, or the refusal was logged before the flow kept the run.
+Such an entry counts as a refusal and never as one at the ceiling. A finding may quote the
+text; it is filed only on the developer's yes.
+
+`sharedFiles` lists the files many changes edit. Each change's `fixLinks` names, for each fix
+counted against it, the change's files the fix touched; `sharedOnly`, the fixes that shared only
+such a file. A link that only a file many changes edit makes is a reason to propose that file for
+`sharedFiles`.
+
 `adfDebt` lists the defects of the flow's own plugins that archive recorded and nobody has filed
 yet; they are filed with your findings. A finding that is one of these defects seen again says
 so in its body, naming the record's id, and adds the evidence this retrospective has. A record
@@ -18,14 +31,15 @@ with no new evidence here is no finding of yours.
 Look for three classes of finding, and give each finding the class it belongs to:
 
 1. `late-caught`: a defect a later stage caught after an earlier stage signalled the work as
-   done, such as a review-stage finding or a verify failure after every task review passed.
-   Say where it could have been caught instead: the proposal's validation, the plan's risk
-   check, the task's test run or the task review.
+   done, such as a review-stage finding, a verify failure or an apply round after every task
+   review passed. Say where it could have been caught instead: the proposal's validation, the
+   plan's risk check, the task's test run or the task review.
 2. `re-derivation`: a dispatch or a later stage reading again, or exploring again, what an
    earlier one in the same change had already read and reported.
 3. `premature-done`: a reply or a status that claimed the work done before the check that
    proves it passed, such as an implementation reported done and then a failing review or a
-   re-review round.
+   re-review round, an apply round opened again by a verify FAIL on the same check, or a review
+   round that finds a fixed finding's file again.
 
 A finding about how the flow worked that is none of these is `other`. A signal is a lead, not a
 finding: say what it shows, or leave it. When the changes show nothing to find, say so:

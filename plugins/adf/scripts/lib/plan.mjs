@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeDir, globToRegExp, readChangeMeta } from './changes.mjs'
-import { parseExecutionGraph as parseGraph, parseTaskList, singleGroup, stripComments } from './dispatch.mjs'
+import { liveWave1, parseExecutionGraph as parseGraph, parseTaskList, singleGroup, stripComments } from './dispatch.mjs'
 import { pathMatcher, plannedPaths } from './verify.mjs'
 import { baseRef, EXTENSIONS, parseNameStatus, parsePlanTasks } from './plan-symbols.mjs'
 import { readRegistry } from './registry.mjs'
@@ -716,7 +716,7 @@ export function schedule(planText, { state, ticked = () => false, cap = DEFAULT_
   const errors = graphFindings(planText, tasks, { frozen }).filter((f) => f.severity === 'error')
   if (errors.length) return { ok: false, findings: errors }
   const rows = graph.groups.length ? graph.groups : [{ letter: 'A', tasks: tasks.map((t) => t.number), wave: 1 }]
-  const wave1 = rows.filter((g) => g.wave === 1 && !frozen.includes(g.letter)).map((g) => g.letter)
+  const wave1 = liveWave1(rows, frozen)
   const items = Object.fromEntries(tasks.map((t) => [t.number, t.implements]))
   const groups = rows.map((g, i) => {
     const explicit = graph.depends[g.letter] ?? []
