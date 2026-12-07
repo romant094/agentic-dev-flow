@@ -136,6 +136,7 @@ import { attemptsFile, missingReply, recordDispatch, recordReply, resetAttempts,
 import {
   dispatchAgent,
   ARCHIVE_ROLES,
+  CLASS_FINDING,
   DispatchError,
   dispatchName,
   parseName,
@@ -357,6 +358,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
   let dispositions = false
   let proof = null
   let questionOptional = false
+  let classes = false
   if ((values.base === undefined) !== (values.head === undefined)) throw new UsageError('--base and --head go together')
   // The final review reads the change's range (lib/sweep.mjs changeRange) when none is given; a
   // range that does not resolve leaves the prompt without one, as before.
@@ -430,6 +432,8 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
           throw new DispatchError(error.message)
         }
         questionOptional = true
+        // Only an open F<n> has a defect class; a ruled-fix U<n> has none.
+        classes = inputs.role === 'fix' && state.open.some((id) => CLASS_FINDING.test(id))
       }
       // The re-review checks every instance of each class its round's fix stated.
       if (inputs.role === 're-review') {
@@ -504,7 +508,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Reply schema', schemaPath(inputs.check)], ['Reply file', plan.replyFile])
   }
   const question = values['question-file'] === undefined ? undefined : readQuestion(values['question-file'])
-  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), questionOptional })
+  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), classes, questionOptional })
 }
 
 // The errors of one reply under its role's checker and, for an apply role, the computed result

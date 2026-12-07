@@ -56,10 +56,11 @@
 //     DONE_WITH_CONCERNS.
 //     A done fix of a subject with open F<n> findings (lib/loop.mjs loopState; never a
 //     consolidation's fix) states `classes`: one for each open F<n>, no other id. Each instance's
-//     file exists in the dispatch worktree. A `fixed` instance's file, or a test of it
-//     (lib/review-state.mjs isTestOf), is among the files of the reply's commits; a `left` one
-//     lies outside the scope's **Files:** and is a script concern. Only such a fix states
-//     classes; the result carries them.
+//     file is read as git names it and lies inside the dispatch worktree. A `fixed` instance's
+//     file, or a test of it (lib/review-state.mjs isTestOf), is among the files of the reply's
+//     commits; a `left` one exists, lies outside the scope's **Files:** and is a script concern.
+//     Only such a fix states classes, never one before an accepted review of its subject (a
+//     merge resolver); the result carries them.
 //
 //   review, final-review, merge-review
 //     { subject, findings: [{ id, ...finding, planMandated }], spec: pass | fail,
@@ -93,13 +94,13 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { fileURLToPath } from 'node:url'
 import { attemptsFile } from './attempts.mjs'
 import { globToRegExp } from './changes.mjs'
-import { APPLY_SCHEMAS, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
+import { APPLY_SCHEMAS, CLASS_FINDING, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
 import { acceptanceItems, dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
-import { isTestOf } from './review-state.mjs'
+import { isTestOf, repoPath } from './review-state.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
 import { lastCounted, NO_COUNT_LINE, readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
 import { isTestFile } from './tdd-proof.mjs'
@@ -335,8 +336,6 @@ function readRuns(reply, ctx, errors) {
   return runs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
 }
 
-// The open F<n> findings a fix answers with a class each; a ruled-fix U<n> has none.
-const CLASS_FINDING = /^F[1-9][0-9]*$/
 const place = (x) => `${x.file}${Number.isInteger(x.line) ? `:${x.line}` : ''}`
 
 // A fix's `classes` checked against its subject's open findings, the worktree, the reply's
@@ -347,7 +346,11 @@ function classFacts(reply, ctx, { commits, inScope, scopeName }) {
     return { errors: reply.classes === undefined ? [] : [`$.classes: ${ctx.name} fixes no open finding of a review, so its reply carries no classes`], concerns: [] }
   }
   const subject = subjectOf(ctx.parts)
-  const open = ctx.history.length ? loopState(ctx.history, ctx.rulings).open.filter((id) => CLASS_FINDING.test(id)) : []
+  // A fix before any accepted review of its subject, such as a merge resolver, answers no finding.
+  if (!ctx.history.length) {
+    return { errors: reply.classes === undefined ? [] : [`$.classes: no accepted review of ${subject} is recorded, so the reply carries no classes`], concerns: [] }
+  }
+  const open = loopState(ctx.history, ctx.rulings).open.filter((id) => CLASS_FINDING.test(id))
   const done = reply.outcome === 'done'
   if (reply.classes === undefined) {
     return { errors: done && open.length ? [`$.classes: required for a done fix of ${subject}: one class for each open finding, ${open.join(', ')}`] : [], concerns: [] }
@@ -360,16 +363,20 @@ function classFacts(reply, ctx, { commits, inScope, scopeName }) {
     seen.add(finding)
   })
   if (done) for (const id of open) if (!seen.has(id)) errors.push(`$.classes: the open finding ${id} of ${subject} has no class`)
-  // A fixed instance is in the commits when they touch its file or a test of it.
+  // Each instance's file is read as git names it (lib/review-state.mjs repoPath). A fixed instance
+  // is in the commits when they touch its file or a test of it, so a commit may delete it; only a
+  // left one must exist.
   const touched = commits.flatMap((c) => c.files)
   const concerns = []
   reply.classes.forEach(({ finding, instances }, i) => {
     instances.forEach((x, j) => {
       const path = `$.classes[${i}].instances[${j}]`
-      if (leavesWorktree(x.file) || !existsSync(join(ctx.worktree, x.file))) errors.push(`${path}: ${x.file} does not exist in ${ctx.worktree}`)
-      else if (x.state === 'fixed' && !touched.some((f) => f === x.file || isTestOf(f, x.file))) errors.push(`${path}: ${x.file} is fixed, but no commit of this reply touches it or a test of it`)
-      else if (x.state === 'left' && inScope(x.file)) errors.push(`${path}: ${x.file} is in the files in scope of ${scopeName}; an instance there is fixed, never left`)
-      else if (x.state === 'left') concerns.push({ text: `an instance of ${finding}'s class stays at ${place(x)}: ${x.reason}`, file: x.file, source: 'script' })
+      const file = repoPath(x.file)
+      if (file === null) errors.push(`${path}: ${x.file} is not a path inside the dispatch worktree`)
+      else if (x.state === 'fixed' && !touched.some((f) => f === file || isTestOf(f, file))) errors.push(`${path}: ${x.file} is fixed, but no commit of this reply touches it or a test of it`)
+      else if (x.state === 'left' && inScope(file)) errors.push(`${path}: ${x.file} is in the files in scope of ${scopeName}; an instance there is fixed, never left`)
+      else if (x.state === 'left' && !existsSync(join(ctx.worktree, file))) errors.push(`${path}: ${x.file} does not exist in ${ctx.worktree}`)
+      else if (x.state === 'left') concerns.push({ text: `an instance of ${finding}'s class stays at ${place({ ...x, file })}: ${x.reason}`, file, source: 'script' })
     })
   })
   return { errors, concerns }

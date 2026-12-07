@@ -428,7 +428,7 @@ test("a done fix states the class of every open finding and each instance, check
     '$.classes[2].finding: F1 is answered twice',
     '$.classes: the open finding F2 of T1 has no class'
   ])
-  assert.deepEqual(fix([defectClass('F1', instance('src/gone.mjs', 1, 'fixed'), instance('runner.cjs', 1, 'fixed')), defectClass('F2', instance('src/a.mjs', 5, 'left', 'the caller checks it'))]).errors, [
+  assert.deepEqual(fix([defectClass('F1', instance('src/gone.mjs', 1, 'left', 'the old parser'), instance('runner.cjs', 1, 'fixed')), defectClass('F2', instance('src/a.mjs', 5, 'left', 'the caller checks it'))]).errors, [
     `$.classes[0].instances[0]: src/gone.mjs does not exist in ${root}`,
     '$.classes[0].instances[1]: runner.cjs is fixed, but no commit of this reply touches it or a test of it',
     '$.classes[1].instances[0]: src/a.mjs is in the files in scope of Task 1; an instance there is fixed, never left'
@@ -439,6 +439,28 @@ test("a done fix states the class of every open finding and each instance, check
   assert.deepEqual([valid.result.status, valid.result.next], ['DONE_WITH_CONCERNS', 'read-concerns'])
   assert.deepEqual(valid.result.concerns, [{ text: "an instance of F1's class stays at runner.cjs:1: shared by the other tools", file: 'runner.cjs', source: 'script' }])
   assert.deepEqual(valid.result.classes, classes)
+})
+
+test('an instance file is read as git names it: ./ dropped, a path outside the worktree refused, a deleted fixed file accepted', () => {
+  const { root } = host()
+  commit(root, { 'src/old.mjs': 'export const old = 1\n' })
+  recorded(root, 'T1 review', reviewReply([finding()]))
+  write(root, 'src/a.mjs', 'export const a = 2\n')
+  git(root, 'rm', '-q', 'src/old.mjs')
+  git(root, 'add', 'src/a.mjs')
+  git(root, 'commit', '-q', '-m', 'fix: the error')
+  const sha = git(root, 'rev-parse', 'HEAD')
+  const run = covering(root, 'T1 fix r1', 'pass')
+  const fix = (...instances) => check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [run], classes: [defectClass('F1', ...instances)] }))
+  assert.deepEqual(fix(instance('./src/a.mjs', 5, 'left', 'the caller checks it'), instance(join(root, 'src/a.mjs'), 3, 'fixed'), instance('../other/a.mjs', 1, 'left', 'another repository')).errors, [
+    '$.classes[0].instances[0]: ./src/a.mjs is in the files in scope of Task 1; an instance there is fixed, never left',
+    `$.classes[0].instances[1]: ${join(root, 'src/a.mjs')} is not a path inside the dispatch worktree`,
+    '$.classes[0].instances[2]: ../other/a.mjs is not a path inside the dispatch worktree'
+  ])
+  // A fixed instance needs only a commit of the reply on its file: the commit may delete it.
+  const valid = fix(instance('./src/a.mjs', 3, 'fixed'), instance('src/old.mjs', 1, 'fixed'), instance('.//runner.cjs', 1, 'left', 'shared by the other tools'))
+  assert.deepEqual(valid.errors, [])
+  assert.deepEqual(valid.result.concerns.filter((c) => c.file === 'runner.cjs'), [{ text: "an instance of F1's class stays at runner.cjs:1: shared by the other tools", file: 'runner.cjs', source: 'script' }])
 })
 
 test('a test-only fix covers an instance on its source file', () => {
@@ -452,6 +474,16 @@ test('a test-only fix covers an instance on its source file', () => {
   // Only a fix of a review's open findings states classes.
   const impl = check(root, 'T1 impl', implReply({ commits: [sha], testRuns: [covering(root, 'T1 impl', 'pass')], classes }))
   assert.deepEqual(impl.errors, ['$.classes: T1 impl fixes no open finding of a review, so its reply carries no classes'])
+})
+
+test('a fix of a subject with no accepted review, such as a merge resolver, carries no classes', () => {
+  const { root } = host()
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  const classes = [defectClass('F1', instance('src/a.mjs', 3, 'fixed'))]
+  for (const [name, subject] of [['T1 fix r1', 'T1'], ['fix A r1', 'A']]) {
+    const out = check(root, name, implReply({ role: 'fix', commits: [sha], testRuns: [covering(root, name, 'pass')], classes }))
+    assert.deepEqual(out.errors, [`$.classes: no accepted review of ${subject} is recorded, so the reply carries no classes`])
+  }
 })
 
 // ---------------------------------------------------------------- sweep and investigate
