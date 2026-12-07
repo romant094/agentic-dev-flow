@@ -138,3 +138,22 @@ designer's calls, for the developer's review:
    `## [Unreleased]`. The `## Result` section of this record. `npm test` green.
 
 Every step ends with `npm test` green.
+
+## Result
+
+Built on the branch `refactor/26-handoff-threshold`. Nothing is released.
+
+- **Step 1, the rule.** The paragraph "Handoff instead of mid-apply compaction." left
+  `apply.md`. The `records` marker names one read, with `start`. The ledger bullet says that a
+  blocked group writes the `handoff`. The two `docs/lessons/apply.md` rows became `rejected`. The
+  guide's "How it resumes" lost the handoff sentence. Commit `d48d72f`.
+- **Step 2, the waiting item.** `retro-waiting.json` holds three items, `fix-round-2-level-up`
+  first. The retro prompt lost its sentence. `window.spec.mjs` and `retro.spec.mjs` follow. The
+  `retro.md` row became `rejected`, and the prose of `metrics.md` and `retro.md` dropped the
+  threshold. Commit `b8c7905`.
+- **Step 3, the records.** The roadmap row 26 names #45 alone and says that #31 moves to
+  iteration 33. The changelog has a `### Removed` entry. This section. The commit that adds it.
+
+`npm test` ran green at each step: 1988 pass, 0 fail, 5 skipped (the origin and OpenSpec
+checks). `check-lessons` reported no error.
+
