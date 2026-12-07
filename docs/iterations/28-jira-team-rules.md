@@ -12,8 +12,8 @@ mirror grouped. One `adf-jira` release ships:
    skills, and a runner check of each link type before apply.
 3. Priority and assignee in the create request of `task`, `epic` and `sync-debt`.
 4. Jira project versions: create, rename, dates, release with the unresolved issues moved.
-5. Item 5, widened: every adf-jira skill reads `conventions.md` first, then `local.md`, which
-   may override a team rule (see Item 5).
+5. Item 5: `worklog` reads `conventions.md` first, then `local.md`, which may override a team
+   rule (see Item 5).
 
 ## Intent
 
@@ -128,13 +128,22 @@ A new file `references/links.md`, read by `task`, `epic`, `bulk`, `comment` and 
   answer there. The estimate stays the developer's decision.
 - `setup` step 4 asks for: the priority rule at creation and the justification line; the
   assignee of a new issue (one of the login placeholders, or none); the link type mapping; the
-  consolidation resolution.
+  consolidation resolution; the debt epic's key.
 - `sync-debt`: see 1a.
 
 ### `sync-debt`
 
 `state`, `check-groups` and `plan` now read Jira, read-only, with the env of the plugin. `track`
 stays offline.
+
+**The debt epic lives in `conventions.md`.** Settled by the developer (2026-12-07): the epic
+is a team fact, recorded with the other team rules. The skill reads its key there and passes
+it as `--epic <KEY>` to `state` and `plan`, as it passes `--type` and `--attach`. When
+`conventions.md` records none, the skill asks and records it there; `setup` step 4 asks for it
+too. The script checks the key: an issue key in the allowlist, and (`state` reads Jira) an
+issue of an epic type that exists. Designer's call: `config.debtEpic` stays accepted, so a host
+that set it does not break; `--epic` wins, and both given with different keys is refused with
+both named. The guide marks `config.debtEpic` as kept for compatibility only.
 
 **`state` adds:**
 
@@ -145,7 +154,7 @@ stays offline.
   the entries through the core (`core-debt.mjs remove --id <id>`; an entry still needed is
   added again, keyless, and the next run files it) or reopens the issue. The skill says so.
   `missing` is handled the same way;
-- `candidates` (1b): the open children of `debtEpic` that no entry holds, and the open issues
+- `candidates` (1b): the open children of the debt epic that no entry holds, and the open issues
   of the bug types (`kindOf`) in the allowlisted projects that no entry holds. Each with key,
   type, status, `initial`, summary and description. No limit: `state` writes them to a file
   under `.adf/jira/sync-debt/` and prints its path, the counts and one line per candidate
@@ -258,7 +267,7 @@ A new skill `/adf-jira:versions` and script `versions.mjs`:
 - **Jira reads in `sync-debt`.** Picked: each command reads what it needs. Rejected: a state
   snapshot file read by later commands, which needs its own staleness rules.
 
-## Item 5: layer order in every skill
+## Item 5: layer order in `worklog`
 
 Found: `worklog` reads `local.md` only. The rule "no time on tech-debt issues" was a personal
 rule in a developer's `local.md`, and the team now logs that time. Neither the skill nor its
@@ -267,31 +276,28 @@ scripts (`profile.mjs`, `apply-plan.mjs`) skip tech-debt issues, so with the rul
 `conventions.md` for this.
 
 Settled by the developer (2026-12-07): when `conventions.md` has a rule, it comes first; then
-`local.md`, which may override that rule. This holds for every skill of the plugin, the new
-`versions` included.
+`local.md`, which may override that rule. This holds for `worklog`, the one skill that reads
+`local.md`. A wider rule for every skill was considered and withdrawn by the developer the same
+day.
 
-- Each skill that reads `conventions.md` (`task`, `epic`, `bulk`, `comment`, `sync-debt`,
-  `versions`) reads `local.md` right after it (`profile.mjs` prints both paths). On a point
-  both cover, `local.md` wins.
-- `worklog` reads `conventions.md` in full first, then `local.md` under `## Worklog practice`.
-  Where both are silent, Step 1 applies (ask, record in `local.md`). Step 5 and Step 6 stay:
-  answers go to `local.md` only, nothing goes to `conventions.md` unless the developer says a
-  rule is team-wide.
-- `setup` states the order under its layer table.
-- Designer's call: when an override in `local.md` decides an outcome, the preview names it once
+- `worklog` reads `conventions.md` in full first (`profile.mjs` prints both paths), then
+  `local.md` under `## Worklog practice`. On a point both cover, `local.md` wins. Where both
+  are silent, Step 1 applies (ask, record in `local.md`).
+- Designer's call: when an override in `local.md` decides an entry, the preview names it once
   ("local.md overrides the team rule on …"), so the run stays transparent.
-- Designer's call: `local.md` overrides rules the model applies, never what a script checks.
-  The allowlist, the `--confirm` gate, the link type and priority checks stay as they are.
-- Designer's call: each skill states the order in one sentence where it reads the profile; no
-  shared reference file, so no extra file read per run.
+- Step 5 and Step 6 stay: the skill records answers in `local.md` only and promotes nothing to
+  `conventions.md` unless the developer says a rule is team-wide.
+- `setup` states the order under its layer table: `conventions.md` first, `local.md` may
+  override a team rule for this developer. The other skills read `conventions.md` only and do
+  not change.
 
 ## What the host must set to use the release
 
-- `config.debtEpic`: the debt epic's key.
-- `/adf-jira:setup` again: `discovered.json` gets `linkTypes`, `fields` and `priorities`.
-- `conventions.md`: the priority rule at creation (the table, the debt rule, the justification
-  line); the assignee of a new issue; the link type names when they differ from the table;
-  the consolidation resolution for a duplicate as well.
+- `/adf-jira:setup` again: `discovered.json` gets `linkTypes`, `fields` and `priorities`, and
+  step 4 asks for the rules below.
+- `conventions.md`: the debt epic's key; the priority rule at creation (the table, the debt
+  rule, the justification line); the assignee of a new issue; the link type names when they
+  differ from the table; the consolidation resolution for a duplicate as well.
 
 ## Non-goals
 
