@@ -11,7 +11,11 @@ Two shapes of the same job: an epic that does not exist yet with its children, o
 added to one that does.
 
 Read `conventions.md` in the profile directory first. How the work is structured, where the
-estimate lives, and what the anchor for a day is are team decisions recorded there.
+estimate lives, and what the anchor for a day is are team decisions recorded there. So are the
+priority rule, the justification line and the assignee of a new issue (Step 5a).
+
+When an issue relates to another issue, set a real Jira link as
+`${CLAUDE_PLUGIN_ROOT}/references/links.md` says. A child of an epic takes `parent` only, no link.
 
 ## Step 0 — preflight
 
@@ -106,7 +110,8 @@ A create row has no key until Jira assigns one, so it carries `key: "(new)"` and
               "summary": "<child summary>",
               "description": "<child description>",
               "reporter": { "name": "<JIRA_ASSIGNEE>" },
-              "assignee": { "name": "<JIRA_ASSIGNEE>" },
+              "priority": { "name": "<from conventions.md>" },
+              "assignee": { "name": "<JIRA_ASSIGNEE | JIRA_PM | JIRA_QA, as conventions.md says; omit for none>" },
               "timetracking": { "originalEstimate": "24h" }
             }
           }
@@ -138,6 +143,23 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/apply-plan.mjs" <plan-path> --confirm
 Each row is a separate `POST /issue`, applied in order, so a plan of twelve children is
 twelve requests. A failure part-way leaves the earlier ones created and the plan recording
 which — re-running creates only the rest.
+
+## Step 5a — priority and assignee, by the team rules
+
+Set both on every created issue, from `conventions.md`:
+
+- **Priority.** Use the priority rule at creation. The value is a name from the `priorities` of
+  the type in `discovered.json`; `apply-plan.mjs` refuses a plan with another value, and a plan
+  with no priority for a type whose create screen takes one. Leave `priority` out when the
+  type's `priorities` in `discovered.json` is empty.
+- **Justification.** When `conventions.md` asks for a justification line, put it in the
+  description.
+- **Assignee.** Use the assignee rule: one of `<JIRA_ASSIGNEE>`, `<JIRA_PM>`, `<JIRA_QA>`, or no
+  `assignee` field.
+- When `conventions.md` records no rule, ask the developer and record the answer there
+  (`/adf-jira:setup` step 4).
+
+The estimate stays the decision of the developer (Step 3).
 
 ## Step 6 — report the rollup, which is the point of all this
 
@@ -174,6 +196,7 @@ and `/adf-jira:worklog` is where it belongs. Say the number and leave it.
 - Compute the rollup by summing children when Jira's Σ fields already hold it.
 - Attach children by a model other than the one `conventions.md` records.
 - Write an estimate or a child the developer has not seen.
+- Set a priority or an assignee that `conventions.md` does not name.
 - Put a child and its not-yet-created epic in one plan.
 - Set `parent` to a key it has not confirmed is an Epic.
 - Convert an existing issue into a sub-task — REST cannot; when `conventions.md` records the

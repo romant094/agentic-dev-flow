@@ -16,6 +16,7 @@ import { resolve } from 'node:path'
 import { JiraClient } from './lib/client.mjs'
 import { loadContext } from './lib/context.mjs'
 import { applyPlan } from './lib/apply.mjs'
+import { planCheckErrors } from './lib/checks.mjs'
 import { assertAllowlist, assertConfiguredAllowlist, assertPlanIgnored, digestMismatch, loadPlan, rowsDigest } from './lib/plan.mjs'
 import { assertResolvable, placeholderValues, resolvePlaceholders } from './lib/placeholders.mjs'
 import { MAX_AGE_DAYS, isStale, readDiscovered } from './lib/profile.mjs'
@@ -49,6 +50,9 @@ export async function main(argv, deps = {}) {
     throw new Error(`discovered.json is more than ${MAX_AGE_DAYS} days old; re-run discovery before applying.`)
   }
 
+  const refused = planCheckErrors(plan, facts)
+  if (refused.length > 0) throw new Error(`Plan rejected: ${refused.join('; ')}. Nothing was sent.`)
+
   const values = placeholderValues(env)
   assertResolvable(plan, values)
   const title = `adf-jira:apply — ${plan.operation}, ${plan.rows.length} row(s)`
@@ -56,7 +60,7 @@ export async function main(argv, deps = {}) {
   if (!confirm) {
     plan.digest = rowsDigest(plan.rows)
     writeFileSync(path, `${JSON.stringify(plan, null, 2)}\n`, 'utf8')
-    out(renderPlan({ plan: resolvePlaceholders(plan, values), planPath: path, title }))
+    out(renderPlan({ plan: resolvePlaceholders(plan, values), planPath: path, title, linkTypes: facts.linkTypes ?? [] }))
     out('\nRe-run with --confirm to apply.')
     return 1
   }

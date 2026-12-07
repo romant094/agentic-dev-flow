@@ -5,7 +5,9 @@
 - plugins/adf-jira/skills/setup/**
 - plugins/adf-jira/skills/sync-debt/**
 - plugins/adf-jira/skills/task/**
+- plugins/adf-jira/skills/versions/**
 - plugins/adf-jira/skills/worklog/**
+- plugins/adf-jira/references/**
 - plugins/adf-jira/scripts/*.mjs
 - plugins/adf-jira/scripts/lib/*.mjs
 - plugins/adf-jira/adf-extension.json
@@ -25,6 +27,7 @@ The plugin also ships standalone Jira skills:
 - `/adf-jira:setup`
 - `/adf-jira:sync-debt`
 - `/adf-jira:task`
+- `/adf-jira:versions`
 - `/adf-jira:worklog`
 
 Every write has two phases. The plugin builds a plan and shows it. It applies the plan only after the developer's yes.
@@ -54,12 +57,12 @@ The `config` object of the entry in `.claude/adf-extensions.json`. It is committ
 | `baseUrl` | `JIRA_URL` from the env file | The Jira base URL, such as `https://jira.example.com`. |
 | `allowlist` | `JIRA_ALLOWED_PROJECTS` from the env file | The project keys that the plugin may read and write. A plan that touches any other project is refused whole, never filtered. An empty list is refused. |
 | `profileDir` | `.claude/jira/profile` | Where the profile lives: `discovered.json`, `local.md` (personal, ignored by git) and `conventions.md` (the team's, committed). |
-| `debtEpic` | none | The epic that receives the mirror of the debt tree (`/adf-jira:sync-debt`): one child for each group of related entries. |
+| `debtEpic` | none | Kept for compatibility only. The debt epic is a team fact: record it in `conventions.md`, and the skill passes it as `--epic <KEY>` to `sync-debt`. `--epic` wins; both given with different keys is refused. |
 | `fields` | `[]` | Field names, as the field map of the profile spells them, that `gather` reads for each issue, for example `["Reproduce steps", "Expected result"]`. |
 | `statuses` | `{ "initial": null, "start": "In Progress", "handoff": null, "excluded": [] }` | See the table below. |
 | `commentTemplate` | `templates/handoff.md` of the plugin | A project file that replaces the hand-off comment template. |
 | `correctionTemplate` | `templates/corrections.md` of the plugin | A project file that replaces the correction comment template of `start`. |
-| `debtTemplate` | `templates/debt.md` of the plugin | A project file that replaces the description template of the issue of a debt group (`/adf-jira:sync-debt`). |
+| `debtTemplate` | `templates/debt.md` of the plugin | A project file that replaces the description template of the issue of a debt group (`/adf-jira:sync-debt`). Its first non-blank line above the entries block and its last non-blank line below it mark the block that sync-debt owns in a description. A template without them is refused. The last line must be unique: a template is refused when another of its lines can render as the last line. Changing the first or last line orphans the blocks already in Jira. |
 | `envFile` | `.claude/.env` | The env file of the project, relative to the main checkout. |
 
 The keys of `statuses`:
@@ -238,8 +241,17 @@ The plugin refuses a template without the three sections, with an unknown placeh
 | `/adf-jira:comment` | Writes a comment, or rewrites one by id, on one issue or on a selection. |
 | `/adf-jira:epic` | An epic with its children and estimates, and the rollup read from the sum fields of Jira. |
 | `/adf-jira:task` | One issue with the fields that its type requires, drafted or created. |
-| `/adf-jira:worklog` | Fills worklogs by the own practice of the developer, kept in `local.md`. |
-| `/adf-jira:sync-debt` | Mirrors the debt tree of the core into `config.debtEpic`, in one direction. It makes one issue for each group of related entries. The agent decides only the grouping. It writes each key back with `debt.mjs track` of the core. |
+| `/adf-jira:versions` | Creates, renames, dates and releases the versions of a project. A release moves the unresolved issues to another version. It reads `conventions.md` for the rules about versions, and never reads `local.md`. It never deletes, archives or merges a version. |
+| `/adf-jira:worklog` | Fills worklogs by the own practice of the developer, kept in `local.md`. It reads `conventions.md` first, then `local.md`. On a point both cover, `local.md` wins, and the preview names the override once. |
+| `/adf-jira:sync-debt` | Mirrors the debt tree of the core into the debt epic (recorded in `conventions.md`, passed as `--epic`), in one direction. It makes one issue for each group of related entries, with the priority, the assignee and the justification line of the team rules, and links it to the issues its entries name. The agent decides only the grouping. It writes each key back with `debt.mjs track` of the core. |
+
+## Links, priority and assignee
+
+`plugins/adf-jira/references/links.md` holds the default link table. `task`, `epic`, `bulk`, `comment` and `sync-debt` read it. A blocking issue gets a `Blocks` link. A duplicate gets a `Duplicate` link. An issue covered by another, or a follow-up on the same topic, gets a `Relates` link. A child of an epic takes `parent` only. A relation is always a Jira link: a key in a comment never replaces it. Each name maps to a type in the `linkTypes` of `discovered.json`; when no type has that name, the skill asks and records the mapping in `conventions.md`. The consolidation resolution comes from `conventions.md`. `inwardIssue` is the issue the sentence starts with, and the plan summary prints one line `A <outward text> B` for each link step of a row, next to the row's create or transition shape. The skill reads the first non-symmetric link on an instance back once to confirm the direction.
+
+`task` and `epic` set the priority and the assignee of a new issue by the rules in `conventions.md`, and add the justification line to the description when the team asks for one. The priority is a name from the `priorities` of the type in `discovered.json`. The estimate stays the decision of the developer. When `conventions.md` records no rule, the skill asks and records the answer.
+
+`/adf-jira:setup` asks for these rules in step 4: the debt epic, the priority rule and the justification line, the assignee of a new issue, the link type mapping, and the consolidation resolution. The profile layers have an order: `conventions.md` comes first, and `local.md` may override a team rule for one developer. Only `worklog` reads `local.md`.
 
 ## Scripts
 
@@ -248,18 +260,53 @@ The skills run the scripts of the plugin:
 | Script | Does |
 |---|---|
 | `scripts/profile.mjs [--skill <name>]` | Prints the paths of the profile, whether git ignores the personal files, the age of the profile, the non-secret config, `gitAuthor` (`JIRA_GIT_AUTHOR`, `null` when unset) and `profile.importLocal` (an existing personal layer outside the profile directory, or `null`). With `--skill`, it prints the plan directory of that skill. It reads the env file for that one value, prints no other, and calls nothing. |
-| `scripts/discover.mjs [<KEY>]` | Writes `discovered.json`: for each issue type, the transitions from each status. It reads them with a GET on one issue for each pair of type and status, and prefers one assigned to the account. It keeps the transitions that the API marks conditional or unavailable. It also writes `workflow`, their union keyed by status, for the route solver. It prints the record of each type. |
+| `scripts/discover.mjs [<KEY>]` | Writes `discovered.json`: for each issue type, the transitions from each status. It reads them with a GET on one issue for each pair of type and status, and prefers one assigned to the account. It keeps the transitions that the API marks conditional or unavailable. It also writes `workflow`, their union keyed by status, for the route solver. For each issue type it writes `fields` (every field id on the create screen) and `priorities` (the names the `priority` field allows, empty when the create screen has no `priority`). It writes `linkTypes` (`id`, `name`, `inward` and `outward` text of each Jira issue link type); it writes an empty list when the instance answers 404 or no list, as when issue linking is disabled, and a plan with a link step is then refused. It prints the record of each type, the link types and the priority of each type. |
 | `scripts/read-issues.mjs "<JQL>" [out]` | Reads issues. A result outside the allowlist fails the read. It refuses an output path that git does not ignore, before the read. |
 | `scripts/read-comments.mjs "<KEY>" [out]` | Reads every comment of an issue, with its id. It checks the allowlist before the request. |
-| `scripts/apply-plan.mjs <plan> [--confirm]` | Prints the summary of the plan and records a digest of its rows. With `--confirm`, it applies the plan. It refuses a plan that git does not ignore. With `--confirm`, it also refuses a plan whose summary was never printed, or whose rows changed since. Print the summary again and show it to the developer. |
-| `scripts/sync-debt.mjs state\|check-groups\|plan\|track` | The steps of `/adf-jira:sync-debt`: the groups of the tree and its keyless entries, the checked grouping, the create and edit plans, and the write-back of the keys of the applied rows. It calls no Jira. |
+| `scripts/apply-plan.mjs <plan> [--confirm]` | Prints the summary of the plan and records a digest of its rows. With `--confirm`, it applies the plan. It refuses a plan that git does not ignore. With `--confirm`, it also refuses a plan whose summary was never printed, or whose rows changed since. Print the summary again and show it to the developer. Before it prints or applies anything, it refuses the whole plan in two cases. First, a `link` step names a type that is not in `linkTypes` of `discovered.json`, or the profile has no `linkTypes`. Second, a create row in the discovered project has no `priority` while its create screen takes one, or has a priority that the screen does not allow, or its issue type has no `fields` in the profile. For both, refresh the profile with `/adf-jira:setup`. A refused plan gets no digest. |
+| `scripts/sync-debt.mjs state\|check-groups\|plan\|track` | The steps of `/adf-jira:sync-debt`: the groups of the tree and its keyless entries, the checked grouping, the create, edit and link plans, and the write-back of the keys of the applied rows. `state [--epic <KEY>]` reads Jira, read-only: the status of each group's issue, the groups whose issue is closed or missing (a group key outside the allowlist is listed under `foreign` and never read), the open children of the debt epic and the open bugs that no entry holds (written to `.adf/jira/sync-debt/candidates-<date>-<time>.json`, with one line each), and the issue keys the entry titles mention. `check-groups --file <grouping.json> [--type <issue type>] [--epic <KEY>]` reads, read-only, the issue of each tree group (inside the allowlist) and the other keys the grouping names. A join names a group in the tree or an unclaimed candidate (an open child of the debt epic, or a bug no entry holds), and only while its issue is in `statuses.initial`: an issue in work or closed is refused with its status. A new group in `create` takes `priority` (required, and one of the create screen's list, when the screen of `--type` has `priority`; `--type` is required when a group is created), an optional one-line `justification` of at most 255 characters, and optional `relates` keys that are in the allowlist and exist in Jira. A key outside the allowlist is never read. `plan --file <grouping.json> [--type <issue type> --attach parent\|epic-link --assignee <JIRA_PM>\|<JIRA_ASSIGNEE>\|<JIRA_QA>\|none] [--epic <KEY>] [--relates <link type>]` makes the same Jira read as `check-groups` and writes up to three plans. `--type`, `--attach` and `--assignee` are required when a group is created. The create plan has one row for each new group. The row sets the `priority` and the assignee (`none` leaves the field out). Its description is the `justification` line, a blank line, and the block of the template. After the create, the row links `(new)` to each key in `relates` and in the `mentions` of its entries, with the link type of `--relates` (default `Relates`). `plan` reads each mentioned key once. A key that Jira does not know gets no link, and the preview names it with the entries that mention it. The edit plan has one row for each group whose issue is in `statuses.initial`, a joined candidate included. Its one `descriptionBlock` step rewrites only the block that the template marks. So a description that a person wrote stays above the block, and the justification line stays too. A description of the previous one-entry template is replaced whole. The block of a joined candidate lists only its joining entries. A group in work, closed, missing or outside the allowlist gets no edit row, and the preview names it with its status or reason. The link plan has one row for each open issue (initial or in work) of an existing group, with a link to each key that its entries mention. A closed issue gets none. The script checks `--relates` against `linkTypes` only when it writes a link step. A create row that made its issue and then failed a later step (a link) is listed under `createdUnfinished` by `track`, and its entries get the new key all the same. Apply the plan again to post the missing links: the create step is not sent twice. `track` takes the link plan too: it lists the applied rows under `linked` and the other rows under `notApplied`, and writes nothing to the tree for them. `track` calls no Jira. |
+| `scripts/versions.mjs list\|plan` | The steps of `/adf-jira:versions`. Both read Jira, read-only. `list [--project <KEY>]` prints the versions of the project (default: `JIRA_DEFAULT_PROJECT`, else the first allowlisted one) with `id`, `name`, `released`, `archived`, `startDate` and `releaseDate`. A project outside the allowlist is refused. `plan --file <changes.json>` checks the changes and writes a plan of operation `version` under `.adf/jira/versions/`. See [Versions](#versions). |
 | `scripts/core-debt.mjs <args>` | Runs `scripts/debt.mjs` of the core with the same arguments. The core is beside this plugin in a checkout. Otherwise it is the `adf` plugin of this marketplace, found in the install records of Claude Code. |
+
+The plan runner is idempotent. A create step runs only when its row has no `createdKey`, so a rerun creates no second issue. A link step reads `(new)` as the key that the row's create step recorded. Before it posts, it reads the links of the issue. It posts nothing when a link of the same type to the same other issue exists, and it notes that in the row. A `descriptionBlock` step `{ start, end, whole?, text }` rewrites only the part of the description that the script owns. In order: when `whole` matches the whole description, it replaces all of it. Else it replaces the lines from the first line that equals `start` (trimmed) to the next line that `end` matches. A start line with no later end line, or an end line with no start line, skips the row as drifted, with the message to fix the description by hand. Else it appends `text` after a blank line. It sends nothing when the result equals the description, and counts the row as unchanged.
 
 `read-issues.mjs` and `read-comments.mjs` print JSON on stdout when you give no output path. `JIRA_READ_VERBOSE=1` adds the env diagnostics on stderr.
 
-Each skill writes its plans under `.adf/jira/<skill>/` in the main checkout, like the env file and the profile. So the plans of `bulk`, `comment`, `epic`, `sync-debt`, `task` and `worklog` stay apart. `profile.mjs --skill <skill>` reports the directory as `plans.dir`, and reports whether git ignores it as `plans.ignored`. A plan is local and never committed. `apply-plan.mjs` refuses a plan that git does not ignore.
+Each skill writes its plans under `.adf/jira/<skill>/` in the main checkout, like the env file and the profile. So the plans of `bulk`, `comment`, `epic`, `sync-debt`, `task`, `versions` and `worklog` stay apart. `profile.mjs --skill <skill>` reports the directory as `plans.dir`, and reports whether git ignores it as `plans.ignored`. A plan is local and never committed. `apply-plan.mjs` refuses a plan that git does not ignore.
 
 `/adf:init` makes git ignore `.adf/`. In a project set up before it did, add `.adf/jira/` to `.gitignore`. The plans of the tracker role stay in the state directory of the core.
+
+## Versions
+
+`/adf-jira:versions` changes the versions of one project through the same two-phase gate as every other write. The developer's words become a changes file:
+
+```json
+{
+  "version": 1,
+  "project": "PROJ",
+  "changes": [
+    { "create": { "name": "1.3.0", "startDate": "2027-04-17", "releaseDate": "2027-08-17" } },
+    { "rename": { "name": "1.2", "to": "1.2.0" } },
+    { "dates": { "name": "1.2.0", "releaseDate": "2027-04-16" } },
+    { "release": { "name": "1.1", "date": "2026-12-15", "moveUnfixedTo": "1.2.0" } }
+  ]
+}
+```
+
+`versions.mjs plan --file <changes.json>` reads the versions now and checks each change against the versions as the earlier changes leave them, so the example above passes. It refuses, and lists every error at once:
+
+- a project outside the allowlist;
+- a create of a name that exists;
+- a rename, dates change or release of a name that does not exist;
+- a rename to a name that exists, or that any version holds now even when an earlier change frees it (rename to it in a later plan);
+- a release of a released version;
+- a `moveUnfixedTo` that names a missing version, a released one, the released version itself, a version that the same plan creates (create it in an earlier plan first), or a version that another change of the same plan releases (release it in a later plan);
+- a date that is not `YYYY-MM-DD`;
+- a key outside the fields of its change kind (`create` and `dates`: `name`, `startDate`, `releaseDate`; `rename`: `name`, `to`; `release`: `name`, `date`, `moveUnfixedTo`), a change with zero or several kinds, or an unknown top-level key (the file takes `version`, `project`, `changes`).
+
+A row is one version. The changes to one version merge into one row with one `version` step: a rename and a dates change make one update, and a dates change of a version created in the same plan joins its create. The row holds `key` (the name as read now), `project`, `expect: { name, released }` for an update, and a step `{ action: "create", fields }` (`POST /rest/api/2/version`) or `{ action: "update", id, fields }` (`PUT /rest/api/2/version/{id}`). A release sends `released: true`, `releaseDate` and `moveUnfixedIssuesTo`, the `self` URL of the target version.
+
+`apply-plan.mjs` is the gate: it prints the summary and holds a digest, then `--confirm` applies. The allowlist, the digest and the profile age apply as for any plan. Before an update the runner reads the version and skips the row as drifted when its `name` or `released` differs from `expect`. A create whose name exists now is done with a note, and nothing is sent. The skill never deletes, archives or merges a version, and never edits the fix versions of issues. It reads `conventions.md` for the rules about version names and dates, and does not read `local.md`.
 
 ## Boundaries
 

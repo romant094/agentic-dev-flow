@@ -14,6 +14,10 @@ Read `conventions.md` in the profile directory before deciding what a status cha
 which status counts as done and which `resolution` goes with it are team decisions recorded
 there, not defaults to pick.
 
+A relation between two issues is a Jira link, built as `${CLAUDE_PLUGIN_ROOT}/references/links.md`
+says: the type by name, the direction, and the closing resolution from `conventions.md`. A key
+in a comment never replaces a link.
+
 ## Step 0 — preflight
 
 ```bash

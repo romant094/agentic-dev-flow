@@ -14,6 +14,10 @@ of this file and belongs in that plan, not in a second one.
 Read `conventions.md` in the profile directory first: what the team expects a comment to
 carry, and in whose voice, is recorded there.
 
+When a comment states a relation between two issues, add the Jira link as well, as
+`${CLAUDE_PLUGIN_ROOT}/references/links.md` says. The comment may name the key in addition, but
+never instead of the link.
+
 ## Step 0 — preflight
 
 ```bash

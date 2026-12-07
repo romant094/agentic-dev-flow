@@ -11,9 +11,14 @@ This skill does not know how to fill worklogs. It knows how to execute the devel
 of filling them, how to write entries safely, and how to learn a method it has not been
 told yet.
 
-The method lives in `local.md` in the profile directory (`profile.mjs` prints its path), under a
-`## Worklog practice` heading. Read that file in full first. It is the specification for the run; this document is only the
-mechanics and the discipline.
+The method has two layers. Read `conventions.md` in the profile directory in full first
+(`profile.mjs` prints its path): it holds the team rules. Then read `local.md` under a
+`## Worklog practice` heading: it holds the practice of this developer. Read both in full. They
+are the specification for the run; this document is only the mechanics and the discipline.
+
+On a point that both layers cover, `local.md` wins: it may override a team rule for this
+developer. When an override decides an entry, the preview names it once ("local.md overrides
+the team rule on ..."). Where both layers are silent, Step 1 applies.
 
 **The git author comes from `profile.mjs`, not from `local.md`.** When the material is commits,
 select them by the `gitAuthor` that
@@ -32,8 +37,8 @@ a client, another logs measured time. None of that is settled here.
 
 ## Step 1 — if the practice is not recorded, ask
 
-When `local.md` has no `## Worklog practice` section, or the run hits something it does not
-cover, **stop and ask**. Do not choose on the developer's behalf and do not copy another
+When neither layer covers the run (`local.md` has no `## Worklog practice` section, and
+`conventions.md` is silent on the point), **stop and ask**. Do not choose on the developer's behalf and do not copy another
 developer's practice.
 
 Open it plainly: how do they want their worklogs filled? Let them describe it in their own
@@ -62,7 +67,8 @@ A run can proceed with only the first three answered. The others can wait for a 
 
 ## Step 2 — if the practice is recorded, follow it
 
-Do what `local.md` says, in the developer's own terms. Where it is silent, Step 1 applies:
+Do what the two layers say, in the developer's own terms, with `local.md` winning on a point
+both cover. Where both are silent, Step 1 applies:
 ask, record, continue.
 
 Two things to get right while following it:

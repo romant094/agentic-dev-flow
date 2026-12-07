@@ -6,6 +6,27 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A version is the package version in `.claude-plugin/marketplace.json`, and its tag is `v<version>`.
 It lists the changes to the flow and its plugins. A change to the documentation alone is not listed and is not a release.
 
+## [Unreleased]
+
+### Added
+
+- `adf-jira` 0.7.0: the profile records the issue link types and, per issue type, the create-screen fields and the allowed priorities. `/adf-jira:setup` asks for the debt epic, the priority rule at creation and its justification line, the assignee of a new issue, the link type names and the consolidation resolution, and records them in `conventions.md`.
+- `adf-jira` 0.7.0: a default link table, `references/links.md`, for `task`, `epic`, `bulk`, `comment` and `sync-debt`. A relation is always a Jira link, never a key in a comment.
+- `adf-jira` 0.7.0: `/adf-jira:versions` creates, renames, dates and releases project versions, the unresolved issues moved, behind the two-phase plan gate.
+- `adf-jira` 0.7.0: `sync-debt state` reads Jira, read-only: each group's issue, the groups whose issue is closed, unknown or outside the allowlist, the candidates (open children of the debt epic and open bugs no entry holds) and the issue keys the entries name.
+
+### Changed
+
+- `adf-jira` 0.7.0: `task`, `epic` and `sync-debt` set the priority and the assignee at creation by the rules in `conventions.md`. The estimate stays the developer's.
+- `adf-jira` 0.7.0: `sync-debt` groups the debt as much as possible. An entry joins a group or a candidate while its issue is in the initial status, an issue written by hand included. The script owns one block of the description and keeps the rest. A new group carries a priority, a justification line and `Relates` links to the keys its entries name. The debt epic comes from `conventions.md` as `--epic`; `config.debtEpic` stays accepted.
+- `adf-jira` 0.7.0: `worklog` reads `conventions.md` first; `local.md` may override a team rule.
+- `adf-jira` 0.7.0: `apply-plan.mjs` refuses a plan with a link type the profile does not list, or with a missing or not allowed priority on a create row. The summary prints every link as `A <outward text> B`.
+
+### Fixed
+
+- `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
+- `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
+
 ## [0.22.0] — 2026-11-20
 
 ### Added

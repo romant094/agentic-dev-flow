@@ -10,7 +10,11 @@ In a runtime that does not substitute them: `${CLAUDE_PLUGIN_ROOT}` is the direc
 Creates a single issue. For an epic with its children, use `/adf-jira:epic`.
 
 Read `conventions.md` in the profile directory first: which fields the team fills even where
-Jira treats them as optional, and how the work is organized, are recorded there.
+Jira treats them as optional, and how the work is organized, are recorded there. The priority
+rule, the justification line and the assignee of a new issue are recorded there too (Step 2a).
+
+When the new issue relates to another issue, set a real Jira link as
+`${CLAUDE_PLUGIN_ROOT}/references/links.md` says. A key in the description never replaces a link.
 
 ## Step 0 — preflight
 
@@ -58,6 +62,23 @@ needs one.
 **Never invent a value for a required field.** If the developer has not supplied it and it
 cannot be read from the profile, ask.
 
+## Step 2a — priority and assignee, by the team rules
+
+Set both from `conventions.md`:
+
+- **Priority.** Use the priority rule at creation. The value is a name from the `priorities` of
+  the type in `discovered.json`; `apply-plan.mjs` refuses a plan with another value, and a plan
+  with no priority for a type whose create screen takes one. Leave `priority` out when the
+  type's `priorities` in `discovered.json` is empty.
+- **Justification.** When `conventions.md` asks for a justification line, put it in the
+  description.
+- **Assignee.** Use the assignee rule: one of `<JIRA_ASSIGNEE>`, `<JIRA_PM>`, `<JIRA_QA>`, or no
+  `assignee` field.
+- When `conventions.md` records no rule, ask the developer and record the answer there
+  (`/adf-jira:setup` step 4).
+
+The estimate stays the decision of the developer. Never set it from a rule.
+
 ## Step 3 — draft-only mode
 
 When the developer wants the text without creating anything — the wording needs agreeing,
@@ -90,7 +111,8 @@ exist yet.
               "summary": "<the summary>",
               "description": "<the description>",
               "reporter": { "name": "<JIRA_ASSIGNEE>" },
-              "assignee": { "name": "<JIRA_ASSIGNEE>" },
+              "priority": { "name": "<from conventions.md>" },
+              "assignee": { "name": "<JIRA_ASSIGNEE | JIRA_PM | JIRA_QA, as conventions.md says; omit for none>" },
               "parent": { "key": "<parent key — Sub-task only, omit otherwise>" }
             }
           }
@@ -104,8 +126,8 @@ exist yet.
 
 The row above creates a `Task`. For a child of an epic in the sub-task model, set `issuetype`
 to `Sub-task` and keep `parent`; for a standalone issue, drop `parent` entirely — it is
-rejected on a type that is not a sub-task. `<JIRA_ASSIGNEE>` is a placeholder the apply
-process resolves from the env file; never read that file for it.
+rejected on a type that is not a sub-task. The login placeholders (`<JIRA_ASSIGNEE>`, `<JIRA_PM>`,
+`<JIRA_QA>`) are resolved by the apply process from the env file; never read that file for them.
 
 Write it under `plans.dir`. `plans.dir` is `.adf/jira/task/` in the main checkout. When
 `plans.ignored` is false, stop and ask the developer to run `/adf:init`, or to add `.adf/jira/`
@@ -137,6 +159,7 @@ The new issue starts in the workflow's initial status. Moving it on is `/adf-jir
 - Invent a value for a required field, including a bug's reproduction.
 - Hardcode a custom field id instead of reading the field map.
 - Set `parent` to a key it has not confirmed is the intended parent.
+- Set a priority or an assignee that `conventions.md` does not name, or set an estimate on its own.
 - Attach to an epic by a model other than the one `conventions.md` records.
 - Convert an existing issue into a sub-task: REST cannot do it.
 - Create anything in draft-only mode.
