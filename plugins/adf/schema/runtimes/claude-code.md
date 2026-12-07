@@ -5,8 +5,10 @@ How the flow's words map to Claude Code's tools. Read it when a skill sends you 
 ## Dispatch
 
 Dispatch a subagent with the Agent tool. Set `subagent_type` to the `agent` that
-`dispatch.mjs plan` or `dispatch.mjs prompt` prints (`adf:<level>`), and pass the printed
-`prompt` as the prompt. Dispatch every agent of a round in one message. Read each reply from
+`dispatch.mjs plan` or `dispatch.mjs prompt` prints (`adf:<level>`), set `description` to the
+dispatch `name`, unchanged, and pass the printed `prompt` as the prompt. The scripts find the
+agent's transcript by its description: the metrics classify each agent by it, and a refused
+reply reads the agent's last run by it. Dispatch every agent of a round in one message. Read each reply from
 its result, or continue an agent with SendMessage.
 
 ## Asking the developer

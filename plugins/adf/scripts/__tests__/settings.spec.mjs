@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { unknownKeywords } from '../lib/json-schema.mjs'
-import { DEFAULTS, getSetting, INITIAL, isSetMessage, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsSchema, writeSettings } from '../lib/settings.mjs'
+import { DEFAULTS, getSetting, INITIAL, isSetMessage, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
 import { run as cli, UsageError } from '../settings.mjs'
 import { git, host } from './git-host.mjs'
 
@@ -68,6 +68,37 @@ test('setSetting writes one key, checked first, and keeps the others in key orde
   assert.throws(() => setSetting(root, 'nope', 1), /unknown settings key "nope"/)
   assert.deepEqual(getSetting(root, 'worktreeCopies'), ['.env'])
   assert.equal(setSetting(root, 'formatCommand', '').value, null)
+})
+
+test('sharedFiles: an empty list by default, globs inside the project, a path outside refused', () => {
+  const root = tmp()
+  assert.deepEqual(readSettings(tmp()).sharedFiles, [])
+  assert.deepEqual(setSetting(root, 'sharedFiles', ['i18n/locales/*.json']).value, ['i18n/locales/*.json'])
+  assert.throws(() => setSetting(root, 'sharedFiles', ['../x']), /sharedFiles: "\.\.\/x" is not a path inside the project/)
+  assert.throws(() => setSetting(root, 'sharedFiles', ['/abs/x']), /sharedFiles: "\/abs\/x" is not a path inside the project/)
+})
+
+test('a settings file without sharedFiles reads it as []; setting another key does not add it', () => {
+  const root = tmp()
+  put(root, '{"packages":["a"]}')
+  assert.deepEqual(readSettings(root).sharedFiles, [])
+  setSetting(root, 'formatCommand', 'x {files}')
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(root, SETTINGS_FILE), 'utf8'))), ['packages', 'formatCommand'])
+})
+
+test('sharedFiles refuses a leading ./ and a trailing /, which match no file, with the hint to write a glob from the project root', () => {
+  const root = tmp()
+  assert.throws(() => setSetting(root, 'sharedFiles', ['./i18n/locales/*.json']), /\$\.sharedFiles: "\.\/i18n\/locales\/\*\.json" matches no file: write a glob relative to the project root/)
+  assert.throws(() => setSetting(root, 'sharedFiles', ['i18n/locales/']), /\$\.sharedFiles: "i18n\/locales\/" matches no file: write a glob relative to the project root/)
+  assert.equal(existsSync(join(root, SETTINGS_FILE)), false, 'nothing written')
+  assert.deepEqual(settingsErrors({ sharedFiles: ['i18n/locales/*.json', 'i18n/locales/**'] }), [])
+})
+
+test('settingsOf reads a settings text over the defaults and names the given place in an error', () => {
+  assert.deepEqual(settingsOf(null), DEFAULTS)
+  assert.deepEqual(settingsOf('{"sharedFiles":["a/*.json"]}').sharedFiles, ['a/*.json'])
+  assert.throws(() => settingsOf('{ nope', 'develop:adf/settings.json'), /develop:adf\/settings\.json is not valid JSON/)
+  assert.throws(() => settingsOf('{"sharedFiles":"a"}', 'develop:adf/settings.json'), /develop:adf\/settings\.json fails its schema/)
 })
 
 test('renderSettings shows each key, its value and what it means', () => {

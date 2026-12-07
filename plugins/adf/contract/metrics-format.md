@@ -82,7 +82,7 @@ finds none for the changes archived while it was off.
 | `verify` | `verify/` | `verdict`, `checks` (`{ <id>: pass, warn, fail, not-run or ruled }`), `warnings` `{ check, summary }`, `filesOutsidePlan` |
 | `ledger` | `ledger.jsonl` | `counts` per kind, `unresolvedDebt`, `deviations`, `handoffs`, `rulings`, `sessions` |
 | `isolation` | verify, transcripts, git | `filesOutsidePlan` (verify's out-of-plan files), `foreignBranchRecords` (records on another branch inside the change's sessions), `strayWorktrees` (`{ path, branch }` worktrees on the change branch or one of its group branches still present, other than the one the record was built in) |
-| `compliance` | `plan.md`, `attempts.jsonl` | `{ rule, required, performed }`: for `wave-1 fan-out`, the wave-1 group letters the plan requires and those a group dispatch ran for |
+| `compliance` | `plan.md`, `attempts.jsonl`, `ledger.jsonl` | `{ rule, required, performed }`: for `wave-1 fan-out`, the wave-1 group letters that a run had two or more of, not frozen, and those a group dispatch ran for. A run is the first apply or an apply round of the ledger; a round's own row and the groups it froze count only in that round |
 | `maintainability` | git | `insertions`, `deletions`, `perFile` `{ file, insertions, deletions }` (null counts for a binary file), `capabilities` (lines changed under each delta spec capability) |
 
 The apply reviews' severities map onto the review stage's scale: `critical` to `CRITICAL`,

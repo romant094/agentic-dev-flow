@@ -15,11 +15,12 @@ import { initRegistry, readRegistry, validateRegistry, writeRegistry } from '../
 import { assemble, changedTerms, computeVerdict, countsIn, deltaState, pathMatcher, plannedPaths, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from '../lib/verify.mjs'
 import { create } from '../lib/workspace.mjs'
 import { runCovering, writeCommand } from '../lib/suite.mjs'
-import { recordReply } from '../lib/attempts.mjs'
+import { attemptsFile, recordReply } from '../lib/attempts.mjs'
 import { CONTRADICTION, c4Reply, c8Reply, DRIFT, judge, judged as judgedIn } from './verify-replies.mjs'
+import { prompt, response, writeAgents } from './agent-transcripts.mjs'
 import { run as verifyCli } from '../verify.mjs'
 import { run as dispatchCli } from '../dispatch.mjs'
-import { c4Scope, checkVerifyReply, FAIL_KINDS, proseEditsIn, WARN_KINDS } from '../lib/verify-reply.mjs'
+import { c4Scope, checkVerifyReply, FAIL_KINDS, proseEditsIn, recordVerifyReply, WARN_KINDS } from '../lib/verify-reply.mjs'
 import { writeSpecsBase } from '../lib/specs.mjs'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -1309,4 +1310,20 @@ test('codex: prompts carries level and reasoningEffort, and each prompt starts w
   const result = verifyCli(['prompts', '--change', CHANGE, '--root', root], { env: {}, runtime: 'codex' })
   assert.deepEqual(result.dispatches.map((d) => [d.check, d.agent, d.level, d.reasoningEffort]), [['c4', undefined, 'architecture', 'high'], ['c8', undefined, 'integration', 'medium']])
   assert.match(result.dispatches[1].prompt, /^You are a subagent of an ADF change workflow, dispatched at its \*\*integration\*\*/)
+})
+
+test('a missing verify reply file records prose from the verify agent\'s transcript', () => {
+  const { root } = host()
+  runChecks(root, { change: CHANGE, env: { CLAUDE_CODE_SESSION_ID: 's1' } })
+  const records = [
+    prompt('2026-10-01T10:00:00.000Z', 'Run check c4.'),
+    response('m1', '2026-10-01T10:00:10.000Z'),
+    response('m2', '2026-10-01T10:00:20.000Z'),
+    response('m3', '2026-10-01T10:00:30.000Z', { text: 'The verdict is pass.', stopReason: 'end_turn' })
+  ]
+  const projectsDir = writeAgents({ repoPath: root, agents: [{ id: 'v1', description: 'verify c4', agentType: 'adf:architecture', records }] })
+  const out = recordVerifyReply(root, CHANGE, { name: 'verify c4', file: join(root, 'none.json'), transcripts: { env: { CLAUDE_CODE_SESSION_ID: 'S1' }, projectsDir } })
+  assert.deepEqual([out.valid, out.next], [false, 'retry'])
+  const last = readFileSync(attemptsFile(root, CHANGE), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1)
+  assert.deepEqual([last.prose.turns, last.prose.maxTurns, last.prose.atCeiling], [3, 300, false])
 })

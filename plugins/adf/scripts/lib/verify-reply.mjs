@@ -41,7 +41,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { attemptsFile, readLog, recordReply, runSince, standing } from './attempts.mjs'
+import { attemptsFile, missingReply, readLog, recordReply, runSince, standing } from './attempts.mjs'
 import { changeDir } from './changes.mjs'
 import { DispatchError, parseName, VERIFY_CHECKS } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
@@ -405,7 +405,8 @@ const rel = (root, path) => relative(root, path).split('\\').join('/')
 // joined in their order: `<verify>/c8.diff` from the CONFIRMED items of c8, `<verify>/c4.diff` from
 // the doc-drift findings of c4, removed when there is none. `result.diff` is that file relative to
 // <root>, or null. Returns recordReply's result with `result` and `section`.
-export function recordVerifyReply(rootArg, change, { name, file, resume = true, now = new Date().toISOString() }) {
+// A missing reply file keeps `prose`, read through `transcripts` (lib/attempts.mjs missingReply).
+export function recordVerifyReply(rootArg, change, { name, file, resume = true, now = new Date().toISOString(), transcripts = {} }) {
   const root = resolve(rootArg)
   const parts = parseName(name)
   if (parts?.role !== 'verify' || !Object.hasOwn(VERIFY_CHECKS, parts.check)) throw new DispatchError(`"${name}" is not a verify dispatch name`)
@@ -415,14 +416,14 @@ export function recordVerifyReply(rootArg, change, { name, file, resume = true, 
   const stopped = standing(readLog(attemptsFile(root, change)), name, { since }).next === 'stop'
   if (stopped) return recordReply(root, change, { name, file: path, since, now })
   const text = readOr(path)
-  const checked = text === null ? { valid: false, errors: [`no reply file ${path}: a reply that is prose and no file is a refusal`], result: null } : checkVerifyReply(check, text, () => verifyContext(root, change, check))
+  const checked = text === null ? { valid: false, result: null, ...missingReply(path, { name, repoPath: root, ...transcripts }) } : checkVerifyReply(check, text, () => verifyContext(root, change, check))
   const result = checked.valid ? checked.result : undefined
   const dir = verifyDir(root, change)
   const diff = join(dir, check === 'c8' ? C8_DIFF : C4_DIFF)
   const patched = !checked.valid ? [] : check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED') : checked.reply.findings.filter((f) => f.patch !== undefined)
   const patches = patched.map((item) => patchText(item.patch))
   if (checked.valid) result.diff = patches.length ? rel(root, diff) : null
-  const recorded = recordReply(root, change, { name, file: path, errors: checked.errors, result, resume, since, now })
+  const recorded = recordReply(root, change, { name, file: path, errors: checked.errors, result, prose: checked.prose, resume, since, now })
   if (!checked.valid) return recorded
   mkdirSync(dir, { recursive: true })
   if (patches.length) writeFileSync(diff, patches.join(''))
