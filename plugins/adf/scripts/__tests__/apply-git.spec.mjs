@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setBranches } from '../lib/branches.mjs'
@@ -196,58 +196,116 @@ test('the guard passes a dispatch that wrote only in its target, and names any o
   assert.throws(() => snapshot(change, { change: 'add-x', targets: [] }), /dispatch targets/)
 })
 
-// #27, #43: a move the round could not cause is reported as foreign, not as a change.
-test('the guard reports a commit in another change\'s worktree and a fast-forward of the main checkout as foreign', () => {
-  const { root, change } = host()
+// Another change, add-b, in its own worktree with its records directory, and a worktree of no
+// change, fix-y.
+function neighbours(root) {
   const other = create(root, { change: 'add-b', branch: 'feat/add-b', base: 'integration' }).root
   mkdirSync(join(other, 'adf/changes/add-b'), { recursive: true })
   commitIn(other, 'adf/changes/add-b/tasks.md', '- [ ] 1.1 b\n')
   const records = join(other, '.superpowers', 'sdd', 'add-b')
   mkdirSync(records, { recursive: true })
-  writeFileSync(join(records, 'ledger.jsonl'), '{"id":"session-1","kind":"session"}\n')
   const stray = create(root, { change: 'fix-y', branch: 'fix/fix-y', base: 'integration' }).root
-  const round = () => snapshot(change, { change: 'add-x', targets: [change] })
-  const otherOf = (result) => result.foreign.find((f) => f.root === other)
-  // (b) The other change's session commits, and its reply naming the commit is recorded; a pull
-  // fast-forwards develop in the main checkout.
+  return { other, records, stray }
+}
+
+const byRoot = (rows) => [...rows].sort((a, b) => a[0].localeCompare(b[0]))
+
+// #27, #43, #67: a move the round could not cause is reported as foreign, not as a change.
+test('the guard reports a move in another change\'s worktree or a worktree of no change as foreign when it touches no path of the round', () => {
+  const { root, change } = host()
+  const { other, stray } = neighbours(root)
+  const round = () => snapshot(change, { change: 'add-x', targets: [change], paths: ['src/a.ts'] })
+  const reasonOf = (result, dir) => result.foreign.find((f) => f.root === dir)?.reason
+  // A commit in another change's worktree, an untracked file in a worktree of no change, and a
+  // pull that fast-forwards develop in the main checkout.
   round()
-  const sha = commitIn(other, 'b.txt', 'b\n')
-  writeFileSync(join(records, 'attempts.jsonl'), `${JSON.stringify({ event: 'valid', name: 'T1 impl', result: { commits: [{ sha }] } })}\n`)
+  commitIn(other, 'b.txt', 'b\n')
+  writeFileSync(join(stray, 'wip.txt'), 'w\n')
   git(root, 'merge', '-q', '--ff-only', 'feat/add-b')
-  const named = compare(change, { change: 'add-x' })
-  assert.deepEqual([named.ok, named.changed], [true, []])
-  assert.deepEqual(named.foreign.map((f) => f.root).sort(), [other, root].sort())
-  assert.match(otherOf(named).reason, /add-b's own records name every new commit/)
-  assert.match(named.foreign.find((f) => f.root === root).reason, /fast-forward of develop/)
-  // (b) A commit its records do not name, while its records advanced: its session was at work.
+  const first = compare(change, { change: 'add-x' })
+  assert.deepEqual([first.ok, first.changed], [true, []])
+  assert.match(reasonOf(first, other), /a move in the worktree of another change \(add-b\) that touches no path of the round/)
+  assert.match(reasonOf(first, stray), /a move in a worktree of no change that touches no path of the round/)
+  assert.match(reasonOf(first, root), /fast-forward of develop/)
+  // A rewind and an uncommitted file in another change's worktree, a branch switch in a worktree
+  // of no change.
   round()
-  commitIn(other, 'c.txt', 'c\n')
-  writeFileSync(join(records, 'ledger.jsonl'), '{"id":"session-1","kind":"session"}\n{"id":"debt-1","kind":"debt"}\n')
-  const advanced = compare(change, { change: 'add-x' })
-  assert.equal(advanced.ok, true)
-  assert.match(otherOf(advanced).reason, /add-b's own records advanced/)
-  // (a) A commit the other change's records neither name nor follow: our dispatch made it.
-  round()
-  commitIn(other, 'd.txt', 'd\n')
-  const ours = compare(change, { change: 'add-x' })
-  assert.deepEqual([ours.ok, ours.changed.map((c) => c.root), ours.foreign], [false, [other], []])
-  // (c) An uncommitted edit there is never foreign, whatever its records do.
-  round()
+  git(other, 'reset', '-q', '--hard', 'HEAD~1')
   writeFileSync(join(other, 'wip.txt'), 'w\n')
-  writeFileSync(join(records, 'ledger.jsonl'), '{"id":"session-2","kind":"session"}\n')
-  const edit = compare(change, { change: 'add-x' })
-  assert.deepEqual([edit.ok, edit.changed.map((c) => c.root)], [false, [other]])
-  rmSync(join(other, 'wip.txt'))
-  // A commit in the main checkout, a commit in a worktree of no change, and a branch switch in
-  // another change's worktree are not foreign: the round may have made them.
+  git(stray, 'checkout', '-q', '-b', 'fix/elsewhere')
+  const second = compare(change, { change: 'add-x' })
+  assert.equal(second.ok, true)
+  assert.deepEqual(second.foreign.map((f) => f.root).sort(), [other, stray].sort())
+  // A commit in the main checkout still fails: the round may have made it.
   round()
   commitIn(root, 'm.txt', 'm\n')
-  commitIn(stray, 's.txt', 's\n')
-  git(other, 'checkout', '-q', '-b', 'feat/elsewhere')
+  const third = compare(change, { change: 'add-x' })
+  assert.deepEqual([third.ok, third.changed.map((c) => c.root)], [false, [root]])
+})
+
+test('a move in another worktree on a path of the round fails, and the report names the paths it touched', () => {
+  const { root, change } = host()
+  const { other, records, stray } = neighbours(root)
+  for (const dir of [other, stray]) mkdirSync(join(dir, 'src', 'lib'), { recursive: true })
+  const round = () => snapshot(change, { change: 'add-x', targets: [change], paths: ['src/a.ts', 'src/lib/'] })
+  const touched = (result) => byRoot(result.changed.map((c) => [c.root, c.touched]))
+  // A commit of a file of the round, and a new file in a directory of the round.
+  round()
+  commitIn(other, 'src/a.ts', 'a\n')
+  writeFileSync(join(stray, 'src/lib/x.ts'), 'x\n')
   const caught = compare(change, { change: 'add-x' })
   assert.equal(caught.ok, false)
-  assert.deepEqual(caught.changed.map((c) => c.root).sort(), [other, root, stray].sort())
+  assert.deepEqual(touched(caught), byRoot([[other, ['src/a.ts']], [stray, ['src/lib/x.ts']]]))
   assert.deepEqual(caught.foreign, [])
+  // A rename of a file of the round touches it.
+  round()
+  git(other, 'mv', 'src/a.ts', 'src/c.ts')
+  assert.deepEqual(touched(compare(change, { change: 'add-x' })), [[other, ['src/a.ts']]])
+  git(other, 'mv', 'src/c.ts', 'src/a.ts')
+  // Commits that the other change's own records name are foreign, even on a file of the round.
+  round()
+  const sha = commitIn(other, 'src/a.ts', 'b\n')
+  writeFileSync(join(records, 'attempts.jsonl'), `${JSON.stringify({ event: 'valid', name: 'T1 impl', result: { commits: [{ sha }] } })}\n`)
+  const named = compare(change, { change: 'add-x' })
+  assert.equal(named.ok, true)
+  assert.match(named.foreign.find((f) => f.root === other).reason, /add-b's own records name every new commit/)
+  // An uncommitted edit of a file of the round fails.
+  round()
+  writeFileSync(join(other, 'src/a.ts'), 'c\n')
+  assert.deepEqual(touched(compare(change, { change: 'add-x' })), [[other, ['src/a.ts']]])
+  // A committed rename touches the file it renamed.
+  git(other, 'checkout', '--', 'src/a.ts')
+  round()
+  git(other, 'mv', 'src/a.ts', 'src/d.ts')
+  git(other, 'commit', '-q', '-m', 'rename')
+  assert.deepEqual(touched(compare(change, { change: 'add-x' })), [[other, ['src/a.ts']]])
+})
+
+test('a removed worktree that is not this change\'s is foreign; a snapshot with no paths or no branch fails every move', () => {
+  const { root, change } = host()
+  const { stray } = neighbours(root)
+  const round = () => snapshot(change, { change: 'add-x', targets: [change], paths: ['src/a.ts'] })
+  round()
+  git(root, 'worktree', 'remove', '--force', stray)
+  const gone = compare(change, { change: 'add-x' })
+  assert.equal(gone.ok, true)
+  assert.match(gone.foreign.find((f) => f.root === stray).reason, /a worktree of no change is gone/)
+  // A snapshot an earlier version wrote: no paths, or no branch for a checkout.
+  const loose = create(root, { change: 'fix-z', branch: 'fix/fix-z', base: 'integration' }).root
+  const file = join(change, '.superpowers/sdd/add-x/guard.json')
+  const rewrite = (edit) => {
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    edit(saved)
+    writeFileSync(file, JSON.stringify(saved))
+  }
+  round()
+  rewrite((saved) => delete saved.paths)
+  commitIn(loose, 'z1.txt', 'z\n')
+  assert.deepEqual(compare(change, { change: 'add-x' }).changed.map((c) => c.root), [loose])
+  round()
+  rewrite((saved) => delete saved.watched[loose].branch)
+  commitIn(loose, 'z2.txt', 'z\n')
+  assert.deepEqual(compare(change, { change: 'add-x' }).changed.map((c) => c.root), [loose])
 })
 
 test('a worktree with no readable change is listed as unresolved, never dropped', () => {
@@ -355,6 +413,7 @@ test('a dirty base check is never force-removed', () => {
 test('guard.mjs snapshot computes its targets from the round\'s dispatch names', async () => {
   const { host: planHost } = await import('./git-host.mjs')
   const { run } = await import('../guard.mjs')
+  const { roundPaths } = await import('../lib/guard.mjs')
   const task = (n) => [`### Task ${n}: t${n}`, '', `> Implements \`tasks.md\` 1.${n}.`, '', '**Files:**', `- Modify: \`src/t${n}.ts\``, '', '**Level:** integration', ''].join('\n')
   const graph = '## Execution Graph\n\n| Group | Tasks | Files | Wave |\n|---|---|---|---|\n| A | 1 | x | 1 |\n| B | 2 | x | 1 |\n\n---\n'
   const { root, change } = planHost({ 'plan.md': `# Plan\n\n${graph}\n${task(1)}\n${task(2)}` })
@@ -364,6 +423,10 @@ test('guard.mjs snapshot computes its targets from the round\'s dispatch names',
   assert.deepEqual(snap.dispatches, ['T1 impl', 'T2 review', 'investigate auth'])
   assert.deepEqual(snap.targets.map((t) => realpathSync(t)), [a.root, b.root, change].map((t) => realpathSync(t)))
   assert.deepEqual(snap.watched, [root])
+  assert.deepEqual(snap.paths, ['src/t1.ts', 'src/t2.ts'])
+  assert.deepEqual(roundPaths(change, 'add-x', ['T1 fix r1']), ['src/t1.ts'])
+  assert.deepEqual(roundPaths(change, 'add-x', ['merge-review B']), ['src/t2.ts'])
+  assert.deepEqual(roundPaths(change, 'add-x', ['final-review']), ['src/t1.ts', 'src/t2.ts'])
   writeFileSync(join(root, 'stray.txt'), 'x\n')
   const after = run(['compare', '--change', 'add-x', '--root', change])
   assert.deepEqual([after.ok, after.dispatches, after.changed.map((c) => c.root)], [false, ['T1 impl', 'T2 review', 'investigate auth'], [root]])

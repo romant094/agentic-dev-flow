@@ -747,6 +747,14 @@ export function schedule(planText, { state, ticked = () => false, cap = DEFAULT_
 
 // ---------------------------------------------------------------- added during apply
 
+// The tasks whose **Files:** bound a dispatch, from the parts of its name: its task, its group's
+// tasks in the Execution Graph ([] for an unknown group), or every task of the plan.
+export function dispatchTasks(planText, parts) {
+  if (parts.task !== undefined) return [parts.task]
+  if (parts.group !== undefined) return parseGraph(planText)?.groups.find((g) => g.letter === parts.group)?.tasks ?? []
+  return parsePlan(planText).tasks.map((t) => t.number)
+}
+
 // The paths each task's Files block names, as verify reads them.
 export function taskMatchers(tasks) {
   return tasks.map((t) => ({ number: t.number, covers: plannedPaths(t.text).paths.map(pathMatcher) }))

@@ -125,13 +125,16 @@ dispatch of the round has returned, and before acting on any reply:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/guard.mjs" compare --change <change> --root <root>
 ```
 
-`ok` false means a dispatch wrote outside its worktree, into the main checkout, a sibling's
-worktree or another change's: STOP apply and show `changed`. `foreign` lists the moves the round
-could not cause, each with its `reason`: commits in the worktree of another active change that
-its own records name, or made while its records advanced, and a fast-forward of a protected
-branch in the main checkout. An uncommitted edit in another change's worktree always stops. They do not stop the round and need no deviation; name them in the report. Three times an implementer wrote
-where it was not sent, and nothing noticed but a refused merge and a crashed server. One
-snapshot is open at a time, so no orchestrator write (a tick, a merge) happens inside a round.
+`ok` false means a dispatch may have written outside its worktree: into the main checkout, a
+sibling's worktree, or a file of the round in another worktree. STOP apply and show `changed`;
+an entry with `touched` names the files of the round that the move touched. `foreign` lists the
+other moves, each with its `reason`: a move in the worktree of another change or of no change
+that touches no file of the round (a commit, an uncommitted edit, a branch switch, a rewind, a
+removed worktree), commits there that the other change's own records name, and a fast-forward of
+a protected branch in the main checkout. They do not stop the round and need no deviation; name
+them in the report. Three times an implementer wrote where it was not sent, and nothing noticed
+but a refused merge and a crashed server. One snapshot is open at a time, so no orchestrator
+write (a tick, a merge) happens inside a round.
 
 <!-- part: dispatch | before the first dispatch: the dispatch commands, fix loops, replies and their results, rulings over the Superpowers defaults, test-first, ticking a task -->
 **Every dispatch comes from `dispatch.mjs`.**

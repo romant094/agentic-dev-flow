@@ -6,15 +6,17 @@
 //                      [--root <change worktree>]
 //       before a round: every dispatch of the round by its fixed-form name (the `name` of
 //       dispatch.mjs prompt); the targets are their worktrees, computed as dispatch.mjs places
-//       them. Records every other checkout of the repository:
-//       { dispatches, targets, watched }
+//       them, and the paths are the Files entries of the tasks the dispatches name. Records every
+//       other checkout of the repository: { dispatches, targets, paths, watched }
 //   guard.mjs compare --change <name> [--root <change worktree>]
-//       after it: every recorded checkout must be unchanged: { ok, dispatches, targets, changed,
-//       foreign }; a move the round could not cause (commits in another active change's
-//       worktree that its own records name or made while they advanced, a fast-forward of a
-//       protected branch in the main checkout) is in `foreign`, with its `reason`, and does not
-//       make `ok` false
-import { compare, snapshot, targetsOf } from './lib/guard.mjs'
+//       after it: { ok, dispatches, targets, changed, foreign }. A move in the main checkout or
+//       in a worktree of this change is in `changed` and makes `ok` false, except a fast-forward
+//       of a protected branch in the main checkout. A move in any other worktree (a commit, an
+//       uncommitted edit, a branch switch, a rewind, its removal) is in `foreign`, with its
+//       `reason`, and does not make `ok` false; a move that touches a path of the round is in
+//       `changed` instead, with those paths as `touched`. Commits that the other change's own
+//       records name touch no path.
+import { compare, roundPaths, snapshot, targetsOf } from './lib/guard.mjs'
 import { isMain } from './lib/main.mjs'
 
 const USAGE = 'usage: guard.mjs snapshot --change <name> --dispatch "<name>" [--dispatch "<name>" ...] [--root <dir>] | guard.mjs compare --change <name> [--root <dir>]'
@@ -37,7 +39,7 @@ export function run(argv) {
   if (!change || args.length !== 1) throw new Error(USAGE)
   if (command === 'snapshot') {
     const targets = targetsOf(root, change, names)
-    return snapshot(root, { change, dispatches: names, targets: [...new Set(targets.map((t) => t.worktree))] })
+    return snapshot(root, { change, dispatches: names, targets: [...new Set(targets.map((t) => t.worktree))], paths: roundPaths(root, change, names) })
   }
   if (command === 'compare' && names.length === 0) return compare(root, { change })
   throw new Error(USAGE)
