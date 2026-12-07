@@ -2,8 +2,9 @@
 // The deterministic steps of /adf-jira:sync-debt (lib/sync-debt.mjs), one JSON result each on
 // stdout; exit 1 on a refusal or a result with ok false, exit 2 on a usage error. The debt tree
 // is read and written only through the core's debt CLI (core-debt.mjs), in the current
-// checkout; plans go to .adf/jira/sync-debt/ in the main checkout. `state` reads Jira, read-only;
-// apply-plan.mjs applies the plans, on the developer's yes.
+// checkout; plans go to .adf/jira/sync-debt/ in the main checkout. `state`, `check-groups` and
+// `plan` read Jira, read-only; `track` stays offline. apply-plan.mjs applies the plans, on the
+// developer's yes.
 //
 //   sync-debt.mjs state [--epic <KEY>]
 //       { ok, root, epic, initial, order, groups: [{ key, entries: [entry], issue: { status,
@@ -20,14 +21,24 @@
 //       priority the create screen of --type takes (--type is required when the grouping
 //       creates a group), an optional one-line justification and relates keys that exist in the
 //       allowlist. Reads each tree group's issue and the other keys the grouping names. { ok, errors, join, create, wait }
-//   sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link]
-//       the plans: a create row per new group, an edit row per existing group; --type and
-//       --attach are required when a new group is filed. { ok, plans: { create, edit }, rows,
-//       waiting, preview }
+//   sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link
+//                 --assignee <JIRA_PM>|<JIRA_ASSIGNEE>|<JIRA_QA>|none] [--epic <KEY>]
+//                 [--relates <link type>]
+//       the plans, after the same Jira read as check-groups: a create row per new group (with
+//       its priority, the assignee, the justification line and a link to each key of its relates
+//       and mentions), an edit row per group whose issue is in the initial status (joined
+//       candidates included; one descriptionBlock step), and a link row per open existing group
+//       whose entries mention keys. Each mentioned key is read once; a key Jira does not know
+//       gets no link and one preview line. --type, --attach and --assignee are required when a
+//       new group is filed; --relates (default Relates) is checked against the profile's link
+//       types when a link step is built. { ok, plans: { create, edit, link }, rows, waiting,
+//       preview }
 //   sync-debt.mjs track --plan <plan.json> [--plan <plan.json>]
 //       after apply: each applied row's key into its entries (core `track`), then the core's
-//       check. { ok, tracked, waiting, untouched, notApplied, created, updated, unchanged,
-//       errors, check }
+//       check. A create row that made its issue and failed a later step tracks its entries to
+//       that key and is listed in createdUnfinished. A link plan's rows are reported (linked,
+//       notApplied) and write nothing. { ok, tracked, waiting, untouched, notApplied,
+//       createdUnfinished, created, updated, unchanged, linked, errors, check }
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,12 +58,12 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const USAGE = `usage:
   sync-debt.mjs state [--epic <KEY>]
   sync-debt.mjs check-groups --file <grouping.json> [--type <issue type>] [--epic <KEY>]
-  sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link]
+  sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link --assignee <JIRA_PM>|<JIRA_ASSIGNEE>|<JIRA_QA>|none] [--epic <KEY>] [--relates <link type>]
   sync-debt.mjs track --plan <plan.json> [--plan <plan.json>]`
 
 export class UsageError extends Error {}
 
-const TAKES = { state: ['epic'], 'check-groups': ['file', 'type', 'epic'], plan: ['file', 'type', 'attach'], track: ['plan'] }
+const TAKES = { state: ['epic'], 'check-groups': ['file', 'type', 'epic'], plan: ['file', 'type', 'attach', 'epic', 'assignee', 'relates'], track: ['plan'] }
 const REQUIRED = { 'check-groups': ['file'], plan: ['file'], track: ['plan'] }
 
 function parse(argv) {
@@ -154,12 +165,22 @@ async function readGroups(client, tree, { initial, allowlist }) {
   return { ...read, held: new Set(tree.groups.map((g) => g.key)) }
 }
 
+// The keys the entry titles name (mentionsOf: allowlisted keys only) that no tree group answers
+// for, sorted.
+export function mentionKeys(mentions, tree) {
+  const groups = new Set(tree.groups.map((g) => g.key))
+  return [...new Set(Object.values(mentions.entries).flat())].filter((k) => !groups.has(k)).sort()
+}
+
 // Everything checkGrouping needs from Jira, read the one way `check-groups` and `plan` share: each
-// tree group's issue (inside the allowlist) and the other keys the grouping names. Returns
-// { state, ctx }: state is the tree with groups[].issue (and missing, foreign), ctx is checkGrouping's.
-export async function readGroupingContext(client, { tree, grouping, epic, facts, allowlist, initial, type }) {
+// tree group's issue (inside the allowlist) and the other keys the grouping names. With `mentions`
+// (plan), the mention keys too, so a link is planned only to a key Jira knows. Each key is read
+// once. Returns { state, ctx }: state is the tree with groups[].issue (and missing, foreign), ctx
+// is checkGrouping's.
+export async function readGroupingContext(client, { tree, grouping, epic, facts, allowlist, initial, type, mentions }) {
   const { groups, missing, foreign, held } = await readGroups(client, tree, { initial, allowlist })
-  const named = await readNamed(client, namedKeys(grouping, tree), { epic, facts, held, initial, allowlist })
+  const keys = [...new Set([...namedKeys(grouping, tree), ...(mentions === undefined ? [] : mentionKeys(mentions, tree))])]
+  const named = await readNamed(client, keys, { epic, facts, held, initial, allowlist })
   const project = epic !== null && epic !== undefined ? projectOf(epic) : facts.project?.key
   return { state: { ...tree, groups, missing, foreign }, ctx: { named, allowlist, facts, type, project, initial } }
 }
@@ -229,17 +250,37 @@ export async function main(argv, deps = {}) {
 
   if (command === 'plan') {
     const grouping = readJson(cwd, values.file)
+    const epic = debtEpic(values, config)
     const facts = readDiscovered(projectDir, config.profileDir)
     if (facts === null) throw new PlanRefusal('no discovered.json; run /adf-jira:setup first')
     if (isStale(facts, now(), MAX_AGE_DAYS)) throw new PlanRefusal(`discovered.json is more than ${MAX_AGE_DAYS} days old; run /adf-jira:setup to refresh it`)
     const template = loadDebtTemplate({ root: cwd, pluginRoot, debtTemplate: config.debtTemplate })
-    const built = buildPlans({ state: treeState(cwd, core), grouping, config, facts, template, type: values.type, attach: values.attach })
+    const tree = treeState(cwd, core)
+    const client = new JiraClient(env, deps.fetch ?? globalThis.fetch)
+    const allowlist = env.allowedProjects
+    const mentions = mentionsOf(tree, allowlist)
+    const { state, ctx } = await readGroupingContext(client, { tree, grouping, epic, facts, allowlist, initial: config.statuses.initial, type: values.type, mentions })
+    const built = buildPlans({
+      state,
+      grouping,
+      config,
+      facts,
+      template,
+      type: values.type,
+      attach: values.attach,
+      epic,
+      assignee: values.assignee,
+      relates: values.relates,
+      ctx,
+      mentions
+    })
     const save = (plan) => (plan ? savePlan(projectDir, 'sync-debt', plan, now(), ignored) : null)
-    const plans = { create: save(built.create), edit: save(built.edit) }
+    const plans = { create: save(built.create), edit: save(built.edit), link: save(built.link) }
+    const count = (plan) => plan?.rows.length ?? 0
     return {
       ok: true,
       plans,
-      rows: { create: built.create?.rows.length ?? 0, edit: built.edit?.rows.length ?? 0 },
+      rows: { create: count(built.create), edit: count(built.edit), link: count(built.link) },
       waiting: built.waiting,
       preview: built.preview,
       next: 'render each plan with apply-plan.mjs <plan>, show it, and apply it with --confirm on the developer\'s yes; then sync-debt.mjs track --plan <plan> for each'

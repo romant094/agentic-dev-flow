@@ -58,6 +58,23 @@ export function fakeJira({ token = 'token-value', account = 'dev.login', issues 
       const page = found.slice(body.startAt ?? 0, (body.startAt ?? 0) + body.maxResults)
       return json({ startAt: body.startAt ?? 0, maxResults: body.maxResults, total: found.length, issues: page.map((key) => ({ key, fields: view(key).fields })) })
     }
+    // A create takes the next number of its project and starts in Opened, with no links.
+    if (method === 'POST' && pathname === '/rest/api/2/issue') {
+      const project = body.fields.project.key
+      const numbers = Object.keys(store).filter((k) => k.startsWith(`${project}-`)).map((k) => Number(k.slice(project.length + 1)))
+      const key = `${project}-${Math.max(0, ...numbers) + 1}`
+      store[key] = { fields: { description: '', issuelinks: [], ...structuredClone(body.fields), status: 'Opened' } }
+      return json({ id: String(Object.keys(store).length), key, self: `https://jira.example.com/rest/api/2/issue/${key}` }, 201)
+    }
+    // A link is stored on both issues, as Jira shows it: the other issue on its side of the link.
+    if (method === 'POST' && pathname === '/rest/api/2/issueLink') {
+      const inward = body.inwardIssue.key
+      const outward = body.outwardIssue.key
+      if (!store[inward] || !store[outward]) return json({ errorMessages: ['Issue Does Not Exist'] }, 404)
+      store[inward].fields.issuelinks = [...(store[inward].fields.issuelinks ?? []), { type: { name: body.type.name }, outwardIssue: { key: outward } }]
+      store[outward].fields.issuelinks = [...(store[outward].fields.issuelinks ?? []), { type: { name: body.type.name }, inwardIssue: { key: inward } }]
+      return new Response(null, { status: 201 })
+    }
     const m = /^\/rest\/api\/2\/issue\/([A-Z][A-Z0-9]*-\d+)(?:\/(comment|transitions))?$/.exec(pathname)
     if (!m) throw new Error(`fake Jira: unexpected ${method} ${pathname}`)
     const [, key, sub] = m
