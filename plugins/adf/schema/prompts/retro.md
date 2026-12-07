@@ -13,7 +13,10 @@ needs it to be understood.
 Each change's `refusals` lists the replies refused because the agent wrote prose and no reply
 file: the turns of its last run, its turn ceiling, whether it reached it, the stop reason and the
 last lines of its text. An agent at its ceiling ran out of turns; one below it skipped the write.
-A finding may quote the text; it is filed only on the developer's yes.
+An entry with `none` in place of these fields holds no run, and `none` says why: the script
+could not read the agent's transcript, or the refusal was logged before the flow kept the run.
+Such an entry counts as a refusal and never as one at the ceiling. A finding may quote the
+text; it is filed only on the developer's yes.
 
 `sharedFiles` lists the files many changes edit. Each change's `fixLinks` names, for each fix
 counted against it, the change's files the fix touched; `sharedOnly`, the fixes that shared only

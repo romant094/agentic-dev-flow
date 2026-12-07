@@ -24,9 +24,12 @@
 // lib/attempts.mjs missingReply): the agent of the dispatch name in the current session, the
 // newest when a retry made two; its turns since its dispatch prompt or resume message, its last
 // stop reason, and the tail of its last text (`lastRun`). Not found is `{ none: reason }`.
+//
+// `scrubber` takes the machine paths out of a text that is committed: the metrics' reasons and
+// the attempts log that archive copies (lib/archive.mjs metricsStep).
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 
 export const RUNTIME = 'claude-code'
 // The vendor's pricing page, served as Markdown: the default of the registry's
@@ -556,4 +559,19 @@ export function refusedRun({ name, sessionId, repoPath, commonDir = null, projec
   }
   if (newest === null) return { none: `no agent "${name}" in session ${sessionId}` }
   return { agentId: newest.agentId, agentType: newest.agentType, ...lastRun(newest.records) }
+}
+
+// ---------------------------------------------------------------- machine paths
+
+// Machine paths out of a text that is committed (a metrics reason, the archived attempts log):
+// each of `roots` (the change's checkout, the main checkout) becomes `.`, the transcript
+// directory `~/<path>` when it is in the home, else `<projects>`, and the home `~`. The longest
+// path is replaced first, so a worktree inside the main checkout, or a checkout inside the home,
+// is replaced whole. An empty path and a filesystem root replace nothing.
+export function scrubber({ roots = [], projectsDir = null, home = homedir() } = {}) {
+  const projects = projectsDir && home && projectsDir.startsWith(`${home}${sep}`) ? `~${projectsDir.slice(home.length)}` : '<projects>'
+  const pairs = [...roots.map((root) => [root, '.']), [projectsDir, projects], [home, '~']]
+    .filter(([path]) => typeof path === 'string' && path !== '' && dirname(path) !== path)
+    .sort(([a], [b]) => b.length - a.length)
+  return (text) => pairs.reduce((out, [path, to]) => out.split(path).join(to), String(text))
 }

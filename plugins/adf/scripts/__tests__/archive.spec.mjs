@@ -7,13 +7,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { run, UsageError } from '../archive.mjs'
 import { run as ingestRun } from '../ingest.mjs'
 import { ago, deltaScenarios, handEditedProse, hurtSignals, statePath, STEPS, unnamedKeys, unplaced } from '../lib/archive.mjs'
-import { recordDispatch } from '../lib/attempts.mjs'
+import { missingReplyError, recordDispatch } from '../lib/attempts.mjs'
 import { entryFromPage } from '../lib/prices.mjs'
 import { encodeKeys } from '../lib/transcripts.mjs'
 import { setBranches } from '../lib/branches.mjs'
@@ -302,8 +302,38 @@ test('a price fetch is no step failure: none and stale are recorded, a changed t
   assert.deepEqual(commit.detail.files, ['.adf/prices/2026-10-19.json', `${TARGET}/metrics.json`])
 })
 
+// A synthetic log whose refusals name the change worktree, the main checkout, the transcript
+// directory and the home directory, as a real reader's error and an agent's tail do.
+test('the archived attempts copy holds no machine path: the checkouts become ., the transcript directory <projects>, the home ~', () => {
+  const h = archiveHost()
+  const deps = measured(h)
+  const home = homedir()
+  const reply = `${h.wt}/.superpowers/sdd/add-x/replies/T1 impl.json`
+  const tail = `I edited ${h.wt}/src/a.ts and ${h.root}/src/b.ts; notes in ${home}/notes.txt`
+  const log = join(h.wt, '.superpowers', 'sdd', 'add-x', 'attempts.jsonl')
+  const events = [
+    { name: 'T1 impl', at: '2026-10-19T08:00:00.000Z', event: 'dispatch' },
+    { name: 'T1 impl', at: '2026-10-19T08:01:00.000Z', event: 'invalid', file: reply, errors: [missingReplyError(reply)], mode: 'resume', next: 'retry', prose: { none: `ENOTDIR: not a directory, scandir '${deps.projectsDir}/key'` } },
+    { name: 'T1 impl', at: '2026-10-19T08:02:00.000Z', event: 'invalid', file: reply, errors: [missingReplyError(reply)], mode: null, next: 'stop', prose: { turns: 3, maxTurns: 120, atCeiling: false, stopReason: 'end_turn', tail, truncated: false } }
+  ]
+  put(h.wt, { '.superpowers/sdd/add-x/attempts.jsonl': `${events.map((e) => JSON.stringify(e)).join('\n')}\n` })
+  for (const step of METRICS) assert.equal(call(h, [step], deps).ok, true, step)
+  const metrics = call(h, ['metrics'], deps)
+  assert.equal(metrics.detail.attempts, `${TARGET}/attempts.jsonl`)
+  const copy = readFileSync(join(h.wt, TARGET, 'attempts.jsonl'), 'utf8')
+  for (const path of [h.wt, h.root, deps.projectsDir, home]) assert.ok(!copy.includes(path), `the copy names ${path}`)
+  const [dispatched, first, second] = copy.trim().split('\n').map((l) => JSON.parse(l))
+  assert.deepEqual(dispatched, events[0])
+  assert.equal(first.file, './.superpowers/sdd/add-x/replies/T1 impl.json')
+  assert.deepEqual(first.errors, [missingReplyError('./.superpowers/sdd/add-x/replies/T1 impl.json')])
+  assert.equal(first.prose.none, "ENOTDIR: not a directory, scandir '<projects>/key'")
+  assert.equal(second.prose.tail, 'I edited ./src/a.ts and ./src/b.ts; notes in ~/notes.txt')
+  assert.deepEqual({ ...second.prose, tail: null }, { ...events[2].prose, tail: null })
+  assert.ok(readFileSync(log, 'utf8').includes(h.wt), 'the live log keeps its paths: only the committed copy is scrubbed')
+})
+
 // The registry's metrics switch off: no record, no price fetch, and the report says so.
-const NO_FETCH = { ...NONE, fetchPrices: () => assert.fail('metrics off: the price page is not fetched') }
+const NO_FETCH ={ ...NONE, fetchPrices: () => assert.fail('metrics off: the price page is not fetched') }
 
 test('metrics off: the metrics step is skipped with no record and no price fetch, commit-metrics commits the ledger copy alone, and the report says so', () => {
   const h = archiveHost({ metrics: false })

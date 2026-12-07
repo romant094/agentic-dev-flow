@@ -171,6 +171,10 @@ export function recordReplyAt(logFile, { name, file, errors = [], result, prose,
 // The one error of a reply with no reply file, for every caller that refuses it.
 export const missingReplyError = (path) => `no reply file ${path}: a reply that is prose and no file is a refusal`
 
+// Whether `error` is that error, for any path: the text is the one every version wrote, so it
+// also matches a refusal logged before `prose` existed, and the copy archive scrubs.
+export const isMissingReplyError = (error) => typeof error === 'string' && /^no reply file .+: a reply that is prose and no file is a refusal$/s.test(error)
+
 // A reply with no reply file at `path`, from the agent dispatched as `name` for the checkout
 // `repoPath`: `{ errors: [missingReplyError], prose }`. `prose` is the agent's last run
 // (lib/transcripts.mjs refusedRun) with the turn ceiling of its level, `maxTurns` (from the agent

@@ -54,13 +54,14 @@
 //   commit-memory `docs(memory): ingest what <name> taught`: only the paths the ingest and the
 //                 placement wrote.
 //   metrics       lib/metrics.mjs buildRecord after the ingest is committed, so the ingest is
-//                 measured: metrics.json and a copy of attempts.jsonl in the archived directory,
-//                 and the price table updated (lib/prices.mjs) from the registry's
-//                 metrics.pricesUrl; a failed price fetch is the detail's `stale` or `none`, never
-//                 the step's failure. No transcripts is `degraded`, the record written and the gap
-//                 named; a record that fails its schema is `failed`, nothing written. A re-run
-//                 writes the same files; once commit-metrics is done it changes nothing, since a
-//                 new record would measure its own commit. With the registry's metrics switch
+//                 measured: metrics.json and a copy of attempts.jsonl with no machine path
+//                 (scrubbedLog) in the archived directory, and the price table updated
+//                 (lib/prices.mjs) from the registry's metrics.pricesUrl; a failed price fetch
+//                 is the detail's `stale` or `none`, never the step's failure. No transcripts
+//                 is `degraded`, the record written and the gap named; a record that fails its
+//                 schema is `failed`, nothing written. A re-run writes the same files; once
+//                 commit-metrics is done it changes nothing, since a new record would measure
+//                 its own commit. With the registry's metrics switch
 //                 off (metrics.enabled false) the step is `skipped`, nothing written and no
 //                 price page fetched, and the report says so.
 //   commit-metrics `chore(metrics): record <name>`: only the paths metrics wrote and the ledger,
@@ -107,7 +108,7 @@ import { checkResolutions, checkSpecsBase, mergePreview, writeMerge } from './sp
 import { writeConflictTexts } from './spec-merge.mjs'
 import { buildLinks, linksInput } from './mr-links.mjs'
 import { checkQuickSummary, schemaOf } from './schema.mjs'
-import { defaultProjectsDir } from './transcripts.mjs'
+import { defaultProjectsDir, scrubber } from './transcripts.mjs'
 import { fetchRef, LINT_DUE, sinceLastRetro } from './window.mjs'
 import { remove as removeWorktree } from './workspace.mjs'
 import { handOver } from './active.mjs'
@@ -684,6 +685,24 @@ export function commitMemoryStep(ctx) {
 const posix = (path) => path.split(sep).join('/')
 const METRICS_OFF = 'metrics are off in the registry (metrics.enabled false): no record written, no price fetched'
 
+// The attempts log as archive commits it: every string of every event scrubbed of machine paths
+// (lib/transcripts.mjs scrubber), so a refusal's `file`, `errors` and `prose` (a reader's error,
+// an agent's tail) name no host path. A line that is not JSON is scrubbed as text.
+function scrubbedLog(text, scrub) {
+  const each = (v) => (typeof v === 'string' ? scrub(v) : Array.isArray(v) ? v.map(each) : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, each(x)])) : v)
+  return text
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return line
+      try {
+        return JSON.stringify(each(JSON.parse(line)))
+      } catch {
+        return scrub(line)
+      }
+    })
+    .join('\n')
+}
+
 export function metricsStep(ctx) {
   return runStep(ctx, 'metrics', (state) => {
     const { root, change } = ctx
@@ -706,7 +725,8 @@ export function metricsStep(ctx) {
     let attempts = null
     if (existsSync(attemptsFile(root, change))) {
       attempts = `${target}/attempts.jsonl`
-      copyFileSync(attemptsFile(root, change), join(root, attempts))
+      const scrub = scrubber({ roots: [root, ctx.main], projectsDir: resolve(ctx.projectsDir) })
+      writeFileSync(join(root, attempts), scrubbedLog(readFileSync(attemptsFile(root, change), 'utf8'), scrub))
     }
     const url = pricesUrl(root)
     const prices = { url, ...addEntry(root, ctx.fetchPrices(url, ctx.now)) }

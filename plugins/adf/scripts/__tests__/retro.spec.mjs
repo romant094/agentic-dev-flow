@@ -191,6 +191,27 @@ test("the input lists each change's refusals with their prose and counts them; a
   assert.ok(!('changes.two.refusals.prose' in inp.values) && !('changes.two.refusals.atCeiling' in inp.values))
 })
 
+test('a refusal for no reply file logged before the prose field counts in refusals.prose, never in atCeiling; atCeiling counts only a measured true', () => {
+  // The error as adf 0.22.0 wrote it, with no `prose`; then one at its ceiling not reached, and a
+  // refusal of a reply that has a file, which is no prose refusal.
+  const old = 'no reply file ./.superpowers/sdd/one/replies/T1 impl.json: a reply that is prose and no file is a refusal'
+  const below = { turns: 7, maxTurns: 120, atCeiling: false, stopReason: 'end_turn', tail: 'done', truncated: false }
+  const inp = inputWith({
+    'attempts.jsonl': jsonl([
+      { name: 'T1 impl', at: '2026-10-01T10:00:00Z', event: 'invalid', file: 'r.json', errors: [old], mode: 'resume', next: 'retry' },
+      { name: 'T1 impl', at: '2026-10-01T10:05:00Z', event: 'invalid', file: 'r.json', errors: [old], mode: null, next: 'stop', prose: below },
+      { name: 'T2 impl', at: '2026-10-01T10:10:00Z', event: 'invalid', file: 'r.json', errors: ['$.role: required'], mode: 'resume', next: 'retry' }
+    ])
+  })
+  const [one] = inp.changes
+  assert.deepEqual(one.refusals, [
+    { name: 'T1 impl', at: '2026-10-01T10:00:00Z', none: 'not recorded: the refusal predates the prose field' },
+    { name: 'T1 impl', at: '2026-10-01T10:05:00Z', ...below }
+  ])
+  assert.equal(inp.values['changes.one.refusals.prose'], 2)
+  assert.equal(inp.values['changes.one.refusals.atCeiling'], 0)
+})
+
 test('the input carries each change, its signals and every citable key with its value', () => {
   const { input: inp } = fixture()
   assert.deepEqual(

@@ -33,8 +33,11 @@
 //   changes.<name>.verify.checks.<id> (a verdict), changes.<name>.verify.warnings
 //   changes.<name>.ledger.deviations, changes.<name>.ledger.rulings
 //
-// A change's `refusals` holds one entry per refused reply that kept the agent's prose, `{ name, at,
-// ...prose }` (lib/attempts.mjs), in log order; with no attempts log it is `{ none }`.
+// A change's `refusals` holds one entry per reply refused for no reply file, `{ name, at,
+// ...prose }` (lib/attempts.mjs), in log order; with no attempts log it is `{ none }`. An entry's
+// own `none` holds no run: the reader's reason, or PROSE_NOT_RECORDED for a refusal logged
+// before the field. `refusals.prose` counts every entry, `refusals.atCeiling` only a measured
+// `atCeiling: true`.
 //
 // A change's `fixLinks` and `sharedOnly` are its sidecar's (lib/window.mjs mergeFigures): each
 // fix counted against it and each fix that shared only a file of `sharedFiles` with it, as
@@ -43,7 +46,9 @@
 // A value that was not measured has no key: no data is never cited as a figure.
 //
 // The signals, computed per change from its record and its archived attempts.jsonl, ledger.jsonl
-// and review.md (a file that is absent or does not parse is named in the signal's detail):
+// and review.md. An absent or unparsable ledger.jsonl, an absent review.md, or a review.md with
+// no Round column is named in prematureDone's `gaps`; an absent or unparsable ledger.jsonl is
+// named in lateCaught's `ledger`, once its gate passes:
 //   lateCaught     the review stage's findings, the failed (or ruled) verify checks and each fix
 //                  task of an apply round (the archived ledger.jsonl), when every task's last
 //                  accepted review or re-review passed: `clean`, or `rule`, its findings sent to
@@ -56,7 +61,7 @@
 //   reDerivation   not counted: a record carries no file reads per dispatch
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { missingReply, parseEvents, readLog, recordDispatchAt, recordReplyAt, standing } from './attempts.mjs'
+import { isMissingReplyError, missingReply, parseEvents, readLog, recordDispatchAt, recordReplyAt, standing } from './attempts.mjs'
 import { LEDGER_FILE } from './changes.mjs'
 import { dispatchName, parseName, retroDir } from './dispatch.mjs'
 import { installedPath } from './installed.mjs'
@@ -75,6 +80,7 @@ export const REVIEW_FILE = 'review.md'
 export const NONE = 'none'
 export const STATS = ['n', 'mean', 'median', 'perTask', 'perKloc', 'iqr', 'cv']
 export const RE_DERIVATION_REASON = 'not counted: a metrics record carries no file reads per dispatch'
+export const PROSE_NOT_RECORDED = 'not recorded: the refusal predates the prose field'
 export const retroAttemptsFile = (root, id) => join(retroDir(root, id), ATTEMPTS_FILE)
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v)
@@ -227,10 +233,17 @@ function ledgerOf(text) {
 // The archived review record's findings rows (`checkRecord`); `{ none }` when the blob is absent.
 const reviewOf = (text) => (text == null ? absent(REVIEW_FILE) : checkRecord(text).dispositions)
 
-// The refused replies that kept prose, `[{ name, at, ...prose }]`; `{ none }` with no log.
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+// The replies refused for no reply file, `[{ name, at, ...prose }]` in log order; `{ none }` with
+// no log. A refusal is an `invalid` event whose first error is lib/attempts.mjs missingReplyError
+// or that carries an object `prose`. One logged before the field existed carries no prose: its
+// entry is `{ name, at, none: PROSE_NOT_RECORDED }`, so it counts, never as at the ceiling.
 function refusalsOf(events) {
   if (events === null) return { none: `no ${ATTEMPTS_FILE} in the archive directory` }
-  return events.filter((e) => e.event === 'invalid' && e.prose).map((e) => ({ name: e.name, at: e.at, ...e.prose }))
+  return events
+    .filter((e) => e.event === 'invalid' && (isObject(e.prose) || isMissingReplyError(Array.isArray(e.errors) ? e.errors[0] : undefined)))
+    .map((e) => ({ name: e.name, at: e.at, ...(isObject(e.prose) ? e.prose : { none: PROSE_NOT_RECORDED }) }))
 }
 
 // One change of the input, and the keys it adds to `values`. `ledger` and `review` are what the
@@ -295,7 +308,8 @@ export function cyclesOf(changes) {
 }
 
 // The retro agent's input.json from a sidecar. `root` is a checkout holding the sidecar's ref,
-// whose tree gives each change's record and attempts log; `home` the runtime's home.
+// whose tree gives each change's record, attempts log, ledger and review.md; `home` the runtime's
+// home.
 export function input(sidecar, { root, home = defaultHome() } = {}) {
   const values = {}
   const put = (key, value) => {
