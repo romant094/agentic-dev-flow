@@ -6,6 +6,7 @@
 - plugins/adf-jira/skills/sync-debt/**
 - plugins/adf-jira/skills/task/**
 - plugins/adf-jira/skills/worklog/**
+- plugins/adf-jira/references/**
 - plugins/adf-jira/scripts/*.mjs
 - plugins/adf-jira/scripts/lib/*.mjs
 - plugins/adf-jira/adf-extension.json
@@ -238,8 +239,16 @@ The plugin refuses a template without the three sections, with an unknown placeh
 | `/adf-jira:comment` | Writes a comment, or rewrites one by id, on one issue or on a selection. |
 | `/adf-jira:epic` | An epic with its children and estimates, and the rollup read from the sum fields of Jira. |
 | `/adf-jira:task` | One issue with the fields that its type requires, drafted or created. |
-| `/adf-jira:worklog` | Fills worklogs by the own practice of the developer, kept in `local.md`. |
+| `/adf-jira:worklog` | Fills worklogs by the own practice of the developer, kept in `local.md`. It reads `conventions.md` first, then `local.md`. On a point both cover, `local.md` wins, and the preview names the override once. |
 | `/adf-jira:sync-debt` | Mirrors the debt tree of the core into the debt epic (recorded in `conventions.md`, passed as `--epic`), in one direction. It makes one issue for each group of related entries, with the priority, the assignee and the justification line of the team rules, and links it to the issues its entries name. The agent decides only the grouping. It writes each key back with `debt.mjs track` of the core. |
+
+## Links, priority and assignee
+
+`plugins/adf-jira/references/links.md` holds the default link table. `task`, `epic`, `bulk`, `comment` and `sync-debt` read it. A blocking issue gets a `Blocks` link. A duplicate gets a `Duplicate` link. An issue covered by another, or a follow-up on the same topic, gets a `Relates` link. A child of an epic takes `parent` only. A relation is always a Jira link: a key in a comment never replaces it. Each name maps to a type in the `linkTypes` of `discovered.json`; when no type has that name, the skill asks and records the mapping in `conventions.md`. The consolidation resolution comes from `conventions.md`. `inwardIssue` is the issue the sentence starts with, and the plan summary prints `A <outward text> B`. The skill reads the first non-symmetric link on an instance back once to confirm the direction.
+
+`task` and `epic` set the priority and the assignee of a new issue by the rules in `conventions.md`, and add the justification line to the description when the team asks for one. The priority is a name from the `priorities` of the type in `discovered.json`. The estimate stays the decision of the developer. When `conventions.md` records no rule, the skill asks and records the answer.
+
+`/adf-jira:setup` asks for these rules in step 4: the debt epic, the priority rule and the justification line, the assignee of a new issue, the link type mapping, and the consolidation resolution. The profile layers have an order: `conventions.md` comes first, and `local.md` may override a team rule for one developer. Only `worklog` reads `local.md`.
 
 ## Scripts
 

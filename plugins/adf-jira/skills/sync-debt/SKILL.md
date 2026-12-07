@@ -52,6 +52,8 @@ gives to the scripts:
 | The priority rule at creation, and the justification line | `priority` and `justification` of each new group (Step 2) |
 | The Jira link type of "same topic" | `--relates <link type>` to `plan`, when it is not `Relates` |
 
+The link types and their direction follow `${CLAUDE_PLUGIN_ROOT}/references/links.md`.
+
 When `conventions.md` records no rule for one of these, ask the developer and record the answer
 there. `config.debtEpic` is kept for compatibility only: `--epic` wins, and two different keys
 are refused with both named.

@@ -23,6 +23,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/profile.mjs"
 | Team agreements | `<profileDir>/conventions.md` | yes | interview |
 | Personal preferences | `<profileDir>/local.md` | no, gitignored | an existing one imported, else interview |
 
+The order of the layers: `conventions.md` comes first. `local.md` may override a team rule for
+this developer. Today only `/adf-jira:worklog` reads `local.md`; the other skills read
+`conventions.md` only.
+
 The layers are separate because they go stale for different reasons: an admin editing a
 workflow invalidates the facts but not the agreements, and a team changing its process
 does the opposite.
@@ -110,6 +114,17 @@ Ask about:
    is named as such, with the type. Without
    `initial`, a partial issue keeps its status at hand-off and `/adf-jira:sync-debt` refuses to
    plan an edit.
+
+6. **Debt epic.** The key of the epic that `/adf-jira:sync-debt` mirrors the debt into.
+7. **Priority at creation.** The priority rule at creation, and whether the description of a new
+   issue carries a justification line. Take the allowed values from the `priorities` of the
+   type in `discovered.json`.
+8. **Assignee of a new issue.** One of `<JIRA_ASSIGNEE>`, `<JIRA_PM>`, `<JIRA_QA>`, or none.
+9. **Link type mapping.** The table in `${CLAUDE_PLUGIN_ROOT}/references/links.md` names
+   `Blocks`, `Duplicate` and `Relates`. Ask only for the names that differ from the `linkTypes`
+   of `discovered.json`, and record the mapping.
+10. **Consolidation resolution.** The `resolution` that closes an issue consolidated into
+    another, for a duplicate as well. Take the allowed values from `discovered.json`.
 
 Write the answers to `conventions.md` as prose with a short table for the field and status
 decisions. Never overwrite an existing answer without showing it and asking.
