@@ -273,3 +273,76 @@ The developer was not available. Every call below is the designer's.
    globs differ from the previous sidecar's). `npm test` green.
 4. The `CHANGELOG.md` entries under `## [Unreleased]`: `Added` for `sharedFiles`, `Fixed` for the
    three defects. The `## Result` section of this record. `npm test` green.
+
+## Result
+
+Built on the branch `fix/32-retro-signals`. Nothing is released.
+
+### What each defect became
+
+- **#72, a refused prose reply.** The refusal for a missing reply file keeps `prose`: the turns of
+  the agent's last run, its turn ceiling, `atCeiling`, the stop reason and the tail of its text,
+  read from the agent's own transcript. The retrospective's input lists the refusals of each
+  change and counts them in `refusals.prose` and `refusals.atCeiling`. A refusal logged before the
+  field counts too, as `none: "not recorded: the refusal predates the prose field"`, and never at
+  the ceiling. The copy of the log that archive commits names no machine path. Commits `8855d1b`,
+  `1f67686`, `ffe8fa3`.
+- **#71, the signals.** `lateCaught` adds one entry for each fix task of an apply round.
+  `prematureDone` adds an apply round whose `FAIL` repeats a check of the round before, and a
+  review round that finds the file of a fixed finding again. Both read the archived `ledger.jsonl`;
+  `prematureDone` also reads `review.md`. Commit `feb2a93`.
+- **#74, a shared file.** The settings key `sharedFiles` keeps a shared file out of the fix link
+  of `fixesAfter`; the diff size still counts it. The sidecar lists `sharedOnly` and `fixLinks`.
+  The settings refuse a glob with a leading `./` or a trailing `/`, which matches no file. Commits
+  `71b72b2`, `5f4bca2`.
+- **From the final review, the wave-1 fan-out.** `compliance` counts each run on its own: the
+  first apply, then each apply round with the row it added and the groups it froze. A change with
+  an apply round no longer shows a missed fan-out. `liveWave1` is the one rule of "wave 1 and not
+  frozen", for the schedule, the dispatch and the metrics. This closes two deferrals of
+  iteration 29. Commit `9bf5fe0`.
+
+### What a project sets after the next release
+
+Record the files that many changes edit, such as locale files:
+`settings.mjs set --key sharedFiles --value '["i18n/locales/*.json"]' --commit`. Without the key,
+nothing changes.
+
+### Checks run
+
+`npm test` runs the unit tests, `check-lessons`, `check-release` and `check-guide`. All pass, with
+the 5 expected skips, after each step and after the final fix wave. The diff against `main` holds no
+host path and no usage project name.
+
+### Decided during the build
+
+The plan's rulings that changed the design's text:
+
+- Ruling 1: a run starts after the agent's last user record with text and no tool result that is
+  neither a meta record nor a compaction summary. A loaded skill does not restart the count.
+- Ruling 4: `lib/dispatch.mjs` `agentTexts` gives the agent files to `maxTurnsFromAgents`, since
+  `lib/attempts.mjs` cannot import `lib/metrics.mjs` without a cycle.
+- Ruling 6: the signals of a change with no attempts log stay `{ value: null, reason }`.
+- Ruling 13: the retro input carries `sharedFiles` and each change's `fixLinks` and `sharedOnly`,
+  with no new `values` key, so the agent can propose the key.
+
+Rulings of the final review:
+
+- R1: archive writes the copy of `attempts.jsonl` through one scrubber, `lib/transcripts.mjs`
+  `scrubber`, which the metrics share. The change worktree and the main checkout become `.`, the
+  home directory `~`, and a transcript directory outside the home `<projects>`, the longest path
+  first. Every string of every event is scrubbed, so `file`, `errors`, `prose.none` and
+  `prose.tail` hold no machine path. The live log keeps the paths.
+- `compliance` gives no value when `ledger.jsonl` does not parse: the runs are not known.
+- A correction of the design: the review stage (`review.mjs response` and `fix`), `spec-merge`
+  (`specs.mjs resolution`) and `ingest` (`archive.mjs ingest`) do not write the missing-reply
+  error. On a missing file they throw and record no refusal. The three callers in this record are
+  all the sources of the #72 error, so the fix covers each one.
+
+Deferred:
+
+- `retro-run` `replyStep` has no test seam for the transcript reader. `missingReply` calls
+  `detectRuntime` without `scriptPath`, and runs `gitCommonDir` before the cheap checks (cost
+  only).
+- `applyTasks` in `lib/retro.mjs` repeats the `list` decoding of `lib/ledger.mjs`. No test covers
+  an empty Where cell or a `review.md` that only says it has no findings.
+- The reorder test of `sharedFiles` has no repeated glob.

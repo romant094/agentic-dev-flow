@@ -3,6 +3,10 @@
 - plugins/adf/scripts/metrics.mjs
 - plugins/adf/scripts/lib/prices.mjs
 - plugins/adf/scripts/lib/registry.mjs
+- plugins/adf/scripts/lib/retro.mjs
+- plugins/adf/scripts/lib/window.mjs
+- plugins/adf/scripts/lib/attempts.mjs
+- plugins/adf/scripts/lib/transcripts.mjs
 -->
 
 # Metrics
@@ -81,7 +85,7 @@ The core fetches the rates from a pricing page. The registry key `metrics.prices
 
 `/adf:retro` reads the metrics records of the changes in its window. It reports the quick changes as their own group. A script computes every number of the report. The agent that reasons over the numbers writes none of them: each figure it cites is a key that the script computed. The `window` step shows how many of the changes have a metrics record. Each change lists its refused prose replies, and two keys count them: `changes.<name>.refusals.prose` and `changes.<name>.refusals.atCeiling`.
 
-Two signals of each change point the agent to defects. `lateCaught` counts what a later stage caught after every task review passed: the review stage's findings, the failed verify checks and each fix task of an apply round. `prematureDone` counts work claimed done too early: a `DONE` reply that its task review sent back, an apply round whose verify `FAIL` repeats a check of the round before, and a review round that finds the file of a fixed finding again. A script computes both from the metrics record and three files of the archived change: `attempts.jsonl`, `ledger.jsonl` and `review.md`. With no `attempts.jsonl`, neither signal has a value. When `ledger.jsonl` or `review.md` is absent or does not parse, the signal names the file as a gap and counts the other sources.
+Two signals of each change point the agent to defects. `lateCaught` counts what a later stage caught after every task review passed: the review stage's findings, the failed verify checks and each fix task of an apply round. `prematureDone` counts work claimed done too early: a `DONE` reply that its task review sent back, an apply round whose verify `FAIL` repeats a check of the round before, and a review round that finds the file of a fixed finding again. A script computes both from the metrics record and three files of the archived change: `attempts.jsonl`, `ledger.jsonl` and `review.md`. With no `attempts.jsonl`, neither signal has a value. `prematureDone` names a gap in its `gaps`: an absent or unparsable `ledger.jsonl`, an absent `review.md`, or a `review.md` with no Round column. `lateCaught` names an absent or unparsable `ledger.jsonl` in its `ledger`, after its gate passes. Each signal counts the other sources.
 
 A fix commit after a merge counts against the change when it touches a file the change touched. The excluded files never link. A file of `sharedFiles` does not link either, but it still counts in the diff size. A change that touched only such files gets no fix. The sidecar lists the fixes it did not count in `sharedOnly`, and each counted fix's files in `fixLinks`. When the key differs from the previous window's, the two fix metrics are not compared. `/adf:init` writes an empty list. A project records its files with `settings.mjs set --key sharedFiles --value '["i18n/locales/*.json"]' --commit`.
 
