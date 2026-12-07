@@ -1,6 +1,6 @@
-// The API facts of one project, read from the live instance: the issue types and their required
-// fields, the field map, the workflow graph sampled per issue type and status, and the account's
-// permissions. The graph is the account's own projection of the scheme, which is why the file is
+// The API facts of one project, read from the live instance: the issue types with their required
+// fields, create-screen fields and allowed priorities, the issue link types, the field map, the
+// workflow graph sampled per issue type and status, and the account's permissions. The graph is the account's own projection of the scheme, which is why the file is
 // personal.
 //
 // A transition the API marks unavailable (`isAvailable: false`, a condition the account fails)
@@ -123,8 +123,13 @@ export async function discover(client, projectKey, now) {
     id: it.id,
     name: it.name,
     subtask: it.subtask,
-    requiredFields: Object.keys(it.fields).filter((k) => it.fields[k]?.required === true)
+    requiredFields: Object.keys(it.fields).filter((k) => it.fields[k]?.required === true),
+    fields: Object.keys(it.fields),
+    priorities: (it.fields.priority?.allowedValues ?? []).map((v) => v.name)
   }))
+
+  const linkTypeReply = await client.get('/rest/api/2/issueLinkType')
+  const linkTypes = linkTypeReply.issueLinkTypes.map((l) => ({ id: l.id, name: l.name, inward: l.inward, outward: l.outward }))
 
   const fields = await client.get('/rest/api/2/field')
   const fieldMap = {}
@@ -149,6 +154,7 @@ export async function discover(client, projectKey, now) {
     },
     project: { key: project.key, name: project.name, lead: project.lead?.displayName },
     issueTypes,
+    linkTypes,
     fieldMap,
     workflow: mergeGraphs(Object.values(workflowByType).map((t) => t.workflow)),
     workflowByType,

@@ -159,7 +159,8 @@ function discoveryFetch() {
     calls.push(pathname)
     if (pathname === '/rest/api/2/serverInfo') return json({ baseUrl: 'https://jira.example.com', version: '9.12.0', deploymentType: 'Server' })
     if (pathname === '/rest/api/2/project/PROJ') return json({ key: 'PROJ', name: 'Example' })
-    if (pathname === '/rest/api/2/issue/createmeta') return json({ projects: [{ issuetypes: [{ id: '1', name: 'Task', subtask: false, fields: { summary: { required: true } } }] }] })
+    if (pathname === '/rest/api/2/issue/createmeta') return json({ projects: [{ issuetypes: [{ id: '1', name: 'Task', subtask: false, fields: { summary: { required: true }, priority: { allowedValues: [{ name: 'Major' }, { name: 'Minor' }] } } }] }] })
+    if (pathname === '/rest/api/2/issueLinkType') return json({ issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks', self: 'x' }, { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to', self: 'x' }] })
     if (pathname === '/rest/api/2/field') return json([{ id: 'customfield_1', name: 'Reproduce steps', custom: true }])
     if (pathname === '/rest/api/2/project/PROJ/statuses') return json([{ name: 'Task', statuses: [{ name: 'Opened' }] }])
     if (pathname === '/rest/api/2/search') return json({ startAt: 0, total: 1, issues: [{ key: 'PROJ-1', fields: {} }] })
@@ -188,6 +189,13 @@ describe('discover.mjs', () => {
     assert.deepEqual(facts.fieldMap, { 'Reproduce steps': 'customfield_1' })
     assert.ok(lines.out.some((l) => /JIRA_PAT\s+project\s+11 chars/.test(l)))
     assert.ok(!lines.out.join('\n').includes('token-value'))
+  })
+
+  it('discover.mjs prints the link types and whether each type takes a priority', async () => {
+    const { lines, deps: d } = deps(host(), { fetch: discoveryFetch().fetch, ignored: () => true })
+    assert.equal(await discover(['PROJ'], d), 0)
+    assert.ok(lines.out.some((l) => /Link types: Blocks \(blocks \/ is blocked by\), Relates/.test(l)))
+    assert.ok(lines.out.some((l) => /Task: priority on the create screen \(Major, Minor\)/.test(l)))
   })
 
   it('prints each issue type\'s statuses and transitions, conditional ones marked, for setup to recommend from', async () => {
