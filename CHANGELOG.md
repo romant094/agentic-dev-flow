@@ -25,6 +25,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 ### Fixed
 
 - The review stage accepts a fix commit that changes a variant test of the finding's file, such as `Name.variant.spec.tsx` for `Name.tsx`.
+- A group with no commits counts as merged. Its branch gets one empty commit, `chore(adf): group <n> of <change> has no commits`, so the merge commit has two parents. A rerun of `group-merge` repairs a merge commit with one parent that an earlier version made.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
 

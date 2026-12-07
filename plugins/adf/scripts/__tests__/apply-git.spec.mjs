@@ -111,6 +111,38 @@ test('a group with no commit of its own merges as an empty merge commit and coun
   assert.throws(() => mergeGroup(change, { change: 'add-x', group: 3 }), /without a merge commit/)
 })
 
+test('a group with no commits whose tip is HEAD gets an empty commit first, so its merge has two parents and counts as merged', () => {
+  const { change } = host()
+  const bench = addGroup(change, { change: 'add-x', group: 1 })
+  const before = git(change, 'rev-parse', 'HEAD')
+  const tree = git(change, 'rev-parse', 'HEAD^{tree}')
+  const merged = mergeGroup(change, { change: 'add-x', group: 1 })
+  assert.deepEqual([merged.merged, merged.empty, merged.already], [true, true, false])
+  assert.equal(git(change, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').length, 3)
+  assert.equal(git(change, 'log', '-1', '--format=%s', 'HEAD^2'), 'chore(adf): group 1 of add-x has no commits')
+  assert.equal(git(change, 'rev-parse', 'HEAD^2^'), before)
+  assert.equal(git(change, 'rev-parse', 'feat/add-x--group-1'), git(change, 'rev-parse', 'HEAD^2'))
+  assert.equal(git(change, 'rev-parse', 'HEAD^{tree}'), tree)
+  assert.equal(groupState(change, 'add-x')(1).merged, true)
+  assert.equal(git(bench.root, 'status', '--porcelain'), '')
+  const again = mergeGroup(change, { change: 'add-x', group: 1 })
+  assert.deepEqual([again.already, again.empty, again.mergeCommit], [true, true, merged.mergeCommit])
+  assert.equal(removeGroup(change, { change: 'add-x', group: 1 }).removed, bench.root)
+})
+
+test('a one-parent merge commit an earlier version made heals on a rerun of group-merge', () => {
+  const { change } = host()
+  addGroup(change, { change: 'add-x', group: 1 })
+  const tip = git(change, 'rev-parse', 'HEAD')
+  const x = git(change, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', 'HEAD', '-m', "Merge branch 'feat/add-x--group-1' into feat/add-x")
+  git(change, 'merge', '-q', '--ff-only', x)
+  assert.equal(groupState(change, 'add-x')(1).merged, false)
+  const merged = mergeGroup(change, { change: 'add-x', group: 1 })
+  assert.deepEqual([merged.merged, merged.empty], [true, true])
+  assert.deepEqual(git(change, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1), [x, tip])
+  assert.equal(groupState(change, 'add-x')(1).merged, true)
+})
+
 test('a conflicting merge lists the files and stays in progress for the resolver', () => {
   const { change } = host()
   const one = addGroup(change, { change: 'add-x', group: 1 })
