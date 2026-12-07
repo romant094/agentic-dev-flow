@@ -1,7 +1,7 @@
 // lib/plan-symbols-repo.mjs: the plan symbol check bound to a repository on disk, which the
 // plan-symbols CLI and preflight share (a library imports libraries only).
 import { strict as assert } from 'node:assert'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runPlanSymbols, USAGE } from '../lib/plan-symbols-repo.mjs'
@@ -64,4 +64,38 @@ test('a merged foreign branch and an untracked file are not at the fork point; a
   const none = await runPlanSymbols(['add-x', '--root', change])
   assert.equal(none.code, 2)
   assert.match(none.result.error, /no "base" branch/)
+})
+
+// #75 review: git grep names the files that hold a symbol, so a symbol the change made passes.
+test('a Consumes symbol the change made passes; one only an uncommitted edit holds is refused, with the fork point named; a base with no branch has no fork point', async () => {
+  const plan = [
+    '# Plan',
+    '',
+    '### Task 1: x\n\n> Implements `tasks.md` 1.1.\n\n**Files:**\n- Create: `src/x.ts`\n',
+    '### Task 2: y\n\n> Implements `tasks.md` 1.2.\n\n**Files:**\n- Test: `.claude/adf-extensions.json`\n\n**Interfaces:**\n- Consumes: `helperFn`; `foreignFn`.\n'
+  ].join('\n')
+  // The default task list ticks 1.1: Task 1 is done.
+  const { change, dir } = host({ 'plan.md': plan })
+  commitIn(change, 'src/x.ts', 'export const helperFn = 1\n')
+  // A tracked file of the base, edited and not committed: no task made it, and it is not in fork..HEAD.
+  writeFileSync(join(change, '.gitignore'), `${readFileSync(join(change, '.gitignore'), 'utf8')}# foreignFn\n`)
+  const fork = git(change, 'merge-base', 'develop', 'HEAD')
+  for (const phase of ['propose', 'apply']) {
+    const r = await runPlanSymbols(['add-x', '--root', change, '--phase', phase])
+    assert.equal(r.code, 1, phase)
+    assert.deepEqual(
+      r.result.findings.map((f) => [f.task, f.kind, f.symbol]),
+      [[2, 'not-at-base', 'foreignFn']],
+      phase
+    )
+    assert.equal(
+      r.result.findings[0].message,
+      `Consumes foreignFn — found in the worktree but not at the fork point of the change's base (develop at ${fork.slice(0, 12)})`
+    )
+  }
+
+  writeFileSync(join(dir, '.adf.json'), '{"base":"no-such-branch"}\n')
+  const lost = await runPlanSymbols(['add-x', '--root', change])
+  assert.equal(lost.code, 2)
+  assert.match(lost.result.error, /^cannot find the fork point of no-such-branch and HEAD: /)
 })

@@ -6,17 +6,20 @@
 //
 // The worktree can hold work the change's base lacks: a merged foreign branch, an untracked
 // file. So at both phases the checks also read the fork point of the change's base, the merge
-// base of the base ref and HEAD, through two readers: `baseRead` (a file's text there, or null)
-// and `baseGrep` (a word anywhere there). A path, a Consumes symbol or a Modify identifier
-// that is in the worktree but not at the fork point is `not-at-base`, unless an earlier task
-// creates the path or produces the symbol, a done task's Files name the path, or at
-// --phase apply the branch changed it. At --phase propose an identifier a Modify bullet names
-// must be in its file (`content-missing`): a warning, since the identifier shape is a
-// heuristic. A warning never fails the check (`isError`).
+// base of the base ref and HEAD (`forkPoint`, { ref, sha }, named in the message), through two
+// readers: `baseRead` (a file's text there, or null) and `baseGrep` (a word anywhere there). A
+// path, a Consumes symbol or a Modify identifier that is in the worktree but not at the fork
+// point is `not-at-base`, unless the change made it: an earlier task creates the path, a done
+// task's Files name it, or at --phase apply the branch changed it (for a directory, a path
+// under it). A symbol or an identifier is exempt when a worktree file that holds it is, and a
+// Consumes symbol also when an earlier task produces it. At --phase propose an identifier a
+// Modify bullet names must be in its file (`content-missing`): a warning, since the identifier
+// shape is a heuristic; the task's Interfaces or an earlier task's Produces excuse only this
+// warning. A warning never fails the check (`isError`).
 //
 // All I/O is injected (read, exists, lineCount, grep, branchChanges, baseRead, baseGrep), so
 // the checks run against an in-memory tree in tests and against the host repository from the
-// CLI.
+// CLI. `grep` returns the worktree files that hold a word, `baseGrep` whether any file does.
 import { CHANGES_DIR } from './layout.mjs'
 
 export const VERBS = ['Create', 'Modify', 'Test', 'Move', 'Delete', 'Revert']
@@ -245,6 +248,7 @@ export async function checkPlanSymbols({
   branchChanges,
   baseRead,
   baseGrep,
+  forkPoint,
   changeName,
   phase = 'propose'
 }) {
@@ -284,7 +288,12 @@ export async function checkPlanSymbols({
   // A done task may have brought the paths it names into the worktree itself.
   const doneFiles = new Set()
   for (const t of tasks.filter(isDone)) for (const f of t.files) for (const p of [f.path, f.to]) if (p) doneFiles.add(p)
-  const branchChanged = (path) => apply && (changes.added.has(path) || changes.modified.has(path) || Boolean(changes.removed?.has(path)))
+  // A directory path (a trailing `/`) stands for every path under it.
+  const isDir = (path) => path.endsWith('/')
+  const holds = (set, path) => (isDir(path) ? [...set].some((p) => p.startsWith(path)) : set.has(path))
+  const branchPaths = apply ? [changes.added, changes.modified, changes.removed ?? new Set()] : []
+  const branchChanged = (path) => branchPaths.some((set) => holds(set, path))
+  const at = forkPoint ? ` (${forkPoint.ref} at ${forkPoint.sha.slice(0, 12)})` : ''
   const baseTexts = new Map()
   const atBase = (path) => {
     if (!baseTexts.has(path)) baseTexts.set(path, Promise.resolve(baseRead(path)))
@@ -316,11 +325,12 @@ export async function checkPlanSymbols({
     // A file an earlier task of this plan creates is not there yet to be checked: its
     // path, its line ranges and the symbols it holds are all that task's to deliver.
     const byEarlierTask = (path) => created.get(path) < t.number
+    const underEarlierTask = (path) => (isDir(path) ? [...created].some(([p, n]) => n < t.number && p.startsWith(path)) : byEarlierTask(path))
     // A file an earlier task modifies may have grown, so a line range on it is not yet checkable.
     const modifiedEarlier = (path) => modified.get(path) < t.number
     const producedEarlier = (symbol) => tasks.some((o) => o.number < t.number && o.produces.includes(symbol))
     // A path the change itself brings need not be at the fork point.
-    const exempt = (path) => byEarlierTask(path) || doneFiles.has(path) || branchChanged(path)
+    const exempt = (path) => underEarlierTask(path) || holds(doneFiles, path) || branchChanged(path)
 
     for (const f of t.files) {
       if (f.verb !== 'Create' && byEarlierTask(f.path)) continue
@@ -337,7 +347,7 @@ export async function checkPlanSymbols({
         continue
       }
       if (!exempt(f.path) && (await atBase(f.path)) === null) {
-        say('not-at-base', where, `${f.verb} ${f.path}`, "present in the worktree but not at the fork point of the change's base")
+        say('not-at-base', where, `${f.verb} ${f.path}`, `present in the worktree but not at the fork point of the change's base${at}`)
       }
       if (
         f.range &&
@@ -389,8 +399,10 @@ export async function checkPlanSymbols({
           )
           continue
         }
-        if (holders.some((p) => doneFiles.has(p))) continue
-        if (!(await baseHas(c.paths, word))) say('not-at-base', fields, what, `\`${word}\` is in the worktree's file but not at the fork point of the change's base`)
+        if (holders.some(exempt)) continue
+        if (!(await baseHas(c.paths, word))) {
+          say('not-at-base', fields, what, `\`${word}\` is in the worktree's file but not at the fork point of the change's base${at}`)
+        }
       }
     }
 
@@ -398,12 +410,14 @@ export async function checkPlanSymbols({
       if (c.path && byEarlierTask(c.path)) continue
       if (producedEarlier(c.symbol)) continue
       const where = { symbol: c.symbol, ...(c.path ? { path: c.path } : {}) }
-      let found = false
+      let inPath = false
       if (c.path && (await exists(c.path))) {
         const text = await worktreeText(c.path) // unreadable: fall through to the repository search
-        found = text !== null && hasWord(text, c.symbol)
+        inPath = text !== null && hasWord(text, c.symbol)
       }
-      if (!found && !(await grep(c.symbol))) {
+      // The worktree files that hold the symbol.
+      const holders = inPath ? [c.path] : await grep(c.symbol)
+      if (!holders.length) {
         say(
           'symbol-missing',
           where,
@@ -412,11 +426,11 @@ export async function checkPlanSymbols({
         )
         continue
       }
-      // A symbol with no path has no path exemption.
-      if (c.path && exempt(c.path)) continue
+      // A symbol in a file the change made or changed is the change's own, with a path or not.
+      if ((c.path && exempt(c.path)) || holders.some(exempt)) continue
       if (c.path && (await baseHas([c.path], c.symbol))) continue
       if (await baseGrep(c.symbol)) continue
-      say('not-at-base', where, `Consumes ${c.symbol}`, "found in the worktree but not at the fork point of the change's base")
+      say('not-at-base', where, `Consumes ${c.symbol}`, `found in the worktree but not at the fork point of the change's base${at}`)
     }
 
     for (const line of t.unparsed) say('unparsed', { line }, 'Files line cannot be parsed', line)

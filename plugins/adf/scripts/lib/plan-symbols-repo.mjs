@@ -52,13 +52,15 @@ export async function runPlanSymbols(argv) {
     return fail(`cannot find the fork point of ${ref} and HEAD: ${error.message.trim()}`)
   }
 
-  // `git grep -w` over the worktree's tracked files, or over a commit. The plans name every
-  // symbol they consume, so the change records are excluded.
+  // The files `git grep -w` finds a symbol in: the worktree's tracked files, or a commit's (each
+  // name then starts with `<commit>:`). The plans name every symbol they consume, so the change
+  // records are excluded.
   const grepAt = (symbol, ...commit) => {
     try {
-      return inRoot(['grep', '-w', '-l', '-F', '-e', symbol, ...commit, '--', '.', `:!${CHANGES_DIR}`, ':!.superpowers']).trim() !== ''
+      const out = inRoot(['grep', '-w', '-l', '-z', '-F', '-e', symbol, ...commit, '--', '.', `:!${CHANGES_DIR}`, ':!.superpowers'])
+      return out.split('\0').filter(Boolean)
     } catch (e) {
-      if (e.status === 1) return false
+      if (e.status === 1) return []
       throw e
     }
   }
@@ -67,6 +69,7 @@ export async function runPlanSymbols(argv) {
     const findings = await checkPlanSymbols({
       changeName,
       phase,
+      forkPoint: { ref, sha: fork },
       read: (f) => readFileSync(at(f), 'utf8'),
       exists: (f) => existsSync(at(f)),
       lineCount: (f) => {
@@ -85,7 +88,7 @@ export async function runPlanSymbols(argv) {
         }
         return inRoot(['cat-file', '-p', object])
       },
-      baseGrep: async (symbol) => grepAt(symbol, fork)
+      baseGrep: async (symbol) => grepAt(symbol, fork).length > 0
     })
     return { code: findings.some(isError) ? 1 : 0, result: { ok: !findings.some(isError), findings } }
   } catch (error) {

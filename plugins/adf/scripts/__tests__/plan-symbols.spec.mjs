@@ -86,8 +86,11 @@ Acceptance: the indicator counts.
 const task = (n, files, extra = '') =>
   `### Task ${n}: t\n\n> Implements \`tasks.md\` ${n}.1.\n\n**Files:**\n${files}\n\n**Interfaces:** none.\n${extra}`
 
-// In-memory fakes. `fs` maps path -> text. `base` is the tree at the fork point of the change's
-// base: its files and the symbols its grep finds, by default the worktree's.
+// In-memory fakes. `fs` maps path -> text. `grep` lists the symbols the worktree's grep finds,
+// or maps each to the files that hold it (a listed symbol's files are not named). `base` is the
+// tree at the fork point of the change's base: its files and the symbols its grep finds, by
+// default the worktree's.
+const FORK = { ref: 'develop', sha: 'f0e1d2c3b4a5f6e7d8c9' }
 const world = ({
   fs = {},
   grep = [],
@@ -104,17 +107,19 @@ const world = ({
   if (plan !== undefined) files[`adf/changes/${changeName}/plan.md`] = plan
   files[`adf/changes/${changeName}/tasks.md`] = tasks
   const baseFs = base.fs ?? {}
-  const baseGrep = base.grep ?? []
+  const symbols = (g) => (Array.isArray(g) ? g : Object.keys(g))
+  const baseGrep = symbols(base.grep ?? [])
   return {
     changeName,
     phase,
+    forkPoint: FORK,
     read: (f) => {
       if (!(f in files)) throw Object.assign(new Error(`ENOENT ${f}`), { code: 'ENOENT' })
       return files[f]
     },
     exists: (f) => f in files,
     lineCount: (f) => files[f].split('\n').length,
-    grep: async (s) => grep.includes(s),
+    grep: async (s) => (Array.isArray(grep) ? (grep.includes(s) ? ['(not named)'] : []) : (grep[s] ?? [])),
     branchChanges: async () => ({ added: new Set(added), modified: new Set(modified), removed: new Set(removed) }),
     baseRead: async (f) => (f in baseFs ? baseFs[f] : null),
     baseGrep: async (s) => baseGrep.includes(s)
@@ -512,8 +517,15 @@ test('a path and a symbol present in the worktree but not at the fork point are 
       { task: 1, kind: 'not-at-base', symbol: 'elsewhere' }
     ]
   )
-  assert.equal(render(findings[0]), "Task 1: Modify src/merged.ts — present in the worktree but not at the fork point of the change's base")
-  assert.equal(render(findings[2]), "Task 1: Consumes elsewhere — found in the worktree but not at the fork point of the change's base")
+  // The message names the base ref and the fork point it read.
+  assert.equal(
+    render(findings[0]),
+    "Task 1: Modify src/merged.ts — present in the worktree but not at the fork point of the change's base (develop at f0e1d2c3b4a5)"
+  )
+  assert.equal(
+    render(findings[2]),
+    "Task 1: Consumes elsewhere — found in the worktree but not at the fork point of the change's base (develop at f0e1d2c3b4a5)"
+  )
 })
 
 test("not-at-base exempts an earlier task's Create or Produces, a done task's Files, and at apply the branch's changes", async () => {
@@ -535,6 +547,62 @@ test("not-at-base exempts an earlier task's Create or Produces, a done task's Fi
     [['not-at-base', 'src/branch.ts']]
   )
   assert.deepEqual(await checkObjects(world({ ...branch, phase: 'apply' })), [])
+  // The branch's modified and removed paths are its changes too.
+  const changed = {
+    plan: task(1, '- Modify: `src/mod.ts` — x\n- Modify: `src/rem.ts` — y'),
+    fs: { 'src/mod.ts': 'x', 'src/rem.ts': 'x' },
+    base,
+    modified: ['src/mod.ts'],
+    removed: ['src/rem.ts']
+  }
+  assert.deepEqual(
+    (await checkObjects(world({ ...changed, phase: 'propose' }))).map((f) => [f.kind, f.path]),
+    [
+      ['not-at-base', 'src/mod.ts'],
+      ['not-at-base', 'src/rem.ts']
+    ]
+  )
+  assert.deepEqual(await checkObjects(world({ ...changed, phase: 'apply' })), [])
+  // A directory path is exempt when the change made a path under it.
+  const dir = { plan: task(1, '- Modify: `src/newdir/` — x'), fs: { 'src/newdir/': '' }, base, added: ['src/newdir/a.ts'] }
+  assert.deepEqual(
+    (await checkObjects(world({ ...dir, phase: 'propose' }))).map((f) => [f.kind, f.path]),
+    [['not-at-base', 'src/newdir/']]
+  )
+  assert.deepEqual(await checkObjects(world({ ...dir, phase: 'apply' })), [])
+  const doneDir = [task(1, '- Create: `src/newdir/a.ts` — x'), task(2, '- Modify: `src/newdir/` — y')].join('\n')
+  const doneTasks = '- [x] 1.1 done\n- [ ] 2.1 open'
+  assert.deepEqual(await checkObjects(world({ plan: doneDir, tasks: doneTasks, fs: { 'src/newdir/': '', 'src/newdir/a.ts': 'x' }, base })), [])
+})
+
+// #75 review: a symbol the change made, in a file the change made or changed, is not foreign work.
+test('a Consumes symbol the change made is exempt where a file that holds it is; foreign content is still refused', async () => {
+  const withIface = (n, files, iface) => task(n, files).replace('**Interfaces:** none.', `**Interfaces:**\n${iface}`)
+  const plan = [
+    task(1, '- Modify: `src/x.ts` — add helperFn'),
+    withIface(2, '- Test: `src/ok.ts`', '- Consumes: `helperFn`; `aliasFn` from `@/lib`.')
+  ].join('\n')
+  const fs = { 'src/x.ts': 'export const helperFn = 1\nexport const aliasFn = 2', 'src/ok.ts': 'x', 'src/far.ts': 'export const helperFn = 3' }
+  const base = { fs: { 'src/x.ts': 'x', 'src/ok.ts': 'x', 'src/far.ts': 'x' } }
+  const made = { plan, fs, base, grep: { helperFn: ['src/x.ts'], aliasFn: ['src/x.ts'] }, modified: ['src/x.ts'] }
+  // The probe: a done task added it, and the branch modified the file.
+  assert.deepEqual(await checkObjects(world({ ...made, tasks: '- [x] 1.1 a\n- [ ] 2.1 b', phase: 'apply' })), [])
+  // The branch's change alone exempts it at apply; propose stays strict.
+  const open = { ...made, tasks: '- [ ] 1.1 a\n- [ ] 2.1 b' }
+  assert.deepEqual(await checkObjects(world({ ...open, phase: 'apply' })), [])
+  assert.deepEqual(
+    (await checkObjects(world({ ...open, phase: 'propose' }))).map((f) => [f.kind, f.symbol]),
+    [
+      ['not-at-base', 'helperFn'],
+      ['not-at-base', 'aliasFn']
+    ]
+  )
+  // Foreign content: no task made the file that holds it, and it is not in fork..HEAD.
+  const foreign = { ...made, grep: { helperFn: ['src/far.ts'], aliasFn: ['src/x.ts'] }, tasks: '- [ ] 1.1 a\n- [ ] 2.1 b' }
+  assert.deepEqual(
+    (await checkObjects(world({ ...foreign, phase: 'apply' }))).map((f) => [f.kind, f.symbol]),
+    [['not-at-base', 'helperFn']]
+  )
 })
 
 test("a Modify bullet's identifier must be in its file at propose: content-missing warns, Interfaces and earlier tasks excuse it, and the fork point must hold it", async () => {
@@ -564,12 +632,19 @@ test("a Modify bullet's identifier must be in its file at propose: content-missi
     ]
   )
   assert.deepEqual(propose.map(render), [
-    "Task 1: Modify src/a.ts — `parseDate` is in the worktree's file but not at the fork point of the change's base",
+    "Task 1: Modify src/a.ts — `parseDate` is in the worktree's file but not at the fork point of the change's base (develop at f0e1d2c3b4a5)",
     'Task 1: Modify src/b.ts — `oldName` is not in the file; name the content the step edits, or name a new one in Interfaces'
   ])
   assert.equal(isError(propose[0]), true)
   assert.equal(isError(propose[1]), false)
   assert.deepEqual(await checkObjects(world({ plan, tasks, fs, base, phase: 'apply' })), [])
+  // A word in a done task's file may be that task's work: no fork point check.
+  const inDone = [task(1, '- Modify: `src/a.ts` — x'), task(2, '- Modify: `src/a.ts` (`parseDate`)')].join('\n')
+  assert.deepEqual(await checkObjects(world({ plan: inDone, tasks: '- [x] 1.1 a\n- [ ] 2.1 b', fs, base })), [])
+  assert.deepEqual(
+    (await checkObjects(world({ plan: inDone, tasks: '- [ ] 1.1 a\n- [ ] 2.1 b', fs, base }))).map((f) => [f.task, f.kind, f.word]),
+    [[2, 'not-at-base', 'parseDate']]
+  )
 })
 
 test('parseArgs takes the repository from --root, else from git, never from the cwd', () => {

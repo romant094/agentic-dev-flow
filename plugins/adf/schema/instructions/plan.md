@@ -121,7 +121,8 @@ content its step edits, such as a function or a key, for example
 (`not-at-base`) a path, a symbol or an identifier that is in the worktree but not at the fork
 point of the change's base: another branch or merge request brings it. A step that needs such
 work cannot run. Stop and tell the developer, who merges that work into the base first, or starts
-the change from that branch (`workspace.mjs` base `current`).
+the change from that branch (`workspace.mjs` base `current`), and pushes it: the gate reads
+`origin/<base>` when it exists, and the finding names the ref and the fork point it read.
 
 **Risk reconciliation — required before `plan.md` is done.** When `design.md` lists risks, the
 plan's `## Risk Reconciliation` section gives every risk id one line: `R1 → Task 3`, or

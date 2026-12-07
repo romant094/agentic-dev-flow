@@ -9,11 +9,13 @@
 // plan is <root>/adf/changes/<change-name>/plan.md. At both phases the fork point is the merge
 // base of HEAD and the change's base, read from the change's metadata; a change with no base is
 // refused. A path, a Consumes symbol or a Modify identifier that is in the worktree but not at
-// the fork point is `not-at-base`, unless an earlier task creates the path or produces the
-// symbol, or a done task's Files name the path. At --phase propose a Modify identifier its file
-// lacks is `content-missing`, a warning that never fails the check. --phase apply skips ticked
-// tasks and exempts what the branch already did since the fork point. At either phase the
-// Create lines of a ticked task are not checked: the task made the file.
+// the fork point is `not-at-base`, and the finding names the base ref and the fork point. It is
+// exempt when the change made it: an earlier task creates the path, or a done task's Files name
+// it or a file that holds the symbol or identifier; an earlier task's Produces exempts a
+// Consumes symbol only. At --phase propose a Modify identifier its file lacks is
+// `content-missing`, a warning that never fails the check. --phase apply skips ticked tasks and
+// exempts what the branch already did since the fork point. At either phase the Create lines of
+// a ticked task are not checked: the task made the file.
 //
 // Exit codes: 0 no finding but warnings, 1 a finding that is not a warning, 2 usage error, no
 // plan.md, no base, or the check could not run.
