@@ -23,6 +23,9 @@
 // In an apply round (`plan.mjs reopen`, lib/ledger.mjs applyRound) the groups it froze count as
 // merged base, the sweep's findings are the round's, and `round` names it: { round, base,
 // checks, tasks, group, frozen }, null in round 0.
+//
+// `reviewMode` is the mode the change's first apply preflight recorded (lib/review-mode.mjs
+// reviewModeOf), `per-task` with no record.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeDir } from './changes.mjs'
@@ -31,6 +34,7 @@ import { appendRecord, applyRound, readRecords, unresolvedDebt } from './ledger.
 import { sweepState } from './loop.mjs'
 import { DEFAULT_CAP, parsePlan, parseTaskItems, schedule, testFirst } from './plan.mjs'
 import { tickMessage } from './tasks.mjs'
+import { reviewModeOf } from './review-mode.mjs'
 import { readMarker, readResult, runMarker } from './suite-run.mjs'
 import { gitIn } from './workspace.mjs'
 import { CHANGES_DIR } from './layout.mjs'
@@ -155,6 +159,7 @@ export function applyStatus(root, change, { tracks = 'tasks.md', cap = DEFAULT_C
       ...(sweep.error ? { error: sweep.error } : {})
     },
     round: round && { round: round.round, base: round.base, checks: round.checks, tasks: round.tasks, group: round.group, frozen: round.frozen },
+    reviewMode: reviewModeOf(root, change),
     complete
   }
 }

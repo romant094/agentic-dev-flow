@@ -257,3 +257,10 @@ test('a doc-edit record carries the commit, the c4 reply and its files, and list
   assert.deepEqual(docEditsOf(listRecords(root, 'c')), [{ sha: 'abc1234', reply: 'r.json', files: ['docs/a.md', 'lib/b.mjs'] }])
   assert.throws(() => appendScripted(root, 'c', 'doc-edit', { sha: 'abc1234', reply: 'r.json' }, { env: {} }), /doc-edit needs files/)
 })
+
+test('a review-mode record carries the mode and its source', () => {
+  const root = host()
+  const { record } = appendScripted(root, 'c', 'review-mode', { mode: 'final-only', source: 'settings' }, { env: {}, now })
+  assert.deepEqual(record, { id: 'review-mode-1', kind: 'review-mode', at: now, mode: 'final-only', source: 'settings' })
+  assert.throws(() => appendScripted(root, 'c', 'review-mode', { mode: 'final-only' }, { env: {} }), /review-mode needs source/)
+})

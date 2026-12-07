@@ -6,6 +6,7 @@
 - plugins/adf/scripts/lib/apply-status.mjs
 - plugins/adf/scripts/lib/dispatch.mjs
 - plugins/adf/scripts/lib/guard.mjs
+- plugins/adf/scripts/lib/review-mode.mjs
 - plugins/adf/schema/instructions/apply.md
 - plugins/adf/scripts/preflight.mjs
 -->
@@ -57,6 +58,10 @@ It stops and reports in these cases:
 A blocked group keeps its worktree and pauses apply. Independent groups continue.
 
 The tree guard checks after each round of dispatches that no other checkout moved. Apply stops for a move in the main checkout, for a move in a worktree of this change, and for a move on a file that the round's tasks name. The guard reports every other move as `foreign` and does not stop: a commit, an uncommitted edit, a branch switch, a rewind or a removed worktree, in the worktree of another change or of no change. Commits that the records of the other change name are `foreign` even on a file of the round. In the main checkout, only a fast-forward of a protected branch, such as a `git pull`, is `foreign`. For a move that stops apply, the report names the files of the round that it touched.
+
+## Review mode
+
+The key `reviewMode` in `adf/settings.json` sets how apply reviews the code: `per-task` or `final-only`. Null reads as `per-task`. The first apply of a change reads the key once and records the mode in the ledger of the change. A later edit of the key does not move a change in flight. A change whose apply started before the key existed runs `per-task`.
 
 ## What it writes and commits
 

@@ -95,6 +95,16 @@ test('sharedFiles refuses a leading ./ and a trailing /, which match no file, wi
   assert.deepEqual(settingsErrors({ sharedFiles: ['i18n/locales/*.json', 'i18n/locales/**'] }), [])
 })
 
+test('reviewMode takes per-task, final-only or null; null by default and in the initial file', () => {
+  const root = tmp()
+  assert.equal(readSettings(tmp()).reviewMode, null)
+  assert.equal(INITIAL.reviewMode, null)
+  assert.equal(KEYS.at(-1), 'reviewMode')
+  assert.equal(setSetting(root, 'reviewMode', 'final-only').value, 'final-only')
+  assert.throws(() => setSetting(root, 'reviewMode', 'weekly'), /reviewMode: must be one of per-task, final-only/)
+  assert.match(renderSettings(DEFAULTS), /- `reviewMode`: not set\. How apply reviews the code of a change/)
+})
+
 test('settingsOf reads a settings text over the defaults and names the given place in an error', () => {
   assert.deepEqual(settingsOf(null), DEFAULTS)
   assert.deepEqual(settingsOf('{"sharedFiles":["a/*.json"]}').sharedFiles, ['a/*.json'])

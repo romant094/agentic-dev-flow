@@ -29,6 +29,10 @@ import { fileURLToPath } from 'node:url'
 import { CHANGES_DIR } from './layout.mjs'
 
 export const LEVELS = ['mechanical', 'integration', 'architecture']
+// The review modes of an apply (`reviewMode` in the settings, recorded once per change by
+// lib/review-mode.mjs): `per-task` reviews each task and each group merge, then the whole change;
+// `final-only` reviews the whole change once.
+export const REVIEW_MODES = ['per-task', 'final-only']
 export const TASK_ROLES = ['impl', 'review', 're-review', 'fix']
 // Task-less roles: the level each takes and whether it names a group (`required`, `optional`
 // or `none`). fix, re-review and investigate have no level in the instruction's table: they go at

@@ -75,6 +75,7 @@ In a project that archived changes before the flow, `/adf:init` writes a window 
 | `formatCommand` | command or null | The command that formats files, with `{files}`. It runs before each commit of the flow. |
 | `levelModels` | map | The model of each capability level, for each runtime. A level with no entry runs on the runtime's choice. |
 | `sharedFiles` | list of globs | The files that many changes edit, such as locale files. A later fix that shares only these files with a change does not count against it in the retrospective. |
+| `reviewMode` | `per-task`, `final-only` or null | How apply reviews the code: a review of each task and each group merge, then the final review; or one final review of the whole change. Null reads as `per-task`. The first apply of a change records it, so a later edit does not move a change in flight. |
 
 The plan and verify agents read the settings with the planning guide.
 

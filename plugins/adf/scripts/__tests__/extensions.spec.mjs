@@ -45,6 +45,7 @@ test('init, add, check, remove on a fresh host', () => {
   assert.deepEqual(init.flowSettings, { path: 'adf/settings.json', created: true })
   assert.deepEqual(init.guide, { path: 'adf/guide.md', created: true })
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'adf', 'settings.json'), 'utf8')), INITIAL)
+  assert.equal(JSON.parse(readFileSync(join(root, 'adf', 'settings.json'), 'utf8')).reviewMode, null)
   assert.match(init.report, /Project settings: created at adf\/settings\.json/)
   assert.match(init.report, /Planning guide: created at adf\/guide\.md; the team fills it in/)
   assert.deepEqual(init.reviewPrompt, { path: 'adf/review-prompt.md', created: true, registered: true })

@@ -9,8 +9,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setBranches } from '../lib/branches.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
+import { appendScripted, listRecords, readLedger } from '../lib/ledger.mjs'
 import { preflight } from '../lib/preflight.mjs'
 import { initRegistry } from '../lib/registry.mjs'
+import { REVIEW_MODE_KIND, reviewModeOf } from '../lib/review-mode.mjs'
 import { PLUGIN_ID } from '../lib/superpowers.mjs'
 import { create, gitIn } from '../lib/workspace.mjs'
 
@@ -77,14 +79,59 @@ test('apply passes in the change worktree and reports what the phase needs', asy
   const progress = readFileSync(join(change, '.superpowers', 'sdd', 'add-x', 'progress.md'), 'utf8')
   assert.equal(progress, `# SDD ledger — plan: ${change}/adf/changes/add-x/plan.md\n`)
   assert.equal(out.ledger.recorded, true)
-  const record = JSON.parse(readFileSync(out.ledger.path, 'utf8').trim())
-  assert.equal(record.kind, 'session')
+  const records = readLedger(readFileSync(out.ledger.path, 'utf8'))
+  const record = records.find((r) => r.kind === 'session')
   assert.equal(record.phase, 'apply')
   assert.equal(record.sessionId, 'session-a')
+  assert.equal(out.reviewMode, 'per-task')
+  const { mode, source } = records.find((r) => r.kind === 'review-mode')
+  assert.deepEqual({ mode, source }, { mode: 'per-task', source: 'default' })
 
   const again = await check('apply', change)
   assert.equal(again.sdd.written, false, 'a resumed apply keeps the skill working memory')
   assert.equal(again.ledger.id, 'session-2')
+})
+
+// The change worktree's settings, committed.
+function commitSettings(change, text) {
+  mkdirSync(join(change, 'adf'), { recursive: true })
+  writeFileSync(join(change, 'adf', 'settings.json'), text)
+  git(change, 'add', 'adf/settings.json')
+  git(change, 'commit', '-q', '-m', 'settings')
+}
+const modeRecords = (change) => listRecords(change, 'add-x').filter((r) => r.kind === REVIEW_MODE_KIND)
+
+test('the first apply preflight records the review mode once: from the settings, by default or for a change in flight; a later settings commit and an apply round keep it; a failed write refuses', async () => {
+  const { change } = host()
+  commitSettings(change, '{"reviewMode":"final-only"}')
+  const first = await check('apply', change)
+  assert.equal(first.ok, true, first.refusal)
+  assert.equal(first.reviewMode, 'final-only')
+  assert.equal(modeRecords(change)[0].source, 'settings')
+
+  commitSettings(change, '{"reviewMode":"per-task"}')
+  appendScripted(change, 'add-x', 'apply-round', { round: '1', checks: 'tests', task: '1.1', group: 'none', base: 'b', verify: 'v', frozen: 'none' })
+  const later = await check('apply', change)
+  assert.equal(later.ok, true, later.refusal)
+  assert.equal(later.reviewMode, 'final-only', 'a later settings commit and an apply round keep the mode')
+  assert.equal(modeRecords(change).length, 1)
+  assert.equal(reviewModeOf(change, 'add-x'), 'final-only')
+
+  // A change whose apply started before the record existed stays per-task.
+  const flight = host()
+  commitSettings(flight.change, '{"reviewMode":"final-only"}')
+  mkdirSync(join(flight.change, '.superpowers', 'sdd', 'add-x'), { recursive: true })
+  writeFileSync(join(flight.change, '.superpowers', 'sdd', 'add-x', 'attempts.jsonl'), '{"name":"T1 impl","at":"2026-12-01T00:00:00.000Z","event":"dispatch"}\n')
+  const inFlight = await check('apply', flight.change)
+  assert.equal(inFlight.ok, true, inFlight.refusal)
+  assert.equal(inFlight.reviewMode, 'per-task')
+  assert.equal(modeRecords(flight.change)[0].source, 'in-flight')
+
+  const failed = host()
+  const refused = await check('apply', failed.change, { recordMode: () => { throw new Error('disk full') } })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.refusal, 'the review mode could not be recorded (disk full); fix that, then run apply again.')
+  assert.deepEqual(listRecords(failed.change, 'add-x').filter((r) => ['review-mode', 'session'].includes(r.kind)), [])
 })
 
 test('preflight refuses apply on a quick change', async () => {

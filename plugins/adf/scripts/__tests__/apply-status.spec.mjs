@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { blockedNames, pushLine, suiteOf } from '../lib/apply-status.mjs'
 import { addGroup, finishGroup, mergeGroup } from '../lib/groups.mjs'
 import { recordReply } from '../lib/attempts.mjs'
-import { appendRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted } from '../lib/ledger.mjs'
 import { commitTick, tickTask } from '../lib/tasks.mjs'
 import { run } from '../apply-status.mjs'
 import { commitIn, git, host } from './git-host.mjs'
@@ -166,6 +166,13 @@ test('the status names the test-first tasks, as plan lint does', () => {
   const red = PLAN.replace('**Level:** integration\n\n---\n\n### Task 2', '**Level:** integration\n\n- [ ] **Step 1: RED** — fail\n- [ ] **Step 2: GREEN** — pass\n\n---\n\n### Task 2')
   const { change } = host({ 'plan.md': red, 'tasks.md': TASKS })
   assert.deepEqual(run(['--change', 'add-x', '--root', change]).testFirst, [1])
+})
+
+test('the status names the review mode: per-task with no record, the recorded mode after it', () => {
+  const { change } = host({ 'plan.md': PLAN, 'tasks.md': TASKS })
+  assert.equal(run(['--change', 'add-x', '--root', change]).reviewMode, 'per-task')
+  appendScripted(change, 'add-x', 'review-mode', { mode: 'final-only', source: 'settings' })
+  assert.equal(run(['--change', 'add-x', '--root', change]).reviewMode, 'final-only')
 })
 
 test('an open sweep finding is shown and keeps apply from complete until the developer dismisses it', () => {

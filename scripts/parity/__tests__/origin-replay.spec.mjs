@@ -207,7 +207,8 @@ test('the fixture: both modes compared with the origin; every difference classif
     assert.equal(suggest.class, 'explained')
     assert.match(`${suggest.cite.file}:${suggest.cite.line}`, /^docs\/lessons\/propose\.md:\d+$/)
     assert.equal(fresh.differences.find((d) => d.key === 'artifact-only-origin:.openspec.yaml')?.class, 'explained')
-    assert.ok(!fresh.differences.some((d) => d.key.startsWith('ledger-')), 'the ledgers agree')
+    // The origin predates the review-mode record, which the port's first apply preflight writes.
+    assert.ok(!fresh.differences.some((d) => d.key.startsWith('ledger-') && d.key !== 'ledger-invented:review-mode'), 'the ledgers agree')
     // The mid-flight run: the port continues the origin's in-flight change (.openspec.yaml, no
     // .adf.json) from the integration branch, and verify only warns that it has no
     // specs-base.json, as archive does: no defect.

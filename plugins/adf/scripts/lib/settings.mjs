@@ -13,6 +13,10 @@
 //   renderSettings  the text the plan and verify agents read: each key, its value and the first
 //                 sentence of its description
 //
+// `reviewMode` (per-task, final-only or null) is read once per change: the first apply preflight
+// records it in the change's ledger (lib/review-mode.mjs), and every later script reads that
+// record, not this file.
+//
 // A key that is absent takes its default. `testFirstShares` keeps absent and empty apart: null
 // (the default) leaves the test-first proof to the task's reviewer, a list (even an empty one)
 // has the flow prove each test-first task itself.
@@ -40,7 +44,8 @@ export const DEFAULTS = Object.freeze({
   worktreePreparation: [],
   formatCommand: null,
   levelModels: {},
-  sharedFiles: []
+  sharedFiles: [],
+  reviewMode: null
 })
 export const KEYS = Object.keys(DEFAULTS)
 // What /adf:init writes into a new project: every key, the test-first proof on with no share.
