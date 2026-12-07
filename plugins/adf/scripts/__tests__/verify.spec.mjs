@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,9 +10,9 @@ import { setBranches } from '../lib/branches.mjs'
 import { globToRegExp } from '../lib/changes.mjs'
 import { addGroup, baseCheckPath } from '../lib/groups.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
-import { appendRecord, buildRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted, buildRecord, readRecords } from '../lib/ledger.mjs'
 import { initRegistry, readRegistry, validateRegistry, writeRegistry } from '../lib/registry.mjs'
-import { assemble, changedTerms, computeVerdict, countsIn, deltaState, pathMatcher, plannedPaths, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from '../lib/verify.mjs'
+import { assemble, changedTerms, computeVerdict, countsIn, deltaState, docEdit, pathMatcher, plannedPaths, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from '../lib/verify.mjs'
 import { create } from '../lib/workspace.mjs'
 import { runCovering, writeCommand } from '../lib/suite.mjs'
 import { attemptsFile, recordReply } from '../lib/attempts.mjs'
@@ -20,7 +20,7 @@ import { CONTRADICTION, c4Reply, c8Reply, DRIFT, judge, judged as judgedIn } fro
 import { prompt, response, writeAgents } from './agent-transcripts.mjs'
 import { run as verifyCli } from '../verify.mjs'
 import { run as dispatchCli } from '../dispatch.mjs'
-import { checkVerifyReply, FAIL_KINDS, proseEditsIn, recordVerifyReply, WARN_KINDS } from '../lib/verify-reply.mjs'
+import { c4Scope, checkVerifyReply, FAIL_KINDS, proseEditsIn, recordVerifyReply, WARN_KINDS } from '../lib/verify-reply.mjs'
 import { writeSpecsBase } from '../lib/specs.mjs'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -103,14 +103,20 @@ function host({ outsidePlan, extensions, plan = PLAN, tasks = '- [x] 1.1 greet\n
 const byId = (result) => Object.fromEntries(result.checks.map((c) => [c.id, c]))
 const runIn = (root, opts = {}) => byId(runChecks(root, { change: CHANGE, now: 'T', ...opts }))
 
-// An accepted impl or fix reply whose covering run printed `out`: the test-run record runCovering
-// writes and the valid event dispatch.mjs reply records, with the computed result's tests.
+// An accepted impl or fix reply whose covering runs printed `out`: one output, null for no run, or
+// an array of outputs, one run each in order. The test-run records runCovering writes and the
+// valid event dispatch.mjs reply records, with the computed result's tests: every run, and the
+// counts of the last run that printed a count line.
 function implRun(root, name, out, status = 'DONE') {
-  const printed = join(mkdtempSync(join(tmpdir(), 'adf-out-')), 'out.txt')
-  writeFileSync(printed, out ?? '')
-  const run = out === null ? null : runCovering(root, { change: CHANGE, name, command: `cat "${printed}"`, worktree: root })
-  const runs = run ? [{ file: run.file, command: run.command, exit: run.exit, counts: run.counts, failing: run.failing }] : []
-  recordReply(root, CHANGE, { name, file: join(root, `.superpowers/sdd/${CHANGE}/replies/${name.replace(/ /g, '-')}.json`), result: { status, tests: { result: run ? 'pass' : null, counts: run?.counts ?? null, runs } } })
+  const outs = out === null ? [] : Array.isArray(out) ? out : [out]
+  const runs = outs.map((text, i) => {
+    const printed = join(mkdtempSync(join(tmpdir(), 'adf-out-')), 'out.txt')
+    writeFileSync(printed, text)
+    const run = runCovering(root, { change: CHANGE, name, command: `cat "${printed}"`, worktree: root, now: `2026-01-01T00:00:0${i}.000Z` })
+    return { file: run.file, command: run.command, exit: run.exit, counts: run.counts, failing: run.failing }
+  })
+  const counted = runs.findLast((r) => r.counts !== null)
+  recordReply(root, CHANGE, { name, file: join(root, `.superpowers/sdd/${CHANGE}/replies/${name.replace(/ /g, '-')}.json`), result: { status, tests: { result: runs.length ? 'pass' : null, counts: counted?.counts ?? null, runs } } })
 }
 
 function section(root, id, verdict, { output = `.superpowers/sdd/${CHANGE}/verify/${id}-agent.txt`, writeOutput = true } = {}) {
@@ -211,11 +217,11 @@ test('tasks passes a scope whose tracker was skipped, with a note', () => {
   assert.equal(readFileSync(join(root, checks.tasks.output), 'utf8'), '1 of 1 ticked\nscope: the tracker was skipped for this change (no token today); no tracker key to map\n')
 })
 
-test('deltas warns on a capability still to sync and fails on one archive cannot merge', () => {
+test('deltas passes a capability still to sync and fails one archive cannot merge', () => {
   const { root } = host()
   commit(root, { [changeFile('specs/farewell/spec.md')]: DELTA.replace(/Greeting/g, 'Farewell') })
   let checks = runIn(root)
-  assert.equal(checks.deltas.verdict, 'warn')
+  assert.equal(checks.deltas.verdict, 'pass')
   assert.equal(checks.deltas.summary, 'needs sync, expected before archive: farewell')
   assert.match(readFileSync(join(root, checks.deltas.output), 'utf8'), /farewell: needs sync \(no main spec yet\)\n {2}ADDED Farewell/)
 
@@ -303,10 +309,38 @@ test('test-record warns on an impl or fix covering run with no count line, or on
   assert.equal(check.summary.endsWith('3 test count warning(s)'), true)
   const output = readFileSync(join(root, check.output), 'utf8')
   assert.match(output, /test counts: 5 impl\/fix replies read/)
-  assert.match(output, /T2 impl: the covering run \.superpowers\/sdd\/add-x\/tests\/T2-impl-[^ ]+\.json printed no count line/)
+  assert.match(output, /T2 impl: no covering run printed a count line/)
   assert.match(output, /T2 fix r1: the covering run [^ ]+ counts 17 tests, more than the apply record \(4\)/)
   assert.match(output, /T4 impl: the reply names no covering test run/)
   assert.doesNotMatch(output, /T1 impl|T3 impl|T5 impl/)
+})
+
+test('test-record reads the last run that printed a count line: a later run with none adds no warning, only uncounted runs do, and the record comparison reads the counted run', () => {
+  const { root } = host()
+  implRun(root, 'T1 impl', ['# tests 4\n# pass 4\n', 'tsc: no errors\n'])
+  assert.equal(runIn(root)['test-record'].verdict, 'pass')
+
+  implRun(root, 'T2 impl', ['tsc: no errors\n', 'lint clean\n'])
+  implRun(root, 'T3 fix r1', ['# tests 17\n# pass 17\n', 'tsc: no errors\n'])
+  const check = runIn(root)['test-record']
+  assert.equal(check.verdict, 'warn')
+  assert.equal(check.summary.endsWith('2 test count warning(s)'), true)
+  const output = readFileSync(join(root, check.output), 'utf8')
+  assert.match(output, /T2 impl: no covering run printed a count line, so what it ran is unconfirmed/)
+  assert.match(output, /T3 fix r1: the covering run \.superpowers\/sdd\/add-x\/tests\/T3-fix-r1-[^ ]+ counts 17 tests, more than the apply record \(4\)/)
+  // The counted run is the first one, not the type check after it.
+  assert.match(output, /T3-fix-r1-2026-01-01T00-00-00-000Z\.json counts 17 tests/)
+  assert.doesNotMatch(output, /T1 impl/)
+})
+
+test('test-record compares the record with the last of two counted runs', () => {
+  const { root } = host()
+  implRun(root, 'T1 impl', ['# tests 17\n# pass 17\n', '# tests 4\n# pass 4\n', 'tsc: no errors\n'])
+  assert.equal(runIn(root)['test-record'].verdict, 'pass', 'the earlier run of 17 is not the last counted one')
+  implRun(root, 'T2 impl', ['# tests 4\n# pass 4\n', '# tests 17\n# pass 17\n', 'tsc: no errors\n'])
+  const check = runIn(root)['test-record']
+  assert.equal(check.verdict, 'warn')
+  assert.match(readFileSync(join(root, check.output), 'utf8'), /T2 impl: the covering run \.superpowers\/sdd\/add-x\/tests\/T2-impl-2026-01-01T00-00-01-000Z\.json counts 17 tests, more than the apply record \(4\)/)
 })
 
 test('countsIn reads the shapes a runner summary takes', () => {
@@ -380,6 +414,20 @@ test('out-of-plan exempts an approved skill edit only for its files under .claud
   assert.equal(check.summary, '1 file(s) outside every task: other.txt')
   assert.match(readFileSync(join(root, check.output), 'utf8'), /other\.txt \(an approved skill edit touched a file outside \.claude\/skills\/\)/)
   assert.throws(() => runChecks(root, { change: CHANGE, skillEdits: ['0000000'] }), /--skill-edit 0000000 is not a commit/)
+})
+
+test('out-of-plan exempts the files of a recorded doc-edit commit, and only those', () => {
+  const { root } = host()
+  const sha = commit(root, { 'docs/a.txt': 'a\n', 'src/z.mjs': 'z\n' })
+  assert.equal(runIn(root)['out-of-plan'].summary, '2 file(s) outside every task: docs/a.txt, src/z.mjs')
+  appendScripted(root, CHANGE, 'doc-edit', { sha, reply: 'r.json', files: 'docs/a.txt' }, { env: {} })
+  const check = runIn(root)['out-of-plan']
+  assert.equal(check.summary, '1 file(s) outside every task: src/z.mjs')
+  assert.match(readFileSync(join(root, check.output), 'utf8'), /^range .*; doc-edit commits: 1$/m)
+  appendScripted(root, CHANGE, 'doc-edit', { sha: '0000000', reply: 'r.json', files: 'src/z.mjs' }, { env: {} })
+  const stray = runIn(root)['out-of-plan']
+  assert.equal(stray.summary, '1 file(s) outside every task: src/z.mjs')
+  assert.match(readFileSync(join(root, stray.output), 'utf8'), /^doc-edit records whose sha is no commit, which exempt nothing: 0000000$/m)
 })
 
 test('out-of-plan exempts the settings in the commit suite.mjs set makes, and only there', () => {
@@ -761,6 +809,22 @@ test('run --suite re-runs a missing or stale record in the same call, and drops 
   assert.equal(existsSync(join(verifyDir(root, CHANGE), 'test-record.json')), false, 'the current record is cited')
 })
 
+test('skill-edit runs the suite on a stale record, as run --suite does', () => {
+  const { root } = host({ record: false, outsidePlan: ['adf/settings.json'] })
+  writeCommand(root, 'node -e "console.log(\'# tests 1\'); console.log(\'# pass 1\')"')
+  git(root, 'add', '.')
+  git(root, 'commit', '-q', '-m', 'planning')
+  commit(root, { [changeFile('.apply-test-record.md')]: `**Commit:** \`${git(root, 'rev-parse', 'HEAD')}\`\n\n# tests 1\n` }, 'record')
+  write(root, '.claude/skills/s/SKILL.md', 'Run new-command.\n')
+  const out = verifyCli(['skill-edit', '--change', CHANGE, '--root', root, '--message', 'docs(skills): s'], { env: {} })
+  assert.equal(byId(out.run)['test-record'].verdict, 'fail', 'the edit made the record stale')
+  assert.equal(out.run.suite.status, 'pass')
+  assert.equal(out.run.ok, true)
+  assert.equal(existsSync(join(verifyDir(root, CHANGE), 'test-record.json')), true)
+  assert.equal(out.ok, true)
+  assert.equal(out.record, 'skill-edit-1')
+})
+
 test('prompts lists the skill candidates and writes the c4 and c8 prompts in one call', () => {
   const { root } = host()
   runChecks(root, { change: CHANGE })
@@ -813,8 +877,8 @@ test('a developer section recorded after c4 makes c4 stale: the verdict re-dispa
   const { root } = host()
   runChecks(root, { change: CHANGE })
   judge(root, CHANGE, 'c8')
-  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: null }] }))
-  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS WITH WARNINGS')
+  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: null, untestable: null }] }))
+  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: FAIL')
   const section = writeDeveloper(root, { change: CHANGE, text: 'Three requests against the branch server.\nAll 200.', verdict: 'pass' })
   assert.deepEqual(section.stale, ['c4'])
   let result = computeVerdict(root, { change: CHANGE })
@@ -823,7 +887,7 @@ test('a developer section recorded after c4 makes c4 stale: the verdict re-dispa
   assert.deepEqual(result.redispatchCommands.map((c) => c.id), ['c4'])
   const { prompt } = dispatchCli(['prompt', '--change', CHANGE, '--role', 'verify', '--check', 'c4', '--root', root])
   assert.ok(prompt.includes(join(verifyDir(root, CHANGE), 'developer.txt')), 'the c4 prompt names the developer section')
-  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: 'the developer check' }] }))
+  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: 'the developer check', untestable: null }] }))
   result = computeVerdict(root, { change: CHANGE })
   assert.equal(result.line, 'Verdict: PASS')
 })
@@ -843,7 +907,10 @@ test('assemble renders the record from the sections, ends on the verdict line an
   judge(root, CHANGE, 'c8')
   judge(root, CHANGE, 'c4', c4Reply({
     findings: [DRIFT],
-    exercised: [{ mechanism: 'greet', path: 'the CLI', exercisedBy: 'a.spec' }, { mechanism: 'greet', path: 'the retry', exercisedBy: null }],
+    exercised: [
+      { mechanism: 'greet', path: 'the CLI', exercisedBy: 'a.spec', untestable: null },
+      { mechanism: 'greet', path: 'the retry', exercisedBy: null, untestable: { reason: 'needs a live board', where: { file: 'adf/changes/add-x/plan.md', line: 1 } } }
+    ],
     summary: 'one drift, with ```js x``` quoted'
   }))
   const refused = assemble(root, { change: CHANGE, commit: true })
@@ -851,10 +918,10 @@ test('assemble renders the record from the sections, ends on the verdict line an
   const text = readFileSync(join(root, refused.file), 'utf8')
   assert.equal(text.trimEnd().split('\n').at(-1), 'Verdict: PASS WITH WARNINGS')
   assert.match(text, /^# Verification Report\n\n\*\*Change:\*\* `add-x`/)
-  assert.match(text, /## Design and specs coherence\n\n\*\*Result:\*\* WARN: warns: doc-drift at design\.md:3, specs\/greeting\/spec\.md:5; nothing exercised greet: the retry\. one drift, with ```js x``` quoted\n\n\*\*Case:\*\* no-design\n\n\*\*Findings:\*\*\n\n- doc-drift at design\.md:3 and specs\/greeting\/spec\.md:5: the two disagree\n\n\*\*Hand-edited capability prose:\*\* none\n\n\*\*Removal accounting:\*\* N\/A: no REMOVED or RENAMED requirement\n\n## /)
+  assert.match(text, /## Design and specs coherence\n\n\*\*Result:\*\* WARN: warns: doc-drift at design\.md:3, specs\/greeting\/spec\.md:5; nothing exercised greet: the retry\. one drift, with ```js x``` quoted\n\n\*\*Case:\*\* no-design\n\n\*\*Findings:\*\*\n\n- doc-drift at design\.md:3 and specs\/greeting\/spec\.md:5: the two disagree\n\n\*\*Hand-edited capability prose:\*\* none\n\n\*\*Removal accounting:\*\* N\/A: no REMOVED or RENAMED requirement\n\n\*\*Doc edits:\*\* none\n\n## /)
   assert.doesNotMatch(text, /"role": "verify-c4"/, 'the reply is rendered, never pasted')
   assert.match(text, /## Stale skills\n\n\*\*Result:\*\* PASS: no stale skill\n\n\*\*CONFIRMED:\*\* none\n\n\*\*PLAUSIBLE:\*\* none\n\n\*\*Not contradicted:\*\* none\n\n\*\*Proposed edits:\*\* none/)
-  assert.match(text, /## Exercised and not exercised\n\n- greet, the CLI: exercised by a\.spec\n- greet, the retry: not exercised \(warning\)\n\n## /)
+  assert.match(text, /## Exercised and not exercised\n\n- greet, the CLI: exercised by a\.spec\n- greet, the retry: not exercised: needs a live board \(adf\/changes\/add-x\/plan\.md:1\) \(warning\)\n\n## /)
   assert.match(text, /\*\*Scope that ran:\*\* the record cited, not re-run/)
   assert.match(text, /## Checks run with the developer\n\nnone/)
   assert.match(text, /## Rulings\n\nnone/)
@@ -890,7 +957,7 @@ test('verdict --report renders failing, warnings, accepted and the next step', (
 
 // ---------------------------------------------------------------- the c4 and c8 replies
 
-const c4Ctx = (root, over = {}) => ({ root, change: CHANGE, case: 'no-design', proseEdits: [], removals: [], ...over })
+const c4Ctx = (root, over = {}) => ({ root, change: CHANGE, case: 'no-design', proseEdits: [], removals: [], scope: c4Scope(root, CHANGE), ...over })
 const c4Check = (reply, ctx) => checkVerifyReply('c4', JSON.stringify(reply), ctx)
 
 test('c4: the script computes the verdict from each finding kind and from what nothing exercised', () => {
@@ -899,14 +966,45 @@ test('c4: the script computes the verdict from each finding kind and from what n
   for (const kind of FAIL_KINDS) assert.equal(c4Check(c4Reply({ findings: [{ kind, where, text: 't' }] }), c4Ctx(root)).result.verdict, 'fail', kind)
   for (const kind of WARN_KINDS) assert.equal(c4Check(c4Reply({ findings: [{ kind, where, text: 't' }] }), c4Ctx(root)).result.verdict, 'warn', kind)
   assert.equal(FAIL_KINDS.length + WARN_KINDS.length, 9, 'every kind of the schema has a verdict')
-  const unexercised = c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: null }] }), c4Ctx(root)).result
-  assert.deepEqual([unexercised.verdict, unexercised.warn], ['warn', ['nothing exercised m: p']])
-  assert.equal(c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: 'x.spec' }] }), c4Ctx(root)).result.verdict, 'pass')
+  const unexercised = c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: null, untestable: null }] }), c4Ctx(root)).result
+  assert.deepEqual([unexercised.verdict, unexercised.fail], ['fail', ['nothing exercised m: p, and no file records why no test can']])
+  assert.equal(c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: 'x.spec', untestable: null }] }), c4Ctx(root)).result.verdict, 'pass')
   const both = c4Check(c4Reply({ findings: [DRIFT, CONTRADICTION] }), c4Ctx(root)).result
   assert.deepEqual([both.verdict, both.fail, both.warn], ['fail', ['exec-contradiction at src/a.mjs:1'], ['doc-drift at design.md:3, specs/greeting/spec.md:5']])
   assert.deepEqual(c4Check(c4Reply({ findings: [{ ...DRIFT, where: [DRIFT.where[0]] }] }), c4Ctx(root)).errors, ['$.findings[0].where: a doc-drift names both sides, a file and a line on each'])
   assert.deepEqual(c4Check(c4Reply({ case: 'both' }), c4Ctx(root)).errors, ['$.case: the change\'s files give "no-design", not "both"'])
   assert.deepEqual(c4Check({ ...c4Reply(), verdict: 'pass' }, c4Ctx(root)).errors, ['$: verdict is not allowed'], 'the reply states no verdict')
+})
+
+test('c4: a path nothing exercised fails, unless a file in scope records why no test can; a citation outside them, past the file\'s end, absolute or uncommitted is refused', () => {
+  const { root } = host()
+  commit(root, { [changeFile('specs/greeting/notes.md')]: 'a\nb' })
+  const entry = (untestable, exercisedBy = null) => ({ mechanism: 'm', path: 'p', exercisedBy, untestable })
+  const cite = (file, line) => entry({ reason: 'needs real hardware', where: { file, line } })
+  const check = (e) => c4Check(c4Reply({ exercised: [e] }), c4Ctx(root))
+  const cited = check(cite(changeFile('plan.md'), 1))
+  assert.deepEqual([cited.errors, cited.result.verdict, cited.result.warn, cited.result.fail], [[], 'warn', ['nothing exercised m: p'], []])
+  assert.deepEqual(check(cite(`./${changeFile('tasks.md')}`, 1)).errors, [], 'a path is compared relative to <root>')
+  assert.deepEqual(check(cite(changeFile('specs/greeting/notes.md'), 2)).errors, [], 'a final line with no newline is a line')
+  assert.deepEqual(check(cite(changeFile('specs/greeting/notes.md'), 3)).errors, ['$.exercised[0].untestable.where.line: adf/changes/add-x/specs/greeting/notes.md has 2 line(s), not 3'])
+  assert.deepEqual(check(cite(changeFile('tasks.md'), 2)).errors, ['$.exercised[0].untestable.where.line: adf/changes/add-x/tasks.md has 1 line(s), not 2'], 'a final newline ends the last line')
+  assert.deepEqual(check(cite(join(root, changeFile('plan.md')), 1)).errors, ['$.exercised[0].untestable.where.file: an absolute path is refused; give it relative to the root, as adf/changes/add-x/plan.md'])
+  assert.deepEqual(c4Check(c4Reply({ exercised: [cite(changeFile('plan.md'), 1)] }), c4Ctx(root, { scope: undefined })).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/plan.md is not a file of the Files in scope'], 'a context with no scope lists no file')
+  assert.deepEqual(check(cite(changeFile('proposal.md'), 1)).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/proposal.md is not a file of the Files in scope'])
+  assert.deepEqual(check(cite(changeFile('design.md'), 1)).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/design.md is not a file of the Files in scope'], 'a listed file that is absent')
+  const uncommitted = (file) => `$.exercised[0].untestable.where.file: ${file} has uncommitted changes; commit it, run verify.mjs run and dispatch verify c4 again`
+  const reason = { [changeFile('design.md')]: '# Design\n\nNo test can drive the board.\n', [changeFile('plan.md')]: `${PLAN}\nThe retry needs a live board.\n` }
+  for (const [file, text] of Object.entries(reason)) write(root, file, text)
+  assert.deepEqual(check(cite(changeFile('design.md'), 3)).errors, [uncommitted(changeFile('design.md'))], 'an untracked file')
+  assert.deepEqual(check(cite(changeFile('plan.md'), 1)).errors, [uncommitted(changeFile('plan.md'))], 'a modified tracked file')
+  commit(root, reason, 'docs(adf): the reason no test can')
+  assert.deepEqual(check(cite(changeFile('design.md'), 3)).errors, [])
+  assert.deepEqual(check(cite(changeFile('plan.md'), 1)).errors, [])
+  const developer = `.superpowers/sdd/${CHANGE}/verify/developer.txt`
+  assert.deepEqual(check(cite(developer, 1)).errors, [`$.exercised[0].untestable.where.file: ${developer} is not a file of the Files in scope`], 'no developer section yet')
+  writeDeveloper(root, { change: CHANGE, text: 'The board was not at hand.', verdict: 'warn' })
+  assert.deepEqual(check(cite(developer, 1)).errors, [])
+  assert.deepEqual(check(entry({ reason: 'r', where: { file: changeFile('plan.md'), line: 1 } }, 'x.spec')).errors, ['$.exercised[0].untestable: p was exercised, so it records no reason'])
 })
 
 test('c4: each REMOVED or RENAMED requirement the script lists is answered once, and its accounting decides', () => {
@@ -990,6 +1088,227 @@ test('c8: an accepted reply joins its patches into c8.diff, which skill-edit app
   assert.equal(readFileSync(join(root, '.claude/skills/greet/SKILL.md'), 'utf8'), '# Greet\n\nIt calls greetUser twice.\n')
   judge(root, CHANGE, 'c8', c8Reply({ candidates: [{ file: '.claude/skills/greet/SKILL.md', line: 3, class: 'none', fact: 'greetUser runs twice', why: 'the skill now agrees' }] }))
   assert.equal(existsSync(join(root, recorded.result.diff)), false, 'nothing CONFIRMED: no c8.diff')
+})
+
+// The patch that gives a committed file the text `text`, taken from the tree and then undone.
+function editPatch(root, file, text) {
+  write(root, file, text)
+  const patch = `${git(root, 'diff', '--', file)}\n`
+  git(root, 'checkout', '--', file)
+  return patch
+}
+
+// A host whose range commits lib/a.mjs with a comment that says "once", then the test record
+// naming that commit, with a passing suite command: `drift` is a doc-drift finding whose `patch`
+// makes the comment say "twice".
+function docHost() {
+  const { root } = host({ record: false, outsidePlan: ['adf/settings.json'] })
+  writeCommand(root, 'node -e "console.log(\'# tests 1\'); console.log(\'# pass 1\')"')
+  git(root, 'add', '.')
+  git(root, 'commit', '-q', '-m', 'planning')
+  commit(root, { 'lib/a.mjs': '// greets once\nexport const a = 1\n' })
+  commit(root, { [changeFile('.apply-test-record.md')]: `**Commit:** \`${git(root, 'rev-parse', 'HEAD')}\`\n\n# tests 1\n` }, 'record')
+  const patch = editPatch(root, 'lib/a.mjs', '// greets twice\nexport const a = 1\n')
+  const drift = { kind: 'doc-drift', where: [{ file: 'lib/a.mjs', line: 1 }, { file: changeFile('specs/greeting/spec.md'), line: 2 }], text: 'the comment says once', patch }
+  return { root, patch, drift }
+}
+
+test('c4: a doc-drift patch edits only files of its finding, outside adf/ and .claude/skills/ but for the change\'s design.md, and applies alone and joined', () => {
+  const { root, patch, drift } = docHost()
+  commit(root, { [changeFile('design.md')]: '# Design\n\nIt greets once.\n', 'adf/changes/other/design.md': '# Design\n\nIt waves once.\n' }, 'designs')
+  const own = editPatch(root, changeFile('design.md'), '# Design\n\nIt greets twice.\n')
+  const other = editPatch(root, 'adf/changes/other/design.md', '# Design\n\nIt waves twice.\n')
+  const side = drift.where[1]
+  const check = (...findings) => c4Check(c4Reply({ findings }), c4Ctx(root))
+  assert.deepEqual(check({ ...CONTRADICTION, patch }).errors, ['$.findings[0].patch: only a doc-drift finding carries a patch'])
+  assert.deepEqual(check({ ...drift, where: [{ file: 'docs/a.md', line: 1 }, side] }).errors, ["$.findings[0].patch: it edits lib/a.mjs, a file the finding's where does not name"])
+  assert.match(check({ ...drift, where: [{ file: 'adf/changes/other/design.md', line: 3 }, side], patch: other }).errors.join('\n'), /it edits adf\/changes\/other\/design\.md, under adf\/: of adf\/ only the change's design\.md takes a doc edit/)
+  assert.deepEqual(check({ ...drift, where: [{ file: changeFile('design.md'), line: 3 }, side], patch: own }).errors, [], "the change's own design.md takes a doc edit")
+  assert.deepEqual(check({ ...drift, where: [{ file: './lib/a.mjs', line: 1 }, side] }).errors, [], 'a path is compared relative to <root>')
+  assert.match(check({ ...drift, patch: patch.replace('once', 'thrice') }).errors[0], /^\$\.findings\[0\]\.patch: git apply --check refuses it in /)
+  assert.match(check(drift, drift).errors.join('\n'), /the doc-drift patches do not apply together/)
+  const fixed = check(drift).result
+  assert.deepEqual([fixed.verdict, fixed.fix, fixed.warn], ['pass', ['doc-drift at lib/a.mjs:1, adf/changes/add-x/specs/greeting/spec.md:2'], []])
+  assert.match(fixed.summary, /^doc edits: doc-drift at lib\/a\.mjs:1/)
+  assert.equal(check(DRIFT).result.verdict, 'warn', 'a drift with no patch still warns')
+})
+
+test('c4: a doc patch edits only the text of tracked files by their exact names, never a dot path, and its finding names no absolute where', () => {
+  const { root, patch, drift } = docHost()
+  const config = ['.claude/settings.json', '.github/workflows/x.yml', '.husky/pre-commit', '.claude/skills/greet/SKILL.md', '.editorconfig']
+  commit(root, { ...Object.fromEntries(config.map((f) => [f, 'once\n'])), 'docs/old.md': 'old\n', 'docs/b.bin': '\0\x01' }, 'config')
+  const side = drift.where[1]
+  const errors = (finding) => c4Check(c4Reply({ findings: [finding] }), c4Ctx(root)).errors
+  const on = (file, filePatch) => ({ ...drift, where: [{ file, line: 1 }, side], patch: filePatch })
+  for (const file of config) {
+    assert.deepEqual(errors(on(file, editPatch(root, file, 'twice\n'))), [`$.findings[0].patch: it edits ${file}, whose first segment starts with a dot: a doc edit never touches agent, hook, permission or CI configuration`])
+  }
+  // On a file system that ignores case, git apply --check passes ADF/ and edits adf/.
+  const upper = editPatch(root, 'adf/specs/greeting/spec.md', MAIN.replace('the system greets them', 'the system greets each of them')).replaceAll('adf/specs/', 'ADF/specs/')
+  assert.deepEqual(errors(on('ADF/specs/greeting/spec.md', upper)), ['$.findings[0].patch: it edits ADF/specs/greeting/spec.md, which is no tracked file by that exact name: a doc edit changes the text of a committed file'])
+  const created = 'diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1 @@\n+new\n'
+  assert.deepEqual(errors(on('docs/new.md', created)), [
+    '$.findings[0].patch: it edits docs/new.md, which is no tracked file by that exact name: a doc edit changes the text of a committed file',
+    '$.findings[0].patch: it does more than edit text (git apply --summary: create mode 100644 docs/new.md): a doc edit creates, deletes, renames, copies and changes the mode of no file'
+  ])
+  const deleted = 'diff --git a/docs/old.md b/docs/old.md\ndeleted file mode 100644\n--- a/docs/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n'
+  assert.match(errors(on('docs/old.md', deleted)).join('\n'), /git apply --summary: delete mode 100644 docs\/old\.md/)
+  const mode = 'diff --git a/docs/old.md b/docs/old.md\nold mode 100644\nnew mode 100755\n'
+  assert.match(errors(on('docs/old.md', mode)).join('\n'), /git apply --summary: mode change 100644 => 100755 docs\/old\.md/)
+  write(root, 'docs/b.bin', '\0\x02')
+  const binary = execFileSync('git', ['diff', '--binary', '--', 'docs/b.bin'], { cwd: root, encoding: 'utf8' })
+  git(root, 'checkout', '--', 'docs/b.bin')
+  assert.deepEqual(errors(on('docs/b.bin', binary)), ['$.findings[0].patch: it edits docs/b.bin as a binary file: a doc edit changes text'])
+  assert.match(errors({ ...drift, patch: 'diff --git a/lib/a.mjs b/lib/a.mjs\n' })[0], /^\$\.findings\[0\]\.patch: git apply cannot read it: /)
+  assert.deepEqual(errors({ ...drift, where: [{ file: join(root, 'lib/a.mjs'), line: 1 }, side] }), ['$.findings[0].where[0].file: an absolute path is refused; give it relative to the root, as lib/a.mjs'])
+  assert.deepEqual(errors(on('lib/a.mjs', patch)), [], 'a text edit of a tracked file passes')
+})
+
+test('c4: an accepted reply joins its doc patches into c4.diff, and a reply with none removes it', () => {
+  const { root, patch, drift } = docHost()
+  runChecks(root, { change: CHANGE, env: {} })
+  const recorded = judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }))
+  assert.equal(recorded.valid, true)
+  assert.equal(recorded.result.diff, `.superpowers/sdd/${CHANGE}/verify/c4.diff`)
+  assert.equal(readFileSync(join(root, recorded.result.diff), 'utf8'), patch)
+  assert.equal(judge(root, CHANGE, 'c4', c4Reply()).result.diff, null)
+  assert.equal(existsSync(join(root, recorded.result.diff)), false, 'no doc patch: no c4.diff')
+})
+
+const WAITING = "c4 has 1 doc edit(s) to apply: run verify.mjs doc-edit, or record the developer's decline as a ruling on doc-edit"
+
+test('verdict: a waiting doc edit refuses until doc-edit commits it or the developer declines it', () => {
+  const { root, drift } = docHost()
+  runChecks(root, { change: CHANGE, env: {} })
+  judge(root, CHANGE, 'c8')
+  judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }))
+  let result = computeVerdict(root, { change: CHANGE })
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.refusals, [WAITING])
+  assert.equal(result.docEditCommand, `node "${SCRIPTS}/verify.mjs" doc-edit --message "<type(scope): description>" --change ${CHANGE} --root "${root}"`)
+  assert.equal(result.declineCommand, `node "${SCRIPTS}/ledger.mjs" ruling --check doc-edit --reason "<the developer's reason, in their words>" --change ${CHANGE} --root "${root}"`)
+  assert.match(renderReport(result, { change: CHANGE }), /Doc edits to apply: node "[^"]+verify\.mjs" doc-edit/)
+  assert.match(renderReport(result, { change: CHANGE }), /^Next step: run each re-dispatch command and dispatch the prompt it writes, run the doc-edit command, or the decline command on the developer's decline, ask the developer for each ruling, then compute the verdict again\.$/m)
+
+  const { record: ruling } = appendRecord(root, CHANGE, 'ruling', { check: 'doc-edit', reason: 'the spec is the side to fix' }, { env: {} })
+  result = computeVerdict(root, { change: CHANGE })
+  assert.equal(result.line, 'Verdict: PASS WITH WARNINGS')
+  const c4 = result.checks.find((c) => c.id === 'c4')
+  assert.deepEqual([c4.verdict, c4.display], ['warn', 'WARN'])
+  assert.ok(c4.summary.endsWith('; doc edits declined by the developer: the spec is the side to fix'), c4.summary)
+  const record = readFileSync(join(root, assemble(root, { change: CHANGE }).file), 'utf8')
+  assert.match(record, /\*\*Doc edits:\*\* declined by the developer: the spec is the side to fix \(ruling-1\)/)
+
+  judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }), { now: new Date(Date.parse(ruling.at) + 1000).toISOString() })
+  assert.deepEqual(computeVerdict(root, { change: CHANGE }).refusals, [WAITING], 'a decline before a newer reply does not cover it')
+})
+
+test('doc-edit commits the c4 patches alone, records them, keeps the session and runs the suite on a stale record', () => {
+  const { root, drift } = docHost()
+  runChecks(root, { change: CHANGE, env: {} })
+  judge(root, CHANGE, 'c8')
+  judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }))
+  const edit = () => verifyCli(['doc-edit', '--change', CHANGE, '--root', root, '--message', 'docs(adf): say twice'], { env: {} })
+  write(root, 'stray.txt', 'x\n')
+  assert.throws(edit, /the tree already holds changes \(stray\.txt\)/)
+  rmSync(join(root, 'stray.txt'))
+  const out = edit()
+  assert.deepEqual(out.files, ['lib/a.mjs'])
+  assert.equal(readFileSync(join(root, 'lib/a.mjs'), 'utf8'), '// greets twice\nexport const a = 1\n')
+  assert.equal(git(root, 'log', '-1', '--format=%s'), 'docs(adf): say twice')
+  assert.equal(out.record, 'doc-edit-1')
+  const docEdits = () => readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit')
+  assert.deepEqual(docEdits().map((r) => [r.sha, r.reply, r.files]), [[out.commit, `.superpowers/sdd/${CHANGE}/replies/verify-c4.json`, 'lib/a.mjs']])
+  assert.equal(out.run.cleared, null)
+  assert.equal(existsSync(join(verifyDir(root, CHANGE), 'c4.json')), true, 'the doc-edit commit keeps the session')
+  assert.equal(byId(out.run)['test-record'].verdict, 'fail', 'the edit made the record stale')
+  assert.equal(out.run.suite.status, 'pass')
+  assert.equal(out.run.ok, true)
+  assert.throws(edit, new RegExp(`the doc edits of \\.superpowers/sdd/${CHANGE}/replies/verify-c4\\.json are already committed in ${out.commit.slice(0, 7)}`))
+  assert.equal(docEdits().length, 1)
+
+  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS')
+  const assembled = assemble(root, { change: CHANGE, commit: true })
+  assert.match(readFileSync(join(root, assembled.file), 'utf8'), new RegExp(`\\*\\*Doc edits:\\*\\*\\n\\n- \`${out.commit}\`: lib/a\\.mjs`))
+  assert.equal(git(root, 'status', '--porcelain'), '', 'the record commit keeps the tree clean')
+
+  writeDeveloper(root, { change: CHANGE, text: 'The greeting was read aloud.', verdict: 'pass' })
+  assert.equal(existsSync(join(verifyDir(root, CHANGE), 'c4.diff')), true)
+  assert.throws(edit, /the c4 section lists no doc edit to apply/)
+})
+
+// A host whose c4 reply carries `drift`, recorded after the run and the c8 reply.
+function docJudged() {
+  const docs = docHost()
+  runChecks(docs.root, { change: CHANGE, env: {} })
+  judge(docs.root, CHANGE, 'c8')
+  judge(docs.root, CHANGE, 'c4', c4Reply({ findings: [docs.drift] }))
+  return docs
+}
+
+test('doc-edit refuses, writing nothing, a message, section, reply or c4.diff the accepted c4 reply does not back, and a patch the guard refuses', () => {
+  const { root, drift } = docJudged()
+  const dir = verifyDir(root, CHANGE)
+  const edit = (message = 'docs(adf): say twice') => docEdit(root, { change: CHANGE, message, env: {} })
+  const nothingWritten = () => {
+    assert.equal(git(root, 'status', '--porcelain'), '')
+    assert.equal(readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit').length, 0)
+  }
+  assert.throws(() => edit('say twice'), /the message must be a Conventional Commit/)
+  const diffFile = join(dir, 'c4.diff')
+  const diff = readFileSync(diffFile, 'utf8')
+  rmSync(diffFile)
+  assert.throws(edit, new RegExp(`no \\.superpowers/sdd/${CHANGE}/verify/c4\\.diff: record the verify c4 reply with dispatch\\.mjs reply`))
+  commit(root, { '.claude/settings.json': '{}\n' }, 'settings')
+  const settings = editPatch(root, '.claude/settings.json', '{ "permissions": { "allow": ["Bash"] } }\n')
+  writeFileSync(diffFile, settings)
+  assert.throws(edit, new RegExp(`c4\\.diff is not the joined patches of the c4 reply \\.superpowers/sdd/${CHANGE}/replies/verify-c4\\.json`))
+  writeFileSync(diffFile, diff)
+  const sectionFile = join(dir, 'c4.json')
+  const section = JSON.parse(readFileSync(sectionFile, 'utf8'))
+  writeFileSync(sectionFile, JSON.stringify({ ...section, reply: `.superpowers/sdd/${CHANGE}/replies/other.json` }))
+  assert.throws(edit, /the c4 section is not backed by the accepted reply: it is not the section of the last accepted verify c4 reply/)
+  const { reply, ...noReply } = section
+  writeFileSync(sectionFile, JSON.stringify(noReply))
+  assert.throws(edit, /the c4 section is not backed by the accepted reply: it is not the section of the last accepted verify c4 reply/)
+  writeFileSync(sectionFile, JSON.stringify(section))
+  // A reply and a c4.diff both rewritten on disk: the guard runs again.
+  const replyFile = join(root, reply)
+  const replyText = readFileSync(replyFile, 'utf8')
+  writeFileSync(replyFile, JSON.stringify(c4Reply({ findings: [{ ...drift, where: [{ file: '.claude/settings.json', line: 1 }, drift.where[1]], patch: settings }] })))
+  writeFileSync(diffFile, settings)
+  assert.throws(edit, /the doc edits are refused, and nothing was changed: it edits \.claude\/settings\.json, whose first segment starts with a dot/)
+  writeFileSync(replyFile, replyText)
+  writeFileSync(diffFile, diff)
+  commit(root, { 'lib/a.mjs': '// greets often\nexport const a = 1\n' }, 'often')
+  assert.throws(edit, /the doc edits no longer apply, and nothing was changed/)
+  nothingWritten()
+  commit(root, { 'lib/a.mjs': '// greets once\nexport const a = 1\n' }, 'once again')
+  assert.equal(edit().ok, true)
+})
+
+test('doc-edit takes its patch back when the commit fails, and names that state', () => {
+  const { root } = docJudged()
+  const hook = join(git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks', 'commit-msg')
+  mkdirSync(dirname(hook), { recursive: true })
+  writeFileSync(hook, "#!/bin/sh\necho 'refused by the host'\nexit 1\n")
+  chmodSync(hook, 0o755)
+  const head = git(root, 'rev-parse', 'HEAD')
+  assert.throws(() => docEdit(root, { change: CHANGE, message: 'docs(adf): say twice', env: {} }), /^Error: the doc edits were not committed, and the patch was reversed: the tree is as it was\. The commit failed: git failed to make the commit \(refused by the host\)/)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head)
+  assert.equal(git(root, 'status', '--porcelain'), '')
+  assert.equal(readFileSync(join(root, 'lib/a.mjs'), 'utf8'), '// greets once\nexport const a = 1\n')
+  assert.equal(readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit').length, 0)
+})
+
+test('assemble names the doc-edit commits of the verify session after verify c4 runs again with no patch', () => {
+  const { root } = docJudged()
+  const out = verifyCli(['doc-edit', '--change', CHANGE, '--root', root, '--message', 'docs(adf): say twice'], { env: {} })
+  writeDeveloper(root, { change: CHANGE, text: 'The greeting was read aloud.', verdict: 'pass' })
+  judge(root, CHANGE, 'c4', c4Reply())
+  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS')
+  const record = readFileSync(join(root, assemble(root, { change: CHANGE }).file), 'utf8')
+  assert.match(record, new RegExp(`\\*\\*Doc edits:\\*\\*\\n\\n- \`${out.commit}\`: lib/a\\.mjs`))
 })
 
 test('a verify reply goes through dispatch.mjs reply: one retry, then stop; a new session starts the count again', () => {

@@ -19,7 +19,7 @@ import { changeDir, globToRegExp, META_FILE, parseTasks, readChangeMeta, skipped
 import { parseName } from './dispatch.mjs'
 import { baseCheckPath, listGroups } from './groups.mjs'
 import { commitPaths } from './commit.mjs'
-import { appendRecord, readRecords, sessionOf, skillEditShas } from './ledger.mjs'
+import { appendRecord, appendScripted, docEditsOf, readRecords, sessionOf, skillEditShas } from './ledger.mjs'
 import { baseRef, EXTENSIONS } from './plan-symbols.mjs'
 import { readRegistry } from './registry.mjs'
 import { onlyOutsideReview } from './review-state.mjs'
@@ -27,10 +27,10 @@ import { c4Lines, c8Lines, fence as fenceText } from './reply-render.mjs'
 import { callHook, CORE, hookProviders, knowledgePaths } from './roles.mjs'
 import { scopeNaming } from './scope.mjs'
 import { checkSpecsBase, extractRequirementsSection, MESSAGES, parseDeltaSpec, validateProject } from './specs.mjs'
-import { countsOf, readTestRecord, SET_MESSAGE } from './suite.mjs'
+import { countsOf, lastCounted, NO_COUNT_LINE, readTestRecord, SET_MESSAGE } from './suite.mjs'
 import { defaultHome } from './runtime.mjs'
 import { gitIn } from './workspace.mjs'
-import { CHANGES_DIR, COMMIT_SCOPE, SETTINGS_FILE, SPECS_DIR } from './layout.mjs'
+import { CHANGES_DIR, COMMIT_SCOPE, ROOT, SETTINGS_FILE, SPECS_DIR } from './layout.mjs'
 import { isSetMessage } from './settings.mjs'
 
 export const CHECKS = {
@@ -56,10 +56,11 @@ export const RECORD_COMMIT = /^\*\*Commit:\*\*[ \t]*`?([0-9a-f]{7,40})`?[ \t]*$/
 export const REQUIRED_SECTIONS = ['c4', 'c8']
 export const DEVELOPER_ID = 'developer'
 export const SKILLS_DIR = '.claude/skills/'
-// The c8 candidates as the c8 reply is checked against them, and the CONFIRMED patches joined:
-// files of <verify> that are no section.
+// The c8 candidates as the c8 reply is checked against them, the CONFIRMED patches joined, and
+// the doc-drift patches of the c4 reply joined: files of <verify> that are no section.
 export const C8_CANDIDATES = 'c8-candidates.json'
 export const C8_DIFF = 'c8.diff'
+export const C4_DIFF = 'c4.diff'
 const NOT_SECTIONS = ['run.json', C8_CANDIDATES]
 
 export const verifyDir = (root, change) => join(root, '.superpowers', 'sdd', change, 'verify')
@@ -229,7 +230,7 @@ function checkDeltas(root, change) {
   }
   const text = lines.join('\n')
   if (byState.conflict.length > 0) return { verdict: 'fail', summary: `cannot be merged at archive: ${byState.conflict.join(', ')}`, text }
-  if (byState['needs sync'].length > 0) return { verdict: 'warn', summary: `needs sync, expected before archive: ${byState['needs sync'].join(', ')}`, text }
+  if (byState['needs sync'].length > 0) return { verdict: 'pass', summary: `needs sync, expected before archive: ${byState['needs sync'].join(', ')}`, text }
   return { verdict: 'pass', summary: `already synced: ${byState.synced.join(', ')}`, text }
 }
 
@@ -281,9 +282,11 @@ export function countsIn(text) {
 }
 
 // The accepted impl and fix replies (their `valid` events in attempts.jsonl, lib/attempts.mjs)
-// whose last covering test-run record (lib/suite.mjs runCovering) printed no count line, counts
-// more tests than the apply record, or cannot be read; a done reply that names no run at all. One
-// task's tests are a part of the whole suite, so a larger total means the record missed a suite.
+// with a covering test-run record (lib/suite.mjs runCovering) that cannot be read, with no run
+// that printed a count line, or whose last run that printed one (lib/suite.mjs lastCounted)
+// counts more tests than the apply record; a done reply that names no run at all. A run with no
+// count line after a counted one, such as a type check, changes nothing. One task's tests are a
+// part of the whole suite, so a larger total means the record missed a suite.
 // The record's total is the runner summary countsOf reads in it, else its largest count.
 export function reconcileCounts(root, change, recordText) {
   const events = parseEvents(readLog(attemptsFile(root, change))).filter(
@@ -292,21 +295,22 @@ export function reconcileCounts(root, change, recordText) {
   const recordTotal = recordText === null ? null : countsOf(recordText)?.total ?? Math.max(0, ...countsIn(recordText))
   const warnings = []
   for (const { name, result } of events) {
-    const last = (result.tests.runs ?? []).at(-1)
-    if (!last) {
+    const runs = result.tests.runs ?? []
+    if (runs.length === 0) {
       if (/^DONE/.test(result.status ?? '')) warnings.push(`${name}: the reply names no covering test run`)
       continue
     }
-    let record
+    let records
     try {
-      record = readTestRecord(resolve(root, last.file))
+      records = runs.map((run) => ({ file: run.file, counts: readTestRecord(resolve(root, run.file)).counts }))
     } catch (error) {
       warnings.push(`${name}: ${error.message}`)
       continue
     }
-    if (record.counts === null) warnings.push(`${name}: the covering run ${last.file} printed no count line`)
-    else if (recordTotal !== null && record.counts.total > recordTotal) {
-      warnings.push(`${name}: the covering run ${last.file} counts ${record.counts.total} tests, more than the apply record (${recordTotal})`)
+    const counted = lastCounted(records)
+    if (counted === null) warnings.push(`${name}: ${NO_COUNT_LINE}`)
+    else if (recordTotal !== null && counted.counts.total > recordTotal) {
+      warnings.push(`${name}: the covering run ${counted.file} counts ${counted.counts.total} tests, more than the apply record (${recordTotal})`)
     }
   }
   return { replies: events.length, warnings }
@@ -429,8 +433,11 @@ export function pathMatcher(entry) {
 }
 
 // The knowledge provider's declared paths (lib/roles.mjs knowledgePaths) are allowed like the
-// registry's outsidePlan globs: an ingest writes the knowledge base, which no plan names.
-function checkOutOfPlan(root, change, git, base, skillEdits, knowledge) {
+// registry's outsidePlan globs: an ingest writes the knowledge base, which no plan names. A
+// doc-edit commit (`verify.mjs doc-edit`; `docEdits`, the ledger's records) is exempt for the
+// files its record lists, and only those: the c4 patches it applied. No "Added during apply" line
+// is written for them: the record and the record's c4 section name the edit.
+function checkOutOfPlan(root, change, git, base, skillEdits, knowledge, docEdits = []) {
   if (base.error) return { verdict: 'not-run', summary: `no commit range: ${base.error}`, text: base.error }
   const planPath = join(changeDir(root, change), 'plan.md')
   if (!existsSync(planPath)) return { verdict: 'fail', summary: `${change} has no plan.md`, text: `${planPath} is missing` }
@@ -445,6 +452,15 @@ function checkOutOfPlan(root, change, git, base, skillEdits, knowledge) {
     if (!full) throw Object.assign(new Error(from === 'ledger' ? `the ledger's skill-edit ${sha} is not a commit` : `--skill-edit ${sha} is not a commit`), { skillEdit: true })
     return full
   })
+  // The files of each doc-edit commit, by its full sha; a record whose sha is no commit (a rewritten
+  // history) exempts nothing, and the output names it.
+  const docFiles = new Map()
+  const noCommit = []
+  for (const { sha, files } of docEdits) {
+    const full = attempt(() => git('rev-parse', '--verify', '--quiet', `${sha}^{commit}`))
+    if (full) docFiles.set(full, new Set([...(docFiles.get(full) ?? []), ...files]))
+    else noCommit.push(sha)
+  }
   const findings = []
   for (const { sha, subject, files } of commitsIn(git, `${base.ref}..HEAD`)) {
     const skillEdit = exempt.includes(sha)
@@ -455,6 +471,7 @@ function checkOutOfPlan(root, change, git, base, skillEdits, knowledge) {
       if (file.startsWith(prefix)) continue
       if (guideSet && file === SETTINGS_FILE) continue
       if (skillEdit && file.startsWith('.claude/skills/')) continue
+      if (docFiles.get(sha)?.has(file)) continue
       if (allowed.some((re) => re.test(file))) continue
       if (known.some((re) => re.test(file))) continue
       if (matchers.some((covers) => covers(file))) continue
@@ -463,7 +480,8 @@ function checkOutOfPlan(root, change, git, base, skillEdits, knowledge) {
   }
   const { unparsed } = planned
   const lines = [
-    `range ${base.ref}..HEAD; plan tasks: ${planned.tasks}; plan paths: ${entries.length}; outsidePlan globs: ${allowed.length}; skill-edit commits: ${exempt.length}`,
+    `range ${base.ref}..HEAD; plan tasks: ${planned.tasks}; plan paths: ${entries.length}; outsidePlan globs: ${allowed.length}; skill-edit commits: ${exempt.length}; doc-edit commits: ${docFiles.size}`,
+    ...(noCommit.length ? [`doc-edit records whose sha is no commit, which exempt nothing: ${noCommit.join(', ')}`] : []),
     `knowledge paths: ${knowledge.state === 'done' ? knowledge.paths.join(', ') || 'none' : `none (knowledge role ${knowledge.state})`}${knowledge.error ? `; ${knowledge.error}` : ''}`,
     `out of plan: ${findings.length === 0 ? 'none' : ''}`,
     ...findings.map((f) => `  ${f.sha} ${f.file} (${f.why})`),
@@ -536,11 +554,14 @@ export function extensionChecks(root, change, git, base, core) {
 // wrote run.json clears the directory itself, and so does a run at a HEAD other than the one
 // run.json names, unless every commit between changes only what no review reads (the change's
 // own directory, files the review filter excludes: lib/review-state.mjs onlyOutsideReview), as
-// verify's own record commit does. `fresh` forces the clearing. With no session id in the
-// environment and HEAD unmoved nothing is cleared unless `fresh` asks.
+// verify's own record commit does. A commit a `doc-edit` record of the ledger names keeps the
+// session too: it applies the patches of the session's own c4 reply, so the c4 and c8 sections
+// still describe the range, and review round 1 reads the commit. `fresh` forces the clearing.
+// With no session id in the environment and HEAD unmoved nothing is cleared unless `fresh` asks.
 //
 // The approved skill edits are the ledger's `skill-edit` records, read on every run, plus any
-// `skillEdits` the caller names.
+// `skillEdits` the caller names. The doc edits are its `doc-edit` records: out-of-plan exempts the
+// files each one lists.
 export function runChecks(rootArg, { change, skillEdits = [], tracks = 'tasks.md', fresh = false, env = process.env, now = new Date().toISOString(), home = defaultHome(env) }) {
   const root = resolve(rootArg)
   if (!existsSync(changeDir(root, change))) throw new Error(`no change "${change}" in ${root}/${CHANGES_DIR}`)
@@ -550,16 +571,18 @@ export function runChecks(rootArg, { change, skillEdits = [], tracks = 'tasks.md
   const session = sessionOf(env)
   const previous = attempt(() => JSON.parse(readFileSync(join(outDir, 'run.json'), 'utf8')))
   const head = attempt(() => git('rev-parse', 'HEAD'))
+  const records = readRecords(root, change)
+  const docEdits = docEditsOf(records)
   const cleared = fresh
     ? 'fresh'
     : previous && session && previous.session !== session
       ? 'new session'
-      : previous?.head && head && previous.head !== head && !onlyOutsideReview(root, change, previous.head)
+      : previous?.head && head && previous.head !== head && !onlyOutsideReview(root, change, previous.head, { keep: docEdits.map((d) => d.sha) })
         ? 'head moved'
         : null
   if (cleared) rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
-  const ledgerShas = skillEditShas(readRecords(root, change))
+  const ledgerShas = skillEditShas(records)
   const edits = [...ledgerShas.map((sha) => ({ sha, from: 'ledger' })), ...skillEdits.filter((sha) => !ledgerShas.includes(sha)).map((sha) => ({ sha, from: 'argument' }))]
   const guard = (fn) => {
     try {
@@ -577,7 +600,7 @@ export function runChecks(rootArg, { change, skillEdits = [], tracks = 'tasks.md
     tree: guard(() => checkTree(git, base)),
     'test-record': guard(() => checkTestRecord(root, change, git)),
     worktrees: guard(() => checkWorktrees(root, change, git)),
-    'out-of-plan': guard(() => checkOutOfPlan(root, change, git, base, edits, knowledgePaths(root, { ...CORE, home })))
+    'out-of-plan': guard(() => checkOutOfPlan(root, change, git, base, edits, knowledgePaths(root, { ...CORE, home }), docEdits))
   }
   const checks = Object.entries(results).map(([id, { verdict, summary, text, countWarnings }]) => {
     writeFileSync(join(outDir, `${id}.txt`), `${text}\n`)
@@ -620,14 +643,18 @@ function validSection(section, id, root) {
   return errors
 }
 
+// The last `valid` event of the `verify <id>` dispatch since the session started, or undefined.
+function lastAccepted(root, change, id, since) {
+  return parseEvents(readLog(attemptsFile(root, change)))
+    .filter((e) => e.name === `verify ${id}` && e.event === 'valid' && (since === null || String(e.at ?? '') >= since))
+    .at(-1)
+}
+
 // A c4 or c8 section is written by `dispatch.mjs reply` (lib/verify-reply.mjs) from an accepted
 // reply, never by an agent: it must name the reply of the last `valid` event of its dispatch since
 // the session started, and carry that event's computed verdict. Null when it does.
 function unbackedSection(root, change, id, section, since) {
-  const accepted = parseEvents(readLog(attemptsFile(root, change))).filter(
-    (e) => e.name === `verify ${id}` && e.event === 'valid' && (since === null || String(e.at ?? '') >= since)
-  )
-  const last = accepted.at(-1)
+  const last = lastAccepted(root, change, id, since)
   if (!last) return `no accepted verify ${id} reply is recorded in this session; record the reply with dispatch.mjs reply, which writes the section`
   if (typeof section.reply !== 'string' || resolve(root, section.reply) !== resolve(root, last.file)) {
     return `it is not the section of the last accepted verify ${id} reply (${relative(root, resolve(root, last.file))}); record the reply with dispatch.mjs reply, which writes the section`
@@ -643,18 +670,34 @@ export function checkRulings(records) {
   return rulings
 }
 
+// The doc edits of an accepted c4 section: `none` when its result lists no `fix` item, `applied`
+// when a `doc-edit` record names its reply, `declined` when the developer's ruling on doc-edit is
+// the latest on that id and not older than the last accepted c4 reply of the session (a decline
+// of an earlier reply does not cover a newer one), and `waiting` otherwise.
+function docEditState(root, change, section, records, rulings, since) {
+  const fix = section?.result?.fix ?? []
+  if (fix.length === 0) return { state: 'none' }
+  const reply = resolve(root, String(section.reply))
+  if (docEditsOf(records).some((d) => resolve(root, d.reply) === reply)) return { state: 'applied' }
+  const ruling = rulings.get('doc-edit')
+  const accepted = lastAccepted(root, change, 'c4', since)
+  if (ruling && accepted && String(ruling.at ?? '') >= String(accepted.at ?? '')) return { state: 'declined', ruling }
+  return { state: 'waiting', count: fix.length }
+}
+
 // A refusal names what resolves it: `redispatch` lists the section ids whose dispatch (or
 // writer) must run again, `needsRuling` the checks that were not run and wait for the
-// developer's ruling, and `rerun` is true when a script check's output is gone and
-// `verify.mjs run` must run again.
+// developer's ruling, `rerun` is true when a script check's output is gone and
+// `verify.mjs run` must run again, and `docEdit` is true while a doc edit of c4 waits.
 const PLUGIN_SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..')
 const script = (name) => `node "${join(PLUGIN_SCRIPTS, name)}"`
 
 // The exact command that resolves each id of a refusal: the call that writes a section again
 // (the prompt of a dispatch, the suite run, the developer's record), the ledger ruling with the
 // developer's reason left to fill, and the run. `null` for a section id no writer owns: a stray
-// file to remove.
-export function resolutionCommands(root, change, { redispatch = [], needsRuling = [], rerun = false }) {
+// file to remove. A waiting doc edit gives two: `verify.mjs doc-edit`, and the ledger ruling on
+// doc-edit that records the developer's decline; both null without one.
+export function resolutionCommands(root, change, { redispatch = [], needsRuling = [], rerun = false, docEdit = false }) {
   const at = `--change ${change} --root "${root}"`
   const writer = (id) => {
     if (REQUIRED_SECTIONS.includes(id)) return `${script('dispatch.mjs')} prompt --role verify --check ${id} ${at}`
@@ -665,7 +708,9 @@ export function resolutionCommands(root, change, { redispatch = [], needsRuling 
   return {
     redispatchCommands: redispatch.map((id) => ({ id, command: writer(id) })),
     rulingCommands: needsRuling.map((id) => ({ id, command: `${script('ledger.mjs')} ruling --check ${id} --reason "<the developer's reason, in their words>" ${at}` })),
-    rerunCommand: rerun ? `${script('verify.mjs')} run ${at}` : null
+    rerunCommand: rerun ? `${script('verify.mjs')} run ${at}` : null,
+    docEditCommand: docEdit ? `${script('verify.mjs')} doc-edit --message "<type(scope): description>" ${at}` : null,
+    declineCommand: docEdit ? `${script('ledger.mjs')} ruling --check doc-edit --reason "<the developer's reason, in their words>" ${at}` : null
   }
 }
 
@@ -677,6 +722,7 @@ export function computeVerdict(rootArg, { change }) {
   const run = JSON.parse(readFileSync(runFile, 'utf8'))
   const since = run.started ?? run.at ?? null
   const sections = new Map(run.checks.map((c) => [c.id, c]))
+  const accepted = new Map()
   const refusals = []
   const redispatch = new Set()
   const needsRuling = []
@@ -700,7 +746,10 @@ export function computeVerdict(rootArg, { change }) {
     if (errors.length > 0) {
       refusals.push(`${file}: ${errors.join('; ')}`)
       redispatch.add(id)
-    } else sections.set(id, { id, title: section.title, verdict: section.verdict, summary: section.summary, output: section.output })
+    } else {
+      sections.set(id, { id, title: section.title, verdict: section.verdict, summary: section.summary, output: section.output })
+      accepted.set(id, section)
+    }
   }
   for (const c of run.checks) {
     if (sections.get(c.id) === c && !existsSync(resolve(root, c.output))) {
@@ -716,7 +765,17 @@ export function computeVerdict(rootArg, { change }) {
       redispatch.add(id)
     }
   }
-  const rulings = checkRulings(readRecords(root, change))
+  const records = readRecords(root, change)
+  const rulings = checkRulings(records)
+  // A doc edit of c4 waits for verify.mjs doc-edit or the developer's decline; a decline shows on
+  // c4 and counts as a warning.
+  const docEdits = accepted.has('c4') ? docEditState(root, change, accepted.get('c4'), records, rulings, since) : { state: 'none' }
+  if (docEdits.state === 'waiting') refusals.push(`c4 has ${docEdits.count} doc edit(s) to apply: run verify.mjs doc-edit, or record the developer's decline as a ruling on doc-edit`)
+  if (docEdits.state === 'declined') {
+    const c = sections.get('c4')
+    const reason = docEdits.ruling.reason
+    sections.set('c4', { ...c, verdict: c.verdict === 'pass' ? 'warn' : c.verdict, summary: `${c.summary}; doc edits declined by the developer: ${reason}`, declined: reason })
+  }
   const ignoredRulings = []
   const checks = [...sections.values()].map((c) => {
     const ruling = rulings.get(c.id)
@@ -735,7 +794,7 @@ export function computeVerdict(rootArg, { change }) {
     }
   }
   if (refusals.length > 0) {
-    const ids = { redispatch: [...redispatch], needsRuling, rerun }
+    const ids = { redispatch: [...redispatch], needsRuling, rerun, docEdit: docEdits.state === 'waiting' }
     return { ok: false, error: 'the record cannot be given a verdict', refusals, ...ids, ...resolutionCommands(root, change, ids), checks, ignoredRulings }
   }
   const failing = checks.filter((c) => c.verdict === 'fail' && !c.accepted)
@@ -761,9 +820,10 @@ export function renderReport(result, { change, commit = null } = {}) {
       `Refusals:${listOrNone(result.refusals)}`,
       `Re-dispatch:${listOrNone((result.redispatchCommands ?? []).map((c) => `${c.id}: ${c.command ?? `no writer owns it; remove its section file from .superpowers/sdd/${change}/verify/`}`))}`,
       `Needs a ruling:${listOrNone((result.rulingCommands ?? []).map((c) => `${c.id}: ${c.command}`))}`,
+      ...(result.docEditCommand ? [`Doc edits to apply: ${result.docEditCommand}`, `Or, on the developer's decline: ${result.declineCommand}`] : []),
       ...(result.rerunCommand ? [`Re-run (a check output file is gone): ${result.rerunCommand}`] : []),
       '',
-      'Next step: run each re-dispatch command and dispatch the prompt it writes, ask the developer for each ruling, then compute the verdict again.'
+      `Next step: run each re-dispatch command and dispatch the prompt it writes, ${result.docEditCommand ? "run the doc-edit command, or the decline command on the developer's decline, " : ''}ask the developer for each ruling, then compute the verdict again.`
     ].join('\n')
   }
   const failing = result.checks.filter((c) => c.verdict === 'fail' && !c.accepted)
@@ -968,17 +1028,56 @@ export function patchOf(text) {
 
 export const gitApply = (root, args, patch) => execFileSync('git', ['apply', ...args, '-'], { cwd: root, input: patch, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
 
-// The paths a patch touches, both ends of a rename, from `git apply --numstat -z`.
-export function patchPaths(root, patch) {
+// The files of a patch from `git apply --numstat -z`: [{ paths, binary }], `paths` both ends of a
+// rename, `binary` true when git counts `-` lines for it.
+function patchFiles(root, patch) {
   const parts = gitApply(root, ['--numstat', '-z'], patch).split('\0')
-  const paths = []
+  const files = []
   for (let i = 0; i < parts.length; i++) {
     if (!parts[i]) continue
-    const [, , path] = parts[i].split('\t')
-    if (path) paths.push(path)
-    else paths.push(parts[++i], parts[++i])
+    const [added, deleted, path] = parts[i].split('\t')
+    files.push({ paths: (path ? [path] : [parts[++i], parts[++i]]).filter(Boolean), binary: added === '-' && deleted === '-' })
   }
-  return paths.filter(Boolean)
+  return files
+}
+
+// The paths a patch touches, both ends of a rename, from `git apply --numstat -z`.
+export const patchPaths = (root, patch) => patchFiles(root, patch).flatMap((f) => f.paths)
+
+// A patch as git apply takes it: a final newline added when missing.
+export const patchText = (patch) => (patch.endsWith('\n') ? patch : `${patch}\n`)
+
+// The doc-drift patches of a c4 reply, joined in finding order: the text of `<verify>/c4.diff`.
+export const c4Patches = (reply) => reply.findings.filter((f) => f.patch !== undefined).map((f) => patchText(f.patch)).join('')
+
+// The guard of a doc edit, shared by the c4 reply checker (lib/verify-reply.mjs) and docEdit:
+// { paths, errors }, the paths the patch edits relative to <root> and what refuses them. A doc
+// edit changes the text of committed files and nothing else:
+// - each path is a tracked file by its exact name: git's pathspec matches case by case, so `ADF/x`
+//   never stands for `adf/x` on a file system that ignores case, and a new file is not tracked;
+// - no path's first segment starts with a dot: agent, hook, permission and CI configuration
+//   (`.claude/`, `.github/`, `.husky/`, a root dotfile) take no doc edit;
+// - under adf/ only the change's own design.md: the specs are archive's, the records the scripts';
+// - no file is binary, and `git apply --summary` prints nothing: no creation, deletion, rename,
+//   copy or mode change.
+// Throws when git apply cannot read the patch.
+export function docPatchGuard(root, change, patch) {
+  const files = patchFiles(root, patch)
+  const paths = [...new Set(files.flatMap((f) => f.paths).map((p) => relative(root, resolve(root, p)).split('\\').join('/')))]
+  const dotted = (p) => p.split('/')[0].startsWith('.')
+  const asked = paths.filter((p) => !dotted(p))
+  const tracked = new Set(asked.length ? rawGit(root, '--literal-pathspecs', 'ls-files', '-z', '--', ...asked).split('\0') : [])
+  const design = `${changePrefix(change)}design.md`
+  const errors = []
+  for (const p of paths) {
+    if (dotted(p)) errors.push(`it edits ${p}, whose first segment starts with a dot: a doc edit never touches agent, hook, permission or CI configuration`)
+    else if (p.startsWith(`${ROOT}/`) && p !== design) errors.push(`it edits ${p}, under ${ROOT}/: of ${ROOT}/ only the change's design.md takes a doc edit`)
+    else if (!tracked.has(p)) errors.push(`it edits ${p}, which is no tracked file by that exact name: a doc edit changes the text of a committed file`)
+  }
+  for (const f of files) if (f.binary) errors.push(`it edits ${f.paths.join(', ')} as a binary file: a doc edit changes text`)
+  const summary = gitApply(root, ['--summary'], patch).split('\n').map((l) => l.trim()).filter(Boolean)
+  if (summary.length) errors.push(`it does more than edit text (git apply --summary: ${summary.join('; ')}): a doc edit creates, deletes, renames, copies and changes the mode of no file`)
+  return { paths, errors }
 }
 
 // Whether a patch applies cleanly in <root>, changing nothing: null when it does, else git's reason.
@@ -1037,6 +1136,81 @@ export function skillEdit(rootArg, { change, message, diff: diffArg = null, trac
   return { ok: true, commit: committed.commit, files: committed.files, record: record.id, diff: diffArg === null && diff !== null ? relOutput(change, C8_DIFF) : null, run }
 }
 
+// ---------------------------------------------------------------- the doc edits of verify c4
+
+// Applies `<verify>/c4.diff`, the doc-drift patches of the accepted c4 reply, all or none, commits
+// their files alone with the orchestrator's message, writes the ledger's scripted `doc-edit`
+// record (the sha, the c4 reply the section names, the committed files) and runs the checks
+// again; the CLI runs the suite after it on a stale record. No approval is asked: the edit is doc
+// text or a comment, and review round 1 reads the commit. The section, the reply and c4.diff lie
+// in a directory any agent can write, so none is trusted. Refused, writing nothing: when the c4
+// section lists no doc edit or is not the section of the last accepted c4 reply of the session;
+// when a doc-edit record already names that reply; when c4.diff is missing or is not that reply's
+// patches joined; when the guard (docPatchGuard) refuses a path; when the tree already holds a
+// change (the commit would take it too); and when the diff no longer applies. When the commit
+// fails, nothing is committed and the patch is reversed; the error names the state.
+export function docEdit(rootArg, { change, message, tracks = 'tasks.md', env = process.env, now }) {
+  const root = resolve(rootArg)
+  if (!existsSync(changeDir(root, change))) throw new Error(`no change "${change}" in ${root}/${CHANGES_DIR}`)
+  if (typeof message !== 'string' || !CONVENTIONAL.test(message)) throw new Error('the message must be a Conventional Commit: type(scope): description')
+  const dir = verifyDir(root, change)
+  const run = attempt(() => JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')))
+  if (!run) throw new Error(`no ${relOutput(change, 'run.json')}; run verify.mjs run first`)
+  const section = attempt(() => JSON.parse(readFileSync(join(dir, 'c4.json'), 'utf8')))
+  if (!(section?.result?.fix?.length > 0)) throw new Error('the c4 section lists no doc edit to apply')
+  const unbacked = unbackedSection(root, change, 'c4', section, run.started ?? run.at ?? null)
+  if (unbacked) throw new Error(`the c4 section is not backed by the accepted reply: ${unbacked}`)
+  const done = docEditsOf(readRecords(root, change)).find((d) => resolve(root, d.reply) === resolve(root, section.reply))
+  if (done) throw new Error(`the doc edits of ${section.reply} are already committed in ${done.sha.slice(0, 7)}`)
+  const reply = attempt(() => JSON.parse(readFileSync(resolve(root, section.reply), 'utf8')))
+  if (!Array.isArray(reply?.findings)) throw new Error(`the c4 reply ${section.reply} cannot be read; dispatch verify c4 again`)
+  const diffFile = join(dir, C4_DIFF)
+  if (!existsSync(diffFile)) throw new Error(`no ${relOutput(change, C4_DIFF)}: record the verify c4 reply with dispatch.mjs reply, which writes it`)
+  const diff = readFileSync(diffFile, 'utf8')
+  if (diff === '' || diff !== c4Patches(reply)) throw new Error(`${relOutput(change, C4_DIFF)} is not the joined patches of the c4 reply ${section.reply}; record the reply again with dispatch.mjs reply, which writes it`)
+  let guard
+  try {
+    guard = docPatchGuard(root, change, diff)
+  } catch (error) {
+    throw new Error(`git apply cannot read ${relOutput(change, C4_DIFF)}, and nothing was changed: ${String(error.stderr || error.message).trim()}`)
+  }
+  if (guard.errors.length > 0) throw new Error(`the doc edits are refused, and nothing was changed: ${guard.errors.join('; ')}`)
+  const dirty = changedPaths(root)
+  if (dirty.length > 0) throw new Error(`the tree already holds changes (${dirty.join(', ')}); commit or remove them before applying the doc edits`)
+  const failed = applyCheck(root, diff)
+  if (failed) throw new Error(`the doc edits no longer apply, and nothing was changed: ${failed}`)
+  const head = rawGit(root, 'rev-parse', 'HEAD').trim()
+  gitApply(root, [], diff)
+  let committed
+  try {
+    committed = commitPaths(root, { only: guard.paths, message })
+  } catch (error) {
+    const moved = attempt(() => rawGit(root, 'rev-parse', 'HEAD').trim()) !== head
+    if (moved) throw new Error(`HEAD moved from ${head.slice(0, 7)} during the doc-edit commit, but the commit step failed: ${error.message}; no doc-edit record was written: check the commit before verify runs again`)
+    throw new Error(`the doc edits were not committed, and ${reverseDocEdit(root, diff, guard.paths)}. The commit failed: ${error.message}`)
+  }
+  let record
+  try {
+    record = appendScripted(root, change, 'doc-edit', { sha: committed.commit, reply: section.reply, files: committed.files.join(',') }, { env, ...(now ? { now } : {}) }).record
+  } catch (error) {
+    throw new Error(`the doc edits are committed in ${committed.commit.slice(0, 7)}, but the ledger's doc-edit record was not written: ${error.message}; until it is, out-of-plan names the commit's files`)
+  }
+  const result = runChecks(root, { change, tracks, env, ...(now ? { now } : {}) })
+  return { ok: true, commit: committed.commit, files: committed.files, record: record.id, diff: relOutput(change, C4_DIFF), run: result }
+}
+
+// Takes back a doc edit that nothing committed: unstages its paths and reverses its patch. The
+// state, for the error: the tree as it was, or the files that still hold the edit.
+function reverseDocEdit(root, diff, paths) {
+  try {
+    rawGit(root, '--literal-pathspecs', 'restore', '--staged', '--', ...paths)
+    gitApply(root, ['-R'], diff)
+    return 'the patch was reversed: the tree is as it was'
+  } catch (error) {
+    return `the patch could not be reversed (${String(error.stderr || error.message).trim()}): ${paths.join(', ')} still hold the doc edits; restore them before verify runs again`
+  }
+}
+
 // ---------------------------------------------------------------- the record
 
 export const TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'schema', 'templates', 'verify.md')
@@ -1090,7 +1264,7 @@ function bulletsUnder(text, heading) {
 
 // Renders `adf/changes/<change>/verify.md` from the template, run.json, the sections and
 // their verbatim output files, the c4 and c8 replies (lib/reply-render.mjs, the JSON a section
-// names in `reply`), the verdict, the rulings and the approved skill edits, deciding nothing; refuses when the verdict refuses or HEAD moved since the run. The record's last line
+// names in `reply`), the verdict, the rulings, the approved skill edits and the doc edits, deciding nothing; refuses when the verdict refuses or HEAD moved since the run. The record's last line
 // is the verdict's `line`, checked after writing. With `commit`, the record is committed alone.
 export function assemble(rootArg, { change, commit = false, template = TEMPLATE, now = new Date().toISOString() }) {
   const root = resolve(rootArg)
@@ -1128,12 +1302,24 @@ export function assemble(rootArg, { change, commit = false, template = TEMPLATE,
   }
   const c4 = byId.has('c4') ? replyOf('c4') : null
   const c4l = c4 ? c4Lines(c4.reply, c4.result) : null
+  // The doc edits of the verify session: each doc-edit commit since the session started, with its
+  // files (a c4 dispatched again after it, as after verify.mjs developer, has no patch left), and
+  // the developer's decline the verdict counted; or none. The refusal still reads the current
+  // reply (docEditState).
+  const since = run.started ?? run.at ?? null
+  const docEditLine = (c) => {
+    const applied = docEditsOf(records.filter((r) => r.kind === 'doc-edit' && (since === null || String(r.at ?? '') >= since)))
+    const declined = c.declined ? `declined by the developer: ${c.declined} (${checkRulings(records).get('doc-edit').id})` : null
+    if (applied.length === 0 && declined) return `**Doc edits:** ${declined}`
+    return labelled('Doc edits', [...applied.map((d) => `\`${d.sha}\`: ${d.files.join(', ')}`), ...(declined ? [declined] : [])])
+  }
   const renderers = {
     c4: (c) => sectionOf(c, [
       `**Case:** ${c4.reply.case}`,
       labelled('Findings', c4l.findings),
       labelled('Hand-edited capability prose', c4l.proseEdits),
-      c4l.removalAccounting.length ? labelled('Removal accounting', c4l.removalAccounting) : '**Removal accounting:** N/A: no REMOVED or RENAMED requirement'
+      c4l.removalAccounting.length ? labelled('Removal accounting', c4l.removalAccounting) : '**Removal accounting:** N/A: no REMOVED or RENAMED requirement',
+      docEditLine(c)
     ], { verbatim: false }),
     'test-record': (c) => {
       const rerun = existsSync(join(dir, 'test-record.json'))

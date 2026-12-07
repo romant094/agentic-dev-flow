@@ -27,6 +27,12 @@ checks, not in one verification task at the end. As one task at the end, such a 
 surfaced four defects that became a third day of work, because each was found after the code
 causing it had been reviewed and merged.
 
+**A path checked by reading says why no test can.** A step that checks a path of a mechanism by
+reading, with no test, states on its own line why no test can cover it, such as real hardware or
+a live environment. "By reading" alone is no reason. No gate checks it: `verify c4` fails a path
+that nothing exercised unless a line of the change's files records why no test can, and this line
+is that record.
+
 **A plan states what to build, not the code that builds it.** Override writing-plans' rule that
 every step carry its full code: a task names its files, its interfaces with their signatures, the
 behaviour to deliver, the acceptance criteria, and for each test the break it catches — not the

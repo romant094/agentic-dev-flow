@@ -368,6 +368,32 @@ test('verify.mjs skill-edit --diff-file checks the lines the diff adds, by their
   assert.equal(hook(cmd('clean.diff'), r.root).code, 0)
 })
 
+test('verify.mjs doc-edit checks the files of c4.diff and the lines it adds', (t) => {
+  const r = repo()
+  t.after(() => rmSync(r.root, { recursive: true, force: true }))
+  r.write('adf/changes/x/design.md', 'one\ntwo\nthree\n')
+  const diff = (added) =>
+    [
+      'diff --git a/adf/changes/x/design.md b/adf/changes/x/design.md',
+      '--- a/adf/changes/x/design.md',
+      '+++ b/adf/changes/x/design.md',
+      '@@ -1,3 +1,4 @@',
+      ' one',
+      ' two',
+      `+${added}`,
+      ' three',
+      ''
+    ].join('\n')
+  const cmd = `node /p/scripts/verify.mjs doc-edit --change x --message 'docs(adf): x' --root ${r.root}`
+  assert.equal(hook(cmd, '/').code, 0)
+  r.write('.superpowers/sdd/x/verify/c4.diff', diff(RU))
+  const blocked = hook(cmd, '/')
+  assert.equal(blocked.code, 2)
+  assert.match(blocked.stderr, /adf\/changes\/x\/design\.md:3: /)
+  r.write('.superpowers/sdd/x/verify/c4.diff', diff('plain English'))
+  assert.equal(hook(cmd, '/').code, 0)
+})
+
 test('review.mjs assemble and mark check what they commit only with --commit', (t) => {
   const r = repo()
   t.after(() => rmSync(r.root, { recursive: true, force: true }))

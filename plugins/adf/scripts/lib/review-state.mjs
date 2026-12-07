@@ -600,12 +600,13 @@ export function standingRecord(root, change) {
 }
 
 // Whether HEAD moved from `from` only by commits no round reads (outsideReview); false when
-// `from` is not an ancestor of HEAD. Verify reads it too: such a move opens no new session.
-export function onlyOutsideReview(root, change, from) {
+// `from` is not an ancestor of HEAD. Verify reads it too: such a move opens no new session. A
+// commit whose sha is in `keep` counts as one no round reads: verify passes its doc-edit commits.
+export function onlyOutsideReview(root, change, from, { keep = [] } = {}) {
   const git = gitAt(root)
   if (!isAncestor(git, from, 'HEAD')) return false
   const config = reviewConfig(root)
-  return git('rev-list', `${from}..HEAD`).split('\n').filter(Boolean).every((sha) => outsideReview(git, sha, change, config))
+  return git('rev-list', `${from}..HEAD`).split('\n').filter(Boolean).every((sha) => keep.includes(sha) || outsideReview(git, sha, change, config))
 }
 
 // The commits after the last round's fix base that no round reviewed and that are neither a

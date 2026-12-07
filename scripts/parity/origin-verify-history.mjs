@@ -48,7 +48,7 @@
 //   prose-expansion     a Files bullet names the file only by prose ("the same two files for
 //                       `X`"); the plan instruction requires a backticked path per file
 //   no-plan             the change has no plan.md: the port fails, the origin passed vacuously
-//   needs-sync-warn     the record counted a pending delta as a pass; the port warns
+//   needs-sync-pass     the record warned on a pending delta; the port passes it, the normal state before archive (iteration 31)
 // Explained differences that are origin defects (the origin's verify was wrong):
 //   stale-section       out-of-plan: the section is worded as when the record was first
 //                       written, and the file arrived in a later commit, so the check was not
@@ -280,7 +280,10 @@ try {
           differ(change, 'deltas', stale ? 'stale-section' : null, { capability: name, recorded: theirs, port })
         }
       } else if (deltasRec.verdict !== result.deltas.verdict) {
-        const explained = deltasRec.verdict === 'pass' && result.deltas.verdict === 'warn' ? 'needs-sync-warn' : null
+        const explained =
+          deltasRec.verdict === 'warn' && result.deltas.verdict === 'pass' && result.deltas.summary.startsWith('needs sync')
+            ? 'needs-sync-pass'
+            : null
         differ(change, 'deltas', explained, { recorded: deltasRec.verdict, port: result.deltas.verdict })
       }
     }

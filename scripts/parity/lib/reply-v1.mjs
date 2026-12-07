@@ -28,7 +28,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkReply, replyContext } from '../../../plugins/adf/scripts/lib/reply.mjs'
-import { runCovering } from '../../../plugins/adf/scripts/lib/suite.mjs'
+import { NO_COUNT_LINE, runCovering } from '../../../plugins/adf/scripts/lib/suite.mjs'
 
 // A text that parses as a JSON object whose `role` is a v1 role, as that object; else null.
 export function asV1Reply(text) {
@@ -328,7 +328,7 @@ export function computedDiffers(role, v1, result) {
   const out = []
   if ((role === 'impl' || role === 'fix') && v1.status !== result.status) {
     const script = result.concerns.filter((c) => c.source === 'script')
-    const why = script.length === 0 ? 'agent-concerns' : script.every((c) => c.text.includes('printed no count line')) ? 'no-count-line' : 'script-concern'
+    const why = script.length === 0 ? 'agent-concerns' : script.every((c) => c.text === NO_COUNT_LINE) ? 'no-count-line' : 'script-concern'
     out.push(`status-computed (${v1.status} -> ${result.status}, ${why})`)
   }
   if (['review', 're-review', 'final-review', 'merge-review'].includes(role)) {

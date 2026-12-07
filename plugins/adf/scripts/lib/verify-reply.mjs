@@ -8,13 +8,25 @@
 //               each edit's position against `## Requirements` (proseEditsIn), and the REMOVED and
 //               RENAMED requirements of the deltas (lib/sweep.mjs sweepInputs). The reply's
 //               `proseEdits` and `removalAccounting` must answer each listed entry exactly once,
-//               and its `case` must be the one the change's files give.
+//               and its `case` must be the one the change's files give. An `exercised` entry
+//               nothing exercised may cite, as `untestable`, the line that records why no test
+//               can cover its path: a committed file of the prompt's Files in scope (c4Scope), by
+//               its path relative to <root>, and a line of it. A path something exercised cites
+//               none. A `doc-drift` finding may carry `patch`, the fix of its stale side: it edits
+//               only the text of files its `where` names (each path relative to <root>), each a
+//               tracked file by its exact name, no dot path, none under adf/ but the change's own
+//               design.md (lib/verify.mjs docPatchGuard), and passes `git apply --check` in
+//               <root>, alone and joined with the others; no other kind carries a patch.
 //               fail: a finding of a FAIL_KIND, an edit at or below `## Requirements`, a removal
-//               with no Code Disposition, one the code contradicts, or one whose old path is
-//               still reachable;
-//               warn: a finding of a WARN_KIND, an edit with no stated reason, a path of a new
-//               mechanism nothing exercised (`exercisedBy: null`);
+//               with no Code Disposition, one the code contradicts, one whose old path is still
+//               reachable, or a path of a new mechanism nothing exercised whose reply cites no
+//               line that records why no test can;
+//               warn: a finding of a WARN_KIND other than a doc-drift with a patch, an edit with
+//               no stated reason, a path of a new mechanism nothing exercised with that line cited;
 //               pass: anything else.
+//               A doc-drift with a patch goes to the list `fix`, not to `warn`: a doc edit that
+//               verify.mjs doc-edit applies before the record, which the verdict waits for. The
+//               patches are joined into `<verify>/c4.diff`, the diff that command applies.
 //   verify c8   each candidate line of `<verify>/c8-candidates.json` (verify.mjs prompts writes it
 //               with the .txt the agent reads) is answered exactly once; a CONFIRMED item carries a
 //               patch that touches its skill file, stays under .claude/skills/ and passes
@@ -26,8 +38,8 @@
 //
 // The retry of a refused reply follows the shared rule; its count starts again with each verify
 // session, at `started` in run.json (lib/verify.mjs runChecks).
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { attemptsFile, missingReply, readLog, recordReply, runSince, standing } from './attempts.mjs'
@@ -35,7 +47,7 @@ import { changeDir } from './changes.mjs'
 import { DispatchError, parseName, VERIFY_CHECKS } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { sweepInputs } from './sweep.mjs'
-import { applyCheck, C8_CANDIDATES, C8_DIFF, patchPaths, resolveBase, SKILLS_DIR, verifyDir } from './verify.mjs'
+import { applyCheck, C4_DIFF, c4Patches, C8_CANDIDATES, C8_DIFF, docPatchGuard, patchPaths, patchText, resolveBase, SKILLS_DIR, verifyDir } from './verify.mjs'
 import { gitIn } from './workspace.mjs'
 import { SPECS_DIR } from './layout.mjs'
 
@@ -130,9 +142,18 @@ export function c4Case(root, change) {
   return null
 }
 
+// The Files in scope of the c4 prompt, absolute: the change's design.md, specs/, tasks.md and
+// plan.md, and <verify>/developer.txt when it exists, since the checks run with the developer are
+// recorded runs. An `untestable` reply cites a line of one of these files.
+export function c4Scope(root, change) {
+  const dir = changeDir(root, change)
+  const developer = join(verifyDir(root, change), 'developer.txt')
+  return [join(dir, 'design.md'), join(dir, 'specs'), join(dir, 'tasks.md'), join(dir, 'plan.md'), ...(existsSync(developer) ? [developer] : [])]
+}
+
 // What the c4 prompt names and its reply is checked against.
 export function c4Inputs(root, change) {
-  return { case: c4Case(root, change), proseEdits: proseEditsIn(root, change), removals: removalsOf(root, change) }
+  return { case: c4Case(root, change), proseEdits: proseEditsIn(root, change), removals: removalsOf(root, change), scope: c4Scope(root, change) }
 }
 
 export const candidatesFile = (root, change) => join(verifyDir(root, change), C8_CANDIDATES)
@@ -146,6 +167,72 @@ export function c8Inputs(root, change) {
 }
 
 // ---------------------------------------------------------------- check and compute
+
+// Whether `path` lies under the directory `dir`.
+const under = (dir, path) => {
+  const rel = relative(dir, path)
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+// The lines of a file; a final newline ends the last line.
+const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
+
+// The errors of the `untestable` citations of `exercised`. A path is given relative to <root>, so
+// the committed record names no host path, and is compared in its normal form (`./a.md` is
+// `a.md`). It must be an existing, committed file that is an entry of the Files in scope or lies
+// under one (specs/), and the line must be within it. A context with no scope lists no file.
+function untestableErrors(exercised, { root, scope = [] }) {
+  const errors = []
+  const listed = scope.map((entry) => relative(root, entry))
+  exercised.forEach((e, i) => {
+    if (!e.untestable) return
+    const path = `$.exercised[${i}].untestable`
+    if (e.exercisedBy !== null) return errors.push(`${path}: ${e.path} was exercised, so it records no reason`)
+    const { file, line } = e.untestable.where
+    const abs = resolve(root, file)
+    if (isAbsolute(file)) return errors.push(`${path}.where.file: an absolute path is refused; give it relative to the root, as ${rel(root, abs)}`)
+    const cited = relative(root, abs)
+    const inScope = listed.some((entry) => cited === entry || under(entry, cited))
+    if (!inScope || !attempt(() => statSync(abs).isFile())) return errors.push(`${path}.where.file: ${file} is not a file of the Files in scope`)
+    // The record cites committed text: an untracked or modified file is not a record yet. A file
+    // git ignores (developer.txt, under .superpowers/) has nothing to commit.
+    if (rawGit(root, 'status', '--porcelain', '--untracked-files=all', '--', cited).trim()) {
+      return errors.push(`${path}.where.file: ${file} has uncommitted changes; commit it, run verify.mjs run and dispatch verify c4 again`)
+    }
+    const lines = lineCount(readFileSync(abs, 'utf8'))
+    if (line > lines) errors.push(`${path}.where.line: ${file} has ${lines} line(s), not ${line}`)
+  })
+  return errors
+}
+
+// The errors of one finding's patch, `at` the finding's place in the reply. Only a doc-drift
+// carries one. The record renders the finding's `where`, so each file of it is given relative to
+// <root>: an absolute one would put a host path in the record. Each path the patch edits is
+// compared in its normal form relative to <root>, as the `where` files are (`./lib/a.mjs` is
+// `lib/a.mjs`), and must be one of them. The guard verify.mjs doc-edit runs again
+// (lib/verify.mjs docPatchGuard) refuses what a doc edit never touches: a dot path, a file under
+// adf/ but the change's own design.md, a file not tracked by that exact name, a binary file, and a
+// creation, deletion, rename, copy or mode change. The patch must apply in <root> as it stands.
+function patchErrors(finding, at, { root, change }) {
+  const path = `${at}.patch`
+  if (finding.kind !== 'doc-drift') return [`${path}: only a doc-drift finding carries a patch`]
+  const absolute = finding.where.flatMap((w, j) => (isAbsolute(w.file) ? [`${at}.where[${j}].file: an absolute path is refused; give it relative to the root, as ${rel(root, w.file)}`] : []))
+  if (absolute.length) return absolute
+  const patch = patchText(finding.patch)
+  let guard
+  try {
+    guard = docPatchGuard(root, change, patch)
+  } catch (error) {
+    return [`${path}: git apply cannot read it: ${String(error.stderr || error.message).trim()}`]
+  }
+  const named = finding.where.map((w) => rel(root, resolve(root, w.file)))
+  const errors = [
+    ...guard.paths.filter((p) => !named.includes(p)).map((p) => `${path}: it edits ${p}, a file the finding's where does not name`),
+    ...guard.errors.map((e) => `${path}: ${e}`)
+  ]
+  if (errors.length) return errors
+  const failed = applyCheck(root, patch)
+  return failed ? [`${path}: git apply --check refuses it in ${root}: ${failed}`] : []
+}
 
 // Each listed key answered exactly once: the errors, with `path` the reply's array.
 function answered(path, given, listed, describe) {
@@ -165,9 +252,18 @@ const c4 = {
   check(reply, ctx) {
     const errors = []
     if (ctx.case !== null && reply.case !== ctx.case) errors.push(`$.case: the change's files give "${ctx.case}", not "${reply.case}"`)
+    const patches = []
     reply.findings.forEach((f, i) => {
       if (f.kind === 'doc-drift' && f.where.length < 2) errors.push(`$.findings[${i}].where: a doc-drift names both sides, a file and a line on each`)
+      if (f.patch === undefined) return
+      const refused = patchErrors(f, `$.findings[${i}]`, ctx)
+      errors.push(...refused)
+      if (refused.length === 0) patches.push(patchText(f.patch))
     })
+    if (errors.length === 0 && patches.length > 1) {
+      const failed = applyCheck(ctx.root, patches.join(''))
+      if (failed) errors.push(`$.findings: the doc-drift patches do not apply together (git apply --check: ${failed}); give the edits of one file as one patch`)
+    }
     const full = (sha) => attempt(() => gitIn(ctx.root)('rev-parse', '--verify', '--quiet', `${sha}^{commit}`))
     const edits = reply.proseEdits.map((p, i) => {
       const sha = full(p.commit)
@@ -178,14 +274,17 @@ const c4 = {
     errors.push(...answered('$.proseEdits', edits, listedEdits, (k) => { const [cap, sha] = k.split(' '); return `the edit of ${cap} in ${short(sha)}` }))
     const removals = reply.removalAccounting.map((r) => `${r.op} ${r.requirement}`)
     errors.push(...answered('$.removalAccounting', removals, ctx.removals.map((r) => `${r.op} ${r.requirement}`), (k) => k))
+    errors.push(...untestableErrors(reply.exercised, ctx))
     return errors
   },
   compute(reply, ctx) {
     const fail = []
     const warn = []
+    const fix = []
     const where = (f) => f.where.map((w) => (Number.isInteger(w.line) ? `${w.file}:${w.line}` : w.file)).join(', ')
     for (const f of reply.findings) {
       if (FAIL_KINDS.includes(f.kind)) fail.push(`${f.kind} at ${where(f)}`)
+      else if (f.kind === 'doc-drift' && f.patch !== undefined) fix.push(`${f.kind} at ${where(f)}`)
       else if (WARN_KINDS.includes(f.kind)) warn.push(`${f.kind} at ${where(f)}`)
     }
     const position = new Map(ctx.proseEdits.map((p) => [`${p.capability} ${p.commit}`, p.position]))
@@ -204,16 +303,23 @@ const c4 = {
       if (!r.holds) fail.push(`the code contradicts the disposition of ${name}`)
       if (r.oldPathReachable) fail.push(`the old path of ${name} is still reachable`)
     }
-    for (const e of reply.exercised) if (e.exercisedBy === null) warn.push(`nothing exercised ${e.mechanism}: ${e.path}`)
+    for (const e of reply.exercised) {
+      if (e.exercisedBy !== null) continue
+      if (e.untestable) warn.push(`nothing exercised ${e.mechanism}: ${e.path}`)
+      else fail.push(`nothing exercised ${e.mechanism}: ${e.path}, and no file records why no test can`)
+    }
     const verdict = fail.length ? 'fail' : warn.length ? 'warn' : 'pass'
-    return { check: 'c4', verdict, summary: summaryOf(fail, warn, reply.summary), fail, warn, proseEdits }
+    return { check: 'c4', verdict, summary: summaryOf(fail, warn, reply.summary, fix), fail, warn, fix, proseEdits }
   }
 }
 
-function summaryOf(fail, warn, text) {
+// The summary a section shows: what fails, what warns and, for c4, the doc edits, which a pass
+// would hide otherwise, then the reply's own text.
+function summaryOf(fail, warn, text, fix = []) {
   const parts = []
   if (fail.length) parts.push(`fails: ${fail.join('; ')}`)
   if (warn.length) parts.push(`warns: ${warn.join('; ')}`)
+  if (fix.length) parts.push(`doc edits: ${fix.join('; ')}`)
   return parts.length ? `${parts.join('. ')}. ${text}` : text
 }
 
@@ -229,7 +335,7 @@ const c8 = {
         if (c.patch !== undefined) errors.push(`${path}: only a CONFIRMED item carries a patch`)
         return
       }
-      const patch = c.patch.endsWith('\n') ? c.patch : `${c.patch}\n`
+      const patch = patchText(c.patch)
       let paths
       try {
         paths = patchPaths(ctx.root, patch)
@@ -296,8 +402,10 @@ const rel = (root, path) => relative(root, path).split('\\').join('/')
 
 // `dispatch.mjs reply` for `verify c4` and `verify c8`: checks the reply, records its event, and on
 // a valid one writes the section `<verify>/<id>.json` { id, title, verdict, summary, output, reply,
-// result } (output and reply both the reply file, relative to <root>) and, for c8, `<verify>/c8.diff`
-// (removed when nothing is CONFIRMED). Returns recordReply's result with `result` and `section`.
+// result } (output and reply both the reply file, relative to <root>) and the reply's patches
+// joined in their order: `<verify>/c8.diff` from the CONFIRMED items of c8, `<verify>/c4.diff` from
+// the doc-drift findings of c4, removed when there is none. `result.diff` is that file relative to
+// <root>, or null. Returns recordReply's result with `result` and `section`.
 // A missing reply file keeps `prose`, read through `transcripts` (lib/attempts.mjs missingReply).
 export function recordVerifyReply(rootArg, change, { name, file, resume = true, now = new Date().toISOString(), transcripts = {} }) {
   const root = resolve(rootArg)
@@ -312,16 +420,15 @@ export function recordVerifyReply(rootArg, change, { name, file, resume = true, 
   const checked = text === null ? { valid: false, result: null, ...missingReply(path, { name, repoPath: root, ...transcripts }) } : checkVerifyReply(check, text, () => verifyContext(root, change, check))
   const result = checked.valid ? checked.result : undefined
   const dir = verifyDir(root, change)
-  const diff = join(dir, C8_DIFF)
-  const patches = checked.valid && check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED').map((c) => (c.patch.endsWith('\n') ? c.patch : `${c.patch}\n`)) : []
-  if (checked.valid && check === 'c8') result.diff = patches.length ? rel(root, diff) : null
+  const diff = join(dir, check === 'c8' ? C8_DIFF : C4_DIFF)
+  // c4Patches gives the text verify.mjs doc-edit compares c4.diff with.
+  const joined = !checked.valid ? '' : check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED').map((c) => patchText(c.patch)).join('') : c4Patches(checked.reply)
+  if (checked.valid) result.diff = joined ? rel(root, diff) : null
   const recorded = recordReply(root, change, { name, file: path, errors: checked.errors, result, prose: checked.prose, resume, since, now })
   if (!checked.valid) return recorded
   mkdirSync(dir, { recursive: true })
-  if (check === 'c8') {
-    if (patches.length) writeFileSync(diff, patches.join(''))
-    else rmSync(diff, { force: true })
-  }
+  if (joined) writeFileSync(diff, joined)
+  else rmSync(diff, { force: true })
   const section = { id: check, title: TITLES[check], verdict: result.verdict, summary: result.summary, output: rel(root, path), reply: rel(root, path), result }
   const sectionFile = join(dir, `${check}.json`)
   writeFileSync(sectionFile, `${JSON.stringify(section, null, 2)}\n`)

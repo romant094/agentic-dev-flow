@@ -4,6 +4,7 @@
 - plugins/adf/scripts/lib/propose.mjs
 - plugins/adf/scripts/lib/mr-links.mjs
 - plugins/adf/schema/instructions/propose.md
+- plugins/adf/schema/instructions/plan.md
 -->
 
 # /adf:propose
@@ -52,6 +53,8 @@ It writes these files under `adf/changes/<name>/`:
 `verify.md` and `review.md` come from later commands.
 
 Each artifact has gates. The command fixes the findings of a gate in the artifact before it goes on.
+
+A step of `plan.md` that checks a path by reading, with no test, says on its line why no test can cover it, such as real hardware or a live environment. `/adf:verify` fails a path of a new mechanism that nothing exercised, unless a line of the change's files gives that reason.
 
 The commit holds the change directory and nothing else. Its message is `docs(adf): propose <name>`. The commit refuses while an artifact is not done, while a gate fails, or while anything else is staged.
 

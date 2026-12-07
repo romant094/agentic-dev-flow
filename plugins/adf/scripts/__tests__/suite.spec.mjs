@@ -12,7 +12,7 @@ import { baseCheckPath } from '../lib/groups.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
 import { appendRecord } from '../lib/ledger.mjs'
 import { initRegistry, readRegistry } from '../lib/registry.mjs'
-import { countLines, countsOf, failingIn, readCommand, readTestRecord, runCovering, runSuite, writeCommand } from '../lib/suite.mjs'
+import { countLines, countsOf, failingIn, lastCounted, readCommand, readTestRecord, runCovering, runSuite, writeCommand } from '../lib/suite.mjs'
 import { isStale, readMarker, runMarker, waitForRun } from '../lib/suite-run.mjs'
 import { computeVerdict, runChecks, verifyDir } from '../lib/verify.mjs'
 import { create } from '../lib/workspace.mjs'
@@ -617,6 +617,13 @@ test('a covering runner with no count line records counts: null', () => {
   const r = runCovering(root, { change: CHANGE, name: 'lint', command: 'node runner.cjs none', worktree: root })
   assert.deepEqual([r.exit, r.counts, r.failing], [0, null, []])
   assert.equal(readTestRecord(join(root, r.file)).counts, null)
+})
+
+test('lastCounted gives the last run whose counts are not null, or null', () => {
+  const counted = { counts: { pass: 1, fail: 0, skipped: 0, total: 1 } }
+  assert.equal(lastCounted([counted, { counts: null }]), counted)
+  assert.equal(lastCounted([{ counts: null }]), null)
+  assert.equal(lastCounted([]), null)
 })
 
 test('covering refuses with exit 1, a usage error exits 2, and readTestRecord rejects a bad record', () => {
