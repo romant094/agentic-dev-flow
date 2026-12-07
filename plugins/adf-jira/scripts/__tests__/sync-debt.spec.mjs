@@ -33,7 +33,7 @@ const FACTS = {
   workflow: {}
 }
 
-function host({ config = CONFIG, files = {} } = {}) {
+function host({ config = CONFIG, files = {}, facts = FACTS } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'adf-jira-sync-debt-'))
   const write = (path, text) => {
     mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -41,7 +41,7 @@ function host({ config = CONFIG, files = {} } = {}) {
   }
   write('.claude/adf-extensions.json', JSON.stringify({ contract: '1.7', debt: { root: 'debt' }, extensions: [{ plugin: 'adf-jira@agentic-dev-flow', config }] }))
   write('.claude/.env', 'JIRA_PAT=token-value\n')
-  write('.claude/jira/profile/discovered.json', JSON.stringify(FACTS))
+  write('.claude/jira/profile/discovered.json', JSON.stringify(facts))
   write('debt/index.md', ROOT)
   write('debt/snmp/index.md', SNMP)
   write('debt/ui/index.md', UI)
@@ -56,6 +56,12 @@ const TREE = () => ({
   'PROJ-20': issue('PROJ-20', { type: 'Sub-task', subtask: true, parent: 'PROJ-1', summary: 'Stale child' }),
   'PROJ-21': issue('PROJ-21', { type: 'Bug', status: 'In Progress', summary: 'Parse crash' }),
   'PROJ-22': issue('PROJ-22', { type: 'Bug', status: 'Closed', summary: 'Old crash' })
+})
+const MORE = () => ({
+  ...TREE(),
+  'PROJ-23': issue('PROJ-23', { type: 'Task', summary: 'Unrelated task' }),
+  'PROJ-24': issue('PROJ-24', { type: 'Story', summary: 'Linked by epic link', fields: { customfield_10100: 'PROJ-1' } }),
+  'PROJ-25': issue('PROJ-25', { type: 'Bug', summary: 'Open bug' })
 })
 const deps = (root, jira = fakeJira({ issues: TREE() })) => ({ cwd: root, run: () => null, now: () => NOW, ignored: () => true, home: join(root, 'home'), processEnv: {}, fetch: jira.fetch })
 const call = (root, ...argv) => main(argv, deps(root))
@@ -180,7 +186,7 @@ describe('sync-debt.mjs state reads Jira', () => {
 describe('sync-debt.mjs check-groups', () => {
   it('passes a grouping that decides every keyless entry once', async () => {
     const root = host()
-    assert.deepEqual(await call(root, 'check-groups', '--file', grouping(root, GROUPING)), { ok: true, errors: [], join: 1, create: 1, wait: 1 })
+    assert.deepEqual(await call(root, 'check-groups', '--file', grouping(root, GROUPING), '--type', 'Task'), { ok: true, errors: [], join: 1, create: 1, wait: 1 })
   })
 
   it('refuses an unknown or tracked id, an entry decided twice or not at all, a join to no group, and a malformed item', async () => {
@@ -188,6 +194,8 @@ describe('sync-debt.mjs check-groups', () => {
     const out = await call(
       root,
       'check-groups',
+      '--type',
+      'Task',
       '--file',
       grouping(root, {
         version: 2,
@@ -201,7 +209,7 @@ describe('sync-debt.mjs check-groups', () => {
     assert.deepEqual(out.errors, [
       'the grouping: unknown field extra; its fields are version, join, create, wait',
       'version is 2, not 1',
-      'join[0]: "PROJ-99" is not the key of a group in the tree; a join names an existing group',
+      'join[0]: PROJ-99 does not exist in Jira; a join names a group in the tree or a candidate issue',
       'join[1]: snmp-01 is already tracked as PROJ-7; only a keyless entry is decided',
       'create[0]: summary holds a backtick; the summary is a plain paraphrase',
       'create[0]: snmp-03 is already decided in join[0]; decide each entry once',
@@ -210,6 +218,96 @@ describe('sync-debt.mjs check-groups', () => {
       'wait[0]: reason is not one line of text',
       'undecided: ui-02; every keyless entry joins a group, forms a new one, or waits with a reason'
     ])
+  })
+})
+
+describe('sync-debt.mjs check-groups against Jira', () => {
+  const SCREEN_FACTS = {
+    ...FACTS,
+    project: { key: 'PROJ' },
+    issueTypes: FACTS.issueTypes.map((t) => (t.name === 'Task' ? { ...t, fields: ['project', 'issuetype', 'summary', 'priority'], priorities: ['Minor', 'Major'] } : t))
+  }
+  const check = async (value, { type = 'Task', jira = fakeJira({ issues: MORE() }), extra = [] } = {}) => {
+    const root = host({ facts: SCREEN_FACTS })
+    const argv = ['check-groups', '--file', grouping(root, { version: 1, wait: [{ entry: 'ui-02', reason: 'later' }, { entry: 'snmp-04', reason: 'later' }], ...value }), ...(type ? ['--type', type] : []), ...extra]
+    return { out: await main(argv, deps(root, jira)), jira }
+  }
+  const one = (item) => ({ create: [{ summary: 'A group', entries: ['snmp-04'], priority: 'Minor', ...item }], wait: [{ entry: 'ui-02', reason: 'later' }] })
+
+  it('passes a join to an unclaimed candidate in the initial status', async () => {
+    for (const key of ['PROJ-20', 'PROJ-24', 'PROJ-25']) {
+      const { out } = await check({ join: [{ key, entries: ['snmp-03'] }] })
+      assert.deepEqual([key, out.ok, out.errors], [key, true, []])
+    }
+  })
+
+  it('refuses a join to an issue in work or closed, naming its status', async () => {
+    let { out } = await check({ join: [{ key: 'PROJ-21', entries: ['snmp-03'] }] })
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /PROJ-21 is In Progress/)
+    ;({ out } = await check({ join: [{ key: 'PROJ-9', entries: ['snmp-03'] }] }))
+    assert.match(out.errors.join('\n'), /PROJ-9 is Resolved/)
+    ;({ out } = await check({ join: [{ key: 'PROJ-22', entries: ['snmp-03'] }] }))
+    assert.match(out.errors.join('\n'), /PROJ-22 is Closed/)
+  })
+
+  it('refuses a join to an issue that is neither a candidate nor a tree group', async () => {
+    const { out } = await check({ join: [{ key: 'PROJ-23', entries: ['snmp-03'] }] })
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /PROJ-23 is neither a group in the tree nor a candidate/)
+  })
+
+  it('never reads a join key outside the allowlist and refuses it', async () => {
+    const { out, jira } = await check({ join: [{ key: 'OTHER-5', entries: ['snmp-03'] }] })
+    assert.match(out.errors.join('\n'), /OTHER-5 is outside the allowlist/)
+    assert.equal(jira.calls.some((c) => c.path.includes('OTHER-5')), false)
+  })
+
+  it('requires a priority from the screen\'s list when the type\'s screen takes one', async () => {
+    const base = { join: [{ key: 'PROJ-7', entries: ['snmp-03'] }] }
+    let { out } = await check({ ...base, ...one({ priority: undefined }) })
+    assert.match(out.errors.join('\n'), /create\[0\]: Task takes a priority on its create screen \(Minor, Major\); set one/)
+    ;({ out } = await check({ ...base, ...one({ priority: 'Blocker' }) }))
+    assert.match(out.errors.join('\n'), /create\[0\]: priority Blocker is not one of Minor, Major for Task/)
+    ;({ out } = await check({ ...base, ...one({ priority: 'Major' }) }))
+    assert.deepEqual([out.ok, out.errors], [true, []])
+  })
+
+  it('refuses a justification of two lines or longer than 255 characters', async () => {
+    const base = { join: [{ key: 'PROJ-7', entries: ['snmp-03'] }] }
+    let { out } = await check({ ...base, ...one({ justification: 'line one\nline two' }) })
+    assert.match(out.errors.join('\n'), /create\[0\]: justification is not one line of text/)
+    ;({ out } = await check({ ...base, ...one({ justification: 'x'.repeat(256) }) }))
+    assert.match(out.errors.join('\n'), /create\[0\]: justification is longer than 255 characters/)
+    ;({ out } = await check({ ...base, ...one({ justification: 'x'.repeat(255) }) }))
+    assert.deepEqual([out.ok, out.errors], [true, []])
+  })
+
+  it('refuses a relates key outside the allowlist or unknown to Jira', async () => {
+    const base = { join: [{ key: 'PROJ-7', entries: ['snmp-03'] }] }
+    const { out, jira } = await check({ ...base, ...one({ relates: ['PROJ-1', 'OTHER-5', 'PROJ-98', 'junk'] }) })
+    const text = out.errors.join('\n')
+    assert.match(text, /create\[0\]: relates OTHER-5 is outside the allowlist/)
+    assert.match(text, /create\[0\]: relates PROJ-98 does not exist in Jira/)
+    assert.match(text, /create\[0\]: relates "junk" is not an issue key/)
+    assert.doesNotMatch(text, /PROJ-1 /)
+    assert.equal(out.errors.length, 3)
+    assert.equal(jira.calls.some((c) => c.path.includes('OTHER-5')), false)
+  })
+
+  it('requires --type when the grouping creates a group', async () => {
+    const base = { join: [{ key: 'PROJ-7', entries: ['snmp-03'] }] }
+    const { out } = await check({ ...base, ...one({}) }, { type: null })
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /a new group needs --type/)
+    const none = await check({ ...base, wait: [{ entry: 'ui-02', reason: 'x' }, { entry: 'snmp-04', reason: 'x' }] }, { type: null })
+    assert.equal(none.out.ok, true)
+  })
+
+  it('refuses without discovered.json', async () => {
+    const root = host()
+    rmSync(join(root, '.claude/jira/profile/discovered.json'))
+    await assert.rejects(() => call(root, 'check-groups', '--file', grouping(root, GROUPING), '--type', 'Task'), /\/adf-jira:setup/)
   })
 })
 

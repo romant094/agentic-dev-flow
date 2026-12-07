@@ -15,16 +15,25 @@
 //
 // The grouping, one JSON object:
 //   { version: 1,
-//     join:   [{ key, entries: [id] }]        keyless entries joining the existing group key
-//     create: [{ summary, entries: [id] }]    a new group, filed as one new issue
+//     join:   [{ key, entries: [id] }]        keyless entries joining the group key: a tree
+//                                             group or an unclaimed candidate issue, while its
+//                                             issue is in the initial status
+//     create: [{ summary, entries: [id], priority?, justification?, relates?: [key] }]
+//                                             a new group, filed as one new issue; priority is
+//                                             one of the create screen's list when it has one,
+//                                             justification one line, relates keys of issues
+//                                             in the allowlist that exist
 //     wait:   [{ entry, reason }] }           a keyless entry left keyless this run
 // Every keyless entry is decided exactly once.
 import { renderDebtDescription, rewritableShape } from './debt-description.mjs'
+import { priorityError } from './checks.mjs'
 import { projectOf } from './plan.mjs'
 
 export const GROUPING_KEYS = ['version', 'join', 'create', 'wait']
 export const ATTACH = ['parent', 'epic-link']
 export const SUMMARY_LIMIT = 255
+export const JUSTIFICATION_LIMIT = 255
+export const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/
 const EPIC_LINK = 'Epic Link'
 
 const posix = (...parts) => parts.filter(Boolean).join('/')
@@ -89,8 +98,14 @@ function strayKeys(where, value, known, errors) {
   for (const k of Object.keys(value)) if (!known.includes(k)) errors.push(`${where}: unknown field ${k}; its fields are ${known.join(', ')}`)
 }
 
-// The errors of a grouping against the tree's state; [] when it passes.
-export function checkGrouping(state, grouping) {
+// The errors of a grouping against the tree's state; [] when it passes. `ctx` carries what the
+// script read from Jira: { named: Map<key, { status, initial, done, candidate } | null>, allowlist,
+// facts, type, project }. `named` holds the join keys that are no tree group and the relates keys
+// (null: Jira does not know it, or the key is outside the allowlist and was not read); a tree
+// group's own issue is state.groups[].issue. Without `named` a join names a tree group, and the
+// Jira rules are not checked.
+export function checkGrouping(state, grouping, ctx = {}) {
+  const jira = ctx.named !== undefined
   const errors = []
   if (!isObject(grouping)) return ['the grouping is not a JSON object']
   strayKeys('the grouping', grouping, GROUPING_KEYS, errors)
@@ -118,12 +133,29 @@ export function checkGrouping(state, grouping) {
     if (!Array.isArray(item.entries) || item.entries.length === 0) return errors.push(`${where}: entries is not a non-empty list of entry ids`)
     for (const id of item.entries) decide(id, where)
   }
+  const groupOf = new Map(state.groups.map((g) => [g.key, g]))
+  const inInitial = (key, issue) => (issue.initial ? null : `${key} is ${issue.status}, not ${ctx.initial ?? 'in the initial status'}; an issue in work or closed takes no new entry: the entry forms a new group or waits`)
+  const joinRefusal = (key) => {
+    if (!jira) return groupKeys.has(key) ? null : `${JSON.stringify(key ?? null)} is not the key of a group in the tree; a join names an existing group`
+    if (typeof key !== 'string' || !ISSUE_KEY.test(key)) return `${JSON.stringify(key ?? null)} is not an issue key`
+    if (groupOf.has(key)) {
+      const { issue } = groupOf.get(key)
+      if (issue === null || issue === undefined) return `${key} is a group in the tree whose issue was not read (missing in Jira or outside the allowlist); the entry forms a new group or waits`
+      return inInitial(key, issue)
+    }
+    if (!ctx.allowlist.includes(projectOf(key))) return `${key} is outside the allowlist (${ctx.allowlist.join(', ')})`
+    const issue = ctx.named.get(key)
+    if (issue === null || issue === undefined) return `${key} does not exist in Jira; a join names a group in the tree or a candidate issue`
+    if (!issue.candidate) return `${key} is neither a group in the tree nor a candidate (an open child of the debt epic, or a bug no entry holds)`
+    return inInitial(key, issue)
+  }
   const joined = new Set()
   list('join').forEach((item, i) => {
     const where = `join[${i}]`
     if (!isObject(item)) return errors.push(`${where} is not an object`)
     strayKeys(where, item, ['key', 'entries'], errors)
-    if (!groupKeys.has(item.key)) errors.push(`${where}: ${JSON.stringify(item.key ?? null)} is not the key of a group in the tree; a join names an existing group`)
+    const refusal = joinRefusal(item.key)
+    if (refusal !== null) errors.push(`${where}: ${refusal}`)
     else if (joined.has(item.key)) errors.push(`${where}: ${item.key} is joined twice; list its entries once`)
     joined.add(item.key)
     entriesOf(item, where)
@@ -131,12 +163,34 @@ export function checkGrouping(state, grouping) {
   list('create').forEach((item, i) => {
     const where = `create[${i}]`
     if (!isObject(item)) return errors.push(`${where} is not an object`)
-    strayKeys(where, item, ['summary', 'entries'], errors)
+    strayKeys(where, item, ['summary', 'entries', 'priority', 'justification', 'relates'], errors)
     if (!oneLine(item.summary)) errors.push(`${where}: summary is not one line of text`)
     else if (item.summary.includes('`')) errors.push(`${where}: summary holds a backtick; the summary is a plain paraphrase`)
     else if (item.summary.trim().length > SUMMARY_LIMIT) errors.push(`${where}: summary is longer than ${SUMMARY_LIMIT} characters`)
+    if (item.justification !== undefined) {
+      if (!oneLine(item.justification)) errors.push(`${where}: justification is not one line of text`)
+      else if (item.justification.trim().length > JUSTIFICATION_LIMIT) errors.push(`${where}: justification is longer than ${JUSTIFICATION_LIMIT} characters`)
+    }
+    if (jira && ctx.type !== undefined) {
+      if (item.priority !== undefined && typeof item.priority !== 'string') errors.push(`${where}: priority is not text`)
+      else {
+        const reason = priorityError(ctx.facts, { project: ctx.project, type: ctx.type, priority: item.priority })
+        if (reason !== null) errors.push(`${where}: ${reason}`)
+      }
+    }
+    if (item.relates !== undefined) {
+      if (!Array.isArray(item.relates)) errors.push(`${where}: relates is not a list of issue keys`)
+      else {
+        for (const key of item.relates) {
+          if (typeof key !== 'string' || !ISSUE_KEY.test(key)) errors.push(`${where}: relates ${JSON.stringify(key)} is not an issue key`)
+          else if (jira && !ctx.allowlist.includes(projectOf(key))) errors.push(`${where}: relates ${key} is outside the allowlist (${ctx.allowlist.join(', ')})`)
+          else if (jira && !ctx.named.get(key)) errors.push(`${where}: relates ${key} does not exist in Jira`)
+        }
+      }
+    }
     entriesOf(item, where)
   })
+  if (jira && (grouping.create ?? []).length > 0 && ctx.type === undefined) errors.push('a new group needs --type, the issue type conventions.md records for a child of the debt epic')
   list('wait').forEach((item, i) => {
     const where = `wait[${i}]`
     if (!isObject(item)) return errors.push(`${where} is not an object`)

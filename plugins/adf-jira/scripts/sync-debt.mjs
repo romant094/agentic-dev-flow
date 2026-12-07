@@ -14,8 +14,12 @@
 //       entry { id, block, subBlock, title, anchors, class, files }; `by` names block,
 //       sub-block, anchor-file. The epic is --epic (conventions.md) or config.debtEpic.
 //       candidates.file lists the open epic children and open bugs no entry holds.
-//   sync-debt.mjs check-groups --file <grouping.json>
-//       the agent's grouping against the tree. { ok, errors, join, create, wait }
+//   sync-debt.mjs check-groups --file <grouping.json> [--type <issue type>] [--epic <KEY>]
+//       the agent's grouping against the tree and Jira, read-only: a join names a tree group or an
+//       unclaimed candidate while its issue is in the initial status; a new group carries the
+//       priority the create screen of --type takes (--type is required when the grouping
+//       creates a group), an optional one-line justification and relates keys that exist in the
+//       allowlist. Reads only the keys the grouping names. { ok, errors, join, create, wait }
 //   sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link]
 //       the plans: a create row per new group, an edit row per existing group; --type and
 //       --attach are required when a new group is filed. { ok, plans: { create, edit }, rows,
@@ -31,24 +35,24 @@ import { homedir } from 'node:os'
 import { callCore } from './core-debt.mjs'
 import { JiraClient } from './lib/client.mjs'
 import { loadConfig, loadContext } from './lib/context.mjs'
-import { groupIssues, mentionsOf, readCandidates, readIssue } from './lib/debt-jira.mjs'
+import { groupIssues, isDone, mentionsOf, readCandidates, readIssue } from './lib/debt-jira.mjs'
 import { loadDebtTemplate } from './lib/debt-description.mjs'
 import { isMain } from './lib/main.mjs'
 import { assertPlanIgnored, loadPlan, plansDir, projectOf, savePlan } from './lib/plan.mjs'
 import { isIgnored, isStale, MAX_AGE_DAYS, readDiscovered } from './lib/profile.mjs'
 import { kindOf } from './lib/tracker.mjs'
-import { buildPlans, checkGrouping, debtState, PlanRefusal, trackResults } from './lib/sync-debt.mjs'
+import { buildPlans, checkGrouping, debtState, ISSUE_KEY, PlanRefusal, trackResults } from './lib/sync-debt.mjs'
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const USAGE = `usage:
   sync-debt.mjs state [--epic <KEY>]
-  sync-debt.mjs check-groups --file <grouping.json>
+  sync-debt.mjs check-groups --file <grouping.json> [--type <issue type>] [--epic <KEY>]
   sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link]
   sync-debt.mjs track --plan <plan.json> [--plan <plan.json>]`
 
 export class UsageError extends Error {}
 
-const TAKES = { state: ['epic'], 'check-groups': ['file'], plan: ['file', 'type', 'attach'], track: ['plan'] }
+const TAKES = { state: ['epic'], 'check-groups': ['file', 'type', 'epic'], plan: ['file', 'type', 'attach'], track: ['plan'] }
 const REQUIRED = { 'check-groups': ['file'], plan: ['file'], track: ['plan'] }
 
 function parse(argv) {
@@ -100,6 +104,48 @@ export function debtEpic(values, config) {
     throw new PlanRefusal(`--epic ${given} differs from config.debtEpic ${configured}; keep one debt epic (conventions.md) and drop the other`)
   }
   return given ?? configured
+}
+
+// The keys a grouping names that no tree group answers for: each join key that is no tree group,
+// and each relates key. Only well-formed keys; the check reports the others.
+export function namedKeys(grouping, tree) {
+  const groups = new Set(tree.groups.map((g) => g.key))
+  const list = (name) => (Array.isArray(grouping?.[name]) ? grouping[name] : [])
+  const keys = [
+    ...list('join').map((j) => j?.key).filter((k) => !groups.has(k)),
+    ...list('create').flatMap((c) => (Array.isArray(c?.relates) ? c.relates : []))
+  ]
+  return [...new Set(keys.filter((k) => typeof k === 'string' && ISSUE_KEY.test(k)))]
+}
+
+// Reads the named keys, one GET each, never one outside the allowlist: Map<key, { status, initial,
+// done, candidate } | null>, null when the key is outside the allowlist or Jira does not know it.
+// A candidate is an issue whose parent or Epic Link is the epic, or a bug, that no tree entry holds
+// (`held`: the tracked keys). `plan` reads the same keys the same way.
+export async function readNamed(client, keys, { epic, facts, held, initial, allowlist }) {
+  const epicLink = facts.fieldMap?.['Epic Link']
+  const named = new Map()
+  for (const key of keys) {
+    if (!allowlist.includes(projectOf(key))) {
+      named.set(key, null)
+      continue
+    }
+    const issue = await readIssue(client, key, ['status', 'issuetype', 'parent', ...(epicLink ? [epicLink] : [])])
+    if (issue === null) {
+      named.set(key, null)
+      continue
+    }
+    const f = issue.fields ?? {}
+    const status = f.status?.name ?? null
+    const ofEpic = epic !== null && epic !== undefined && (f.parent?.key === epic || (epicLink !== undefined && f[epicLink] === epic))
+    named.set(key, {
+      status,
+      initial: initial !== undefined && initial !== null && status === initial,
+      done: isDone(issue),
+      candidate: !held.has(key) && (ofEpic || kindOf(f.issuetype) === 'bug')
+    })
+  }
+  return named
 }
 
 const candidateLine = (c) => `${c.key} ${c.type} ${c.status} ${c.summary}`
@@ -155,7 +201,18 @@ export async function main(argv, deps = {}) {
 
   if (command === 'check-groups') {
     const grouping = readJson(cwd, values.file)
-    const errors = checkGrouping(treeState(cwd, core), grouping)
+    const epic = debtEpic(values, config)
+    const facts = readDiscovered(projectDir, config.profileDir)
+    if (facts === null) throw new PlanRefusal('no discovered.json; run /adf-jira:setup first')
+    const tree = treeState(cwd, core)
+    const client = new JiraClient(env, deps.fetch ?? globalThis.fetch)
+    const allowlist = env.allowedProjects
+    const initial = config.statuses.initial
+    const { groups } = await groupIssues(client, tree, { initial, allowlist })
+    const held = new Set(tree.groups.map((g) => g.key))
+    const named = await readNamed(client, namedKeys(grouping, tree), { epic, facts, held, initial, allowlist })
+    const project = epic !== null ? projectOf(epic) : facts.project?.key
+    const errors = checkGrouping({ ...tree, groups }, grouping, { named, allowlist, facts, type: values.type, project, initial })
     const count = (name) => (Array.isArray(grouping?.[name]) ? grouping[name].length : 0)
     return { ok: errors.length === 0, errors, join: count('join'), create: count('create'), wait: count('wait') }
   }
