@@ -22,10 +22,14 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 - `adf-jira` 0.7.0: `worklog` reads `conventions.md` first; `local.md` may override a team rule.
 - `adf-jira` 0.7.0: `apply-plan.mjs` refuses a plan with a link type the profile does not list, or with a missing or not allowed priority on a create row. The summary prints every link as `A <outward text> B`.
 
+### Removed
+
+- `adf`: the apply handoff threshold. The `records` part of `apply.md` no longer tells the orchestrator to stop for a fresh session at a group boundary, and the part is read once, with `start`. The `handoff-threshold` item leaves the retrospective's waiting list, and the retro prompt no longer names it first. The `handoff` record of a blocked group stays.
+
 ### Fixed
 
 - The review stage accepts a fix commit that changes a variant test of the finding's file, such as `Name.variant.spec.tsx` for `Name.tsx`.
-- A group with no commits counts as merged. Its branch gets one empty commit, `chore(adf): group <n> of <change> has no commits`, so the merge commit has two parents. A rerun of `group-merge` repairs a merge commit with one parent that an earlier version made.
+- A group with no commits counts as merged. When its branch is still at the change branch's HEAD, the branch gets one empty commit, `chore(adf): group <n> of <change> has no commits`, so the merge commit has two parents. A rerun of `group-merge` repairs a merge commit with one parent that an earlier version made, while the group branch exists. After `group-finish` removed the branch, the rerun throws `branch … does not exist`; run `group-add`, then `group-merge`.
 - In an apply round after a verify `FAIL`, the dispatch and the tree guard put the round's task in the change worktree when the round has one group of its own, as the schedule does. Before, the implementer went to a group worktree that did not exist.
 - The tree guard reports a move in another change's worktree or in a worktree of no change as `foreign`: a commit, an uncommitted edit, a branch switch, a rewind or a removed worktree. Such a move fails the round only when it touches a file that the round's tasks name, and the report names those files. The main checkout and the change's own worktrees keep the old rule.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.

@@ -41,7 +41,7 @@ reason. Wait while the numbers cannot tell a trend from noise.
 Name one removal candidate: a computed candidate, or a layer, check or rule the input lists,
 with the incident it last prevented as its reason. A layer that stays quiet over several
 changes prevents nothing, or prevents what nobody attempted lately; only the incident history
-tells the two apart. The handoff threshold is the first rule to name when it is not load-bearing.
+tells the two apart.
 When none qualifies, the name is `none` and the reason says why.
 
 Propose the improvements the findings and decisions call for: what to change, in which file,
