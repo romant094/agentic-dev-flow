@@ -161,6 +161,15 @@ describe('sync-debt.mjs state reads Jira', () => {
     await assert.rejects(() => call(gone, 'state'), /PROJ-99 does not exist/)
   })
 
+  it('never reads a group key outside the allowlist, lists it under foreign, and reads no child of another project', async () => {
+    const root = host({ files: { 'debt/ui/index.md': UI.replace('| PROJ-9 |', '| OTHER-3 |') } })
+    const jira = fakeJira({ issues: { ...TREE(), 'OTHER-3': issue('OTHER-3'), 'OTHER-4': issue('OTHER-4', { parent: 'PROJ-1' }) } })
+    const state = await main(['state'], deps(root, jira))
+    assert.deepEqual([state.foreign, state.missing, state.groups[1].issue], [['OTHER-3'], [], null])
+    assert.equal(jira.calls.some((c) => c.path.endsWith('/OTHER-3')), false)
+    assert.ok(jira.calls.filter((c) => c.path === '/rest/api/2/search').every((c) => c.body.jql.includes('project in ("PROJ")')))
+  })
+
   it('refuses without discovered.json and names setup', async () => {
     const root = host()
     rmSync(join(root, '.claude/jira/profile/discovered.json'))

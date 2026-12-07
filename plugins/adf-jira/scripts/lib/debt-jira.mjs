@@ -22,11 +22,17 @@ export async function readIssue(client, key, fields) {
 export const isDone = (issue) => issue.fields?.status?.statusCategory?.key === 'done'
 
 // The issue of each group: { status, initial, done, summary, resolution }. A key Jira does not
-// know is listed in `missing` and its group carries no issue.
-export async function groupIssues(client, state, { initial }) {
+// know is listed in `missing`, a key outside the allowlist in `foreign` (never read); neither carries an issue.
+export async function groupIssues(client, state, { initial, allowlist }) {
   const groups = []
   const missing = []
+  const foreign = []
   for (const group of state.groups) {
+    if (!allowlist.includes(projectOf(group.key))) {
+      foreign.push(group.key)
+      groups.push({ ...group, issue: null })
+      continue
+    }
     const issue = await readIssue(client, group.key, ['summary', 'status', 'resolution'])
     if (issue === null) {
       missing.push(group.key)
@@ -39,7 +45,7 @@ export async function groupIssues(client, state, { initial }) {
       issue: { status, initial: initial !== undefined && initial !== null && status === initial, done: isDone(issue), summary: issue.fields.summary ?? '', resolution: issue.fields.resolution?.name ?? null }
     })
   }
-  return { groups, missing }
+  return { groups, missing, foreign }
 }
 
 // The open children of the debt epic and the open issues of the bug types that no entry holds.
@@ -52,7 +58,7 @@ export async function readCandidates(client, { epic, facts, allowlist, held, ini
   }
   if (epic) {
     const scope = facts.fieldMap?.['Epic Link'] ? `(parent = ${epic} OR "Epic Link" = ${epic})` : `parent = ${epic}`
-    add(await client.search(`${scope} AND statusCategory != Done ORDER BY key`, fields), 'epic')
+    add(await client.search(`project in (${quote(allowlist)}) AND ${scope} AND statusCategory != Done ORDER BY key`, fields), 'epic')
   }
   const types = (facts.issueTypes ?? []).filter((t) => kindOf(t) === 'bug').map((t) => t.name)
   if (types.length > 0) {

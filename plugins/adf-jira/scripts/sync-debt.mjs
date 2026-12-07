@@ -7,7 +7,7 @@
 //
 //   sync-debt.mjs state [--epic <KEY>]
 //       { ok, root, epic, initial, order, groups: [{ key, entries: [entry], issue: { status,
-//         initial, done, summary, resolution } | null }], missing: [key],
+//         initial, done, summary, resolution } | null }], missing: [key], foreign: [key],
 //         closed: [{ key, status, resolution, entries: [id] }],
 //         candidates: { file, children, bugs, lines }, mentions: { groups, entries },
 //         keyless: [entry + related: { groups: [{ key, by }], entries: [{ id, by }] }] }
@@ -115,7 +115,7 @@ async function jiraState({ client, env, config, facts, projectDir, tree, epic, n
     if (kindOf(issue.fields.issuetype) !== 'epic') throw new PlanRefusal(`the debt epic ${epic} is a ${issue.fields.issuetype?.name ?? 'unknown type'}, not an epic`)
   }
   const initial = config.statuses.initial
-  const { groups, missing } = await groupIssues(client, tree, { initial })
+  const { groups, missing, foreign } = await groupIssues(client, tree, { initial, allowlist })
   const closed = groups.filter((g) => g.issue?.done).map((g) => ({ key: g.key, status: g.issue.status, resolution: g.issue.resolution, entries: g.entries.map((e) => e.id) }))
   const held = new Set(tree.groups.map((g) => g.key))
   const candidates = await readCandidates(client, { epic, facts, allowlist, held, initial })
@@ -128,6 +128,7 @@ async function jiraState({ client, env, config, facts, projectDir, tree, epic, n
   return {
     groups,
     missing,
+    foreign,
     closed,
     candidates: { file, children: candidates.filter((c) => c.from === 'epic').length, bugs: candidates.filter((c) => c.from === 'bug').length, lines: candidates.map(candidateLine) },
     mentions: mentionsOf(tree, allowlist)
