@@ -22,6 +22,10 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 - `adf-jira` 0.7.0: `worklog` reads `conventions.md` first; `local.md` may override a team rule.
 - `adf-jira` 0.7.0: `apply-plan.mjs` refuses a plan with a link type the profile does not list, or with a missing or not allowed priority on a create row. The summary prints every link as `A <outward text> B`.
 
+### Removed
+
+- `adf`: the apply handoff threshold. The `records` part of `apply.md` no longer tells the orchestrator to stop for a fresh session at a group boundary, and the part is read once, with `start`. The `handoff-threshold` item leaves the retrospective's waiting list, and the retro prompt no longer names it first. The `handoff` record of a blocked group stays.
+
 ### Fixed
 
 - The review stage accepts a fix commit that changes a variant test of the finding's file, such as `Name.variant.spec.tsx` for `Name.tsx`.
