@@ -16,7 +16,7 @@ metrics-facts,metrics-records,metrics,prices}.mjs`, `plugins/adf/scripts/metrics
 
 The retrospective that reads the records is in `retro.md`. Rows other lessons files hold are
 not repeated here: `apply.md` (the fixed dispatch names and their classification, the Superpowers
-nouns, the transcript outranking the ledger, the handoff threshold's calibration), `propose.md`
+nouns, the transcript outranking the ledger), `propose.md`
 (`investigate <topic>`, the lite path), `review.md` (the review-stage layer, the quiet layers in
 archive's report) and `archive.md` (the record's place in archive, the changes since the last
 retrospective, the corpus lint's count, the ledger refresh).

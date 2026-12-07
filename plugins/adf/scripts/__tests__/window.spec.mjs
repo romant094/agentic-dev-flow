@@ -453,10 +453,10 @@ test('removal candidates come from every record in the ref, not only the window'
   assert.deepEqual(s.candidates, { records: 3, skipped: [], layers: ['sweep'], checks: [] })
 })
 
-test('the waiting items: known metric keys, the handoff threshold first, values from the aggregates', () => {
+test('the waiting items: known metric keys, the first item, values from the aggregates', () => {
   const items = readWaiting()
-  assert.equal(items[0].id, 'handoff-threshold')
-  assert.equal(items.length, 4)
+  assert.equal(items[0].id, 'fix-round-2-level-up')
+  assert.equal(items.length, 3)
   for (const item of items) {
     assert.ok(item.question && item.lessons?.file && item.lessons.row, item.id)
     for (const key of item.metrics) assert.ok(DIRECTION[key], `${item.id}: ${key}`)

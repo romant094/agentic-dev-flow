@@ -201,7 +201,7 @@ test('the input carries each change, its signals and every citable key with its 
   assert.ok(!('changes.two.signals.lateCaught' in inp.values), 'an unmeasured signal has no key')
   assert.deepEqual(inp.keys, Object.keys(inp.values))
 
-  assert.deepEqual(inp.waiting.map((w) => w.id), ['handoff-threshold', 'fix-round-2-level-up', 'lite-path', 'recite-before-solving'])
+  assert.deepEqual(inp.waiting.map((w) => w.id), ['fix-round-2-level-up', 'lite-path', 'recite-before-solving'])
   assert.ok(inp.waiting.find((w) => w.id === 'lite-path').keys.includes('aggregates.cost.tokens.mean'))
   assert.deepEqual(inp.removable.rules, inp.waiting.map((w) => w.id))
   assert.deepEqual(inp.removable.checks, ['out-of-plan', 'tests'])
@@ -282,7 +282,7 @@ test('each rule the schema cannot state refuses the reply', () => {
   refused((r) => (r.improvements[0].saving = 'changes.one.verify.checks.tests'), /holds no number to order by/)
   refused((r) => (r.improvements[1].saving = 'tokens saved'), /saving: tokens saved is not a key/)
   refused((r) => r.decisions.pop(), /the waiting item recite-before-solving is not answered/)
-  refused((r) => r.decisions.push({ ...r.decisions[0] }), /handoff-threshold is answered twice/)
+  refused((r) => r.decisions.push({ ...r.decisions[0] }), /fix-round-2-level-up is answered twice/)
   refused((r) => r.decisions.push({ ...r.decisions[0], item: 'my-own-rule' }), /my-own-rule is not an item waiting for data/)
   refused((r) => (r.decisions[0].basis = ['the numbers']), /decisions\[0\]\.basis\[0\]/)
   refused((r) => (r.removalCandidate.name = 'the planning guide'), /removalCandidate\.name: the planning guide is no computed candidate/)
@@ -310,7 +310,7 @@ test('a refused reply is retried once, the second stops the retro, and a stopped
 
   const first = recordRetroReply(root, ID, { file: bad })
   assert.deepEqual([first.name, first.valid, first.next, first.mode], [`retro ${ID}`, false, 'retry', 'resume'])
-  assert.ok(first.errors.some((e) => /handoff-threshold is not answered/.test(e)))
+  assert.ok(first.errors.some((e) => /fix-round-2-level-up is not answered/.test(e)))
   assert.equal(recordRetroDispatch(root, ID).next, 'retry')
   const second = recordRetroReply(root, ID, { file: join(root, 'missing.json'), resume: false })
   assert.deepEqual([second.valid, second.next, second.mode], [false, 'stop', null])
