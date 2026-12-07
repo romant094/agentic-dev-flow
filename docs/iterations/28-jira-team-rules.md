@@ -322,3 +322,73 @@ and the roadmap change with the code.
 - The order of the steps, the test split, and the names of helpers.
 - The wording of refusals and previews.
 - The read-back of the first non-symmetric link.
+
+## Result
+
+Built on the branch `feat/28-jira-team-rules`. Nothing is released.
+
+### What each item became
+
+- **1a, priority, assignee and a justification line at creation.** `sync-debt plan` takes
+  `--assignee`. A new group carries a priority checked against the create screen, an optional
+  justification line, and a description of that line plus the template's block. Commits
+  `49e672d`, `7292a67`, `4ee95c6`.
+- **1b, the issues the tree does not know.** `state` lists the candidates: the open children of
+  the debt epic and the open bugs that no entry holds. It writes them to a file under
+  `.adf/jira/sync-debt/`. A candidate in the initial status takes a join. Commits `36100d9`,
+  `a9ece48`, `49e672d`, `320cc6c`.
+- **1c, closed groups.** `state` reports the groups whose issue is closed, missing or outside
+  the allowlist. The run acts on none of them. Commits `36100d9`, `a9ece48`.
+- **1d, `Relates` links.** `state` lists the issue keys that entries name. `plan` writes the
+  links in the create plan and in a new link plan. `track` accepts the link plan. Commits
+  `36100d9`, `7292a67`.
+- **2, link types and the link table.** `discover` records the link types and, per issue type,
+  the create-screen fields and priorities. The runner refuses an unknown link type or a wrong
+  priority. A create step and a link step run once on a rerun. A description block step
+  replaces only the part the script owns. `references/links.md` holds the default table.
+  Commits `cc6c289`, `b8553e0`, `f4fb37e`, `3a2f22e`, `bbcc2e0`.
+- **3, priority and assignee in `task` and `epic`.** Both skills set them by the rules in
+  `conventions.md` and ask when no rule exists. `setup` asks for the new rules. Commit
+  `bbcc2e0`.
+- **4, versions.** The new `versions` skill and `versions.mjs` list versions and plan create,
+  rename, dates and release. The runner applies them behind the plan gate. Commits `a822cb0`,
+  `56de615`.
+- **5, `worklog` layer order.** The skill reads `conventions.md` first. `local.md` may override
+  a team rule, and the preview names an override. `setup` states the order. Commit `bbcc2e0`.
+
+### What a host sets after the next release
+
+1. Run `/adf-jira:setup` again, to refresh `discovered.json`.
+2. In `conventions.md`, record:
+   - the debt epic key;
+   - the priority rule and the justification line;
+   - the assignee of a new issue;
+   - the link names that differ from the table;
+   - the consolidation resolution, for a duplicate too.
+
+`config.debtEpic` stays accepted for compatibility.
+
+### Decided during the build
+
+The plan's five rulings:
+
+- A description block with a start line and no end line is skipped as drifted, and the message
+  says to fix the description by hand. Appending would leave a second block.
+- A duplicate link is a link of the same type between the same two issues, in either direction.
+  A rerun posts nothing.
+- `check-groups` takes `--type`, so it checks the priority against the create screen as `plan`
+  does.
+- A Jira read by key is one request per issue. A 404 marks the key missing.
+- The children of the debt epic are read by `parent`, or by `Epic Link` when the instance has
+  that field.
+
+Rulings made during the build:
+
+- A link type in a plan step is a plain string, not an object.
+- A join to an issue that is neither a tree group nor a candidate is refused.
+- A created issue is never filed twice: `track` writes its key to the entries when a later step
+  failed.
+- `plan` builds no link to a key Jira does not know, and the preview names the key.
+- A version plan refuses a `moveUnfixedTo` target that a plan release closes, and a rename to
+  any name a version holds now.
+- A version change with an unknown field is refused, not dropped.
