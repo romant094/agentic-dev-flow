@@ -29,7 +29,7 @@ export function planCheckErrors(plan, facts) {
   if (links.length > 0 && known.length === 0) {
     errors.push('the plan has a link step, but discovered.json has no link types; run /adf-jira:setup to refresh the profile')
   } else {
-    for (const name of new Set(links.map((l) => l.type?.name ?? l.type))) {
+    for (const name of new Set(links.map((l) => l.type))) {
       if (!known.includes(name)) errors.push(`link type "${name}" is not in discovered.json (${known.join(', ')})`)
     }
   }

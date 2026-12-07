@@ -12,7 +12,7 @@ const facts = {
   ]
 }
 
-const linkPlan = (type) => ({ rows: [{ key: 'PROJ-1', steps: [{ link: { type: { name: type }, inwardIssue: 'PROJ-1', outwardIssue: 'PROJ-2' } }] }] })
+const linkPlan = (type) => ({ rows: [{ key: 'PROJ-1', steps: [{ link: { type, inwardIssue: 'PROJ-1', outwardIssue: 'PROJ-2' } }] }] })
 const createPlan = (project, type, priority) => ({
   rows: [{ key: '(new)', project, steps: [{ create: { fields: { project: { key: project }, issuetype: { name: type }, ...(priority ? { priority: { name: priority } } : {}) } } }] }]
 })

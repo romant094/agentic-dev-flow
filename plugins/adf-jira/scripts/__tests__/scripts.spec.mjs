@@ -98,7 +98,7 @@ describe('apply-plan.mjs', () => {
   it('apply-plan refuses a plan with an unknown link type before rendering and records no digest', async () => {
     const root = host()
     const jira = fakeJira({ issues: { 'PROJ-1': issue('PROJ-1', { status: 'In Progress' }) } })
-    const linkRow = { key: 'PROJ-1', summary: 'S', steps: [{ link: { type: { name: 'Duplicate' }, inwardIssue: 'PROJ-1', outwardIssue: 'PROJ-2' } }], state: 'pending' }
+    const linkRow = { key: 'PROJ-1', summary: 'S', steps: [{ link: { type: 'Duplicate', inwardIssue: 'PROJ-1', outwardIssue: 'PROJ-2' } }], state: 'pending' }
     const path = planFile(root, [linkRow], { operation: 'link' })
     const { lines, deps: d } = deps(root, { fetch: jira.fetch })
     await assert.rejects(applyPlan([path], d), /Plan rejected: link type/)

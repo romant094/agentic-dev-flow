@@ -63,6 +63,7 @@ function describeShape(row) {
   if (link !== undefined) {
     return `link ${link.type}: ${link.inwardIssue} -> ${link.outwardIssue}`
   }
+  if (row.steps.some((s) => s.descriptionBlock !== undefined)) return 'description block'
   const comment = row.steps.find((s) => s.comment !== undefined)?.comment
   if (comment !== undefined) {
     return comment.action === 'add' ? 'comment' : `edit comment ${comment.id}`
@@ -78,6 +79,9 @@ function describeFields(row) {
   for (const step of row.steps) {
     if (step.worklog?.comment !== undefined) {
       out.push(truncate(step.worklog.comment, COMMENT_LIMIT))
+    }
+    if (step.descriptionBlock !== undefined) {
+      out.push(truncate(step.descriptionBlock.text, COMMENT_LIMIT))
     }
     if (step.comment !== undefined) {
       out.push(truncate(step.comment.body, COMMENT_LIMIT))

@@ -234,6 +234,25 @@ describe('renderPlan for link plans', () => {
   })
 })
 
+describe('renderPlan for descriptionBlock and (new) link steps', () => {
+  it('renders a descriptionBlock step as the block text and a (new) link with the row summary', () => {
+    const plan = {
+      ...base,
+      rows: [
+        { key: 'PROJ-5', summary: 'Debt item', steps: [{ descriptionBlock: { start: 'a', end: 'b', text: 'h3. Technical debt\n* entry' } }], state: 'pending' },
+        { key: '(new)', project: 'PROJ', summary: 'New child', steps: [{ link: { type: 'Relates', inwardIssue: '(new)', outwardIssue: 'PROJ-1' } }], state: 'pending' }
+      ]
+    }
+    const text = renderPlan({ plan, planPath: 'p.json', title: 't' })
+    assert.doesNotMatch(text, /field edit/)
+    assert.ok(text.includes('description block'))
+    assert.ok(text.includes('* entry'))
+    assert.ok(text.includes('link Relates: (new) -> PROJ-1'))
+    assert.ok(text.includes('PROJ-1'))
+    assert.ok(text.includes('New child'))
+  })
+})
+
 describe('renderPlan for comment plans', () => {
   const commentPlan = () => ({
     ...base,
