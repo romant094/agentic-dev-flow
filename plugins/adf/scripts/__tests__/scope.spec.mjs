@@ -18,6 +18,7 @@ import { loadSchema } from '../lib/schema.mjs'
 import { changeScopeFile, matchesPhrase, phraseWords, readScope, renderSection, scopeFile, scopeSourcesGate, trackerType } from '../lib/scope.mjs'
 import { run } from '../scope.mjs'
 import { run as workspaceCli } from '../workspace.mjs'
+import { setSetting } from '../lib/settings.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -542,4 +543,16 @@ test('codex: check-input prints level and reasoningEffort, and the prompt file s
   const prompt = readFileSync(first.promptFile, 'utf8')
   assert.match(prompt, /^You are a subagent of an ADF change workflow, dispatched at its \*\*integration\*\* capability/)
   assert.ok(prompt.includes('You are dispatched as `scope-check PROJ-1`'))
+})
+
+test('check-input prints the model the settings map its level to, in both runtimes', () => {
+  const root = host()
+  scope(root, 'gather', '--change', 'fix-pool', '--keys', 'PROJ-1')
+  scope(root, 'select', '--change', 'fix-pool', '--take', 'PROJ-1,snmp-01', '--partial', 'PROJ-2: the metrics only')
+  setSetting(root, 'levelModels', { 'claude-code': { integration: 'small-model', architecture: 'large-model' }, codex: { integration: 'codex-model' } })
+  const claude = run(['check-input', '--change', 'fix-pool', '--root', root, '--home', home], { runtime: 'claude-code' }).dispatches
+  assert.ok(claude.length > 0)
+  assert.deepEqual(claude.map((d) => [d.agent, d.model]), claude.map(() => ['adf:integration', 'small-model']))
+  const codex = run(['check-input', '--change', 'fix-pool', '--root', root, '--home', home], { runtime: 'codex' }).dispatches
+  assert.deepEqual(codex.map((d) => [d.agent, d.level, d.model]), codex.map(() => [undefined, 'integration', 'codex-model']))
 })

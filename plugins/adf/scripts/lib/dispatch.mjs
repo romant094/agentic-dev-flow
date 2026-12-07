@@ -487,24 +487,30 @@ export function planDispatch(inputs, { root, main, planText, exists, frozen = []
 
 // ---------------------------------------------------------------- the agent, by runtime
 
+// The model the settings' `levelModels` map a level to in a runtime, or null: the runtime's choice.
+export const modelOf = (levelModels, runtime, level) => levelModels?.[runtime]?.[level] ?? null
+
 // How a runtime dispatches a capability level. Claude Code names the plugin's agent. Codex loads
 // no plugin agent, so the flow passes the level's `effort` as `reasoning_effort` and puts the
-// agent file's body in front of the prompt.
-export function dispatchAgent(level, runtime, agentsDir = AGENTS_DIR) {
-  if (runtime !== 'codex') return { agent: `adf:${level}` }
+// agent file's body in front of the prompt. Both add `model` when `levelModels` maps the level.
+export function dispatchAgent(level, runtime, levelModels = {}, agentsDir = AGENTS_DIR) {
+  const model = modelOf(levelModels, runtime, level)
+  const mapped = model === null ? {} : { model }
+  if (runtime !== 'codex') return { agent: `adf:${level}`, ...mapped }
   const text = readFileSync(join(agentsDir, `${level}.md`), 'utf8')
   const match = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
   const effort = match?.[1].match(/^effort:\s*(\S+)\s*$/m)?.[1]
   if (!effort) throw new Error(`${join(agentsDir, `${level}.md`)} has no effort`)
-  return { reasoningEffort: effort, preamble: match[2].trim() }
+  return { reasoningEffort: effort, ...mapped, preamble: match[2].trim() }
 }
 
 const AGENTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agents')
 
 // What a script that writes its own prompt file prints for a dispatch, and the text it puts in
-// front of that prompt: { fields: { agent } | { level, reasoningEffort }, preamble: string|null }.
-export function dispatchFields(level, runtime, agentsDir = AGENTS_DIR) {
-  const { preamble, ...rest } = dispatchAgent(level, runtime, agentsDir)
+// front of that prompt: { fields: { agent, model? } | { level, reasoningEffort, model? },
+// preamble: string|null }.
+export function dispatchFields(level, runtime, levelModels = {}, agentsDir = AGENTS_DIR) {
+  const { preamble, ...rest } = dispatchAgent(level, runtime, levelModels, agentsDir)
   return preamble === undefined ? { fields: rest, preamble: null } : { fields: { level, ...rest }, preamble }
 }
 

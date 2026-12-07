@@ -19,6 +19,7 @@ import { initRegistry, setDebtRoot, setMetricsSwitch } from '../lib/registry.mjs
 import { localMerge, MergeRefusal } from '../lib/local-merge.mjs'
 import { renderRetro, retroDocument } from '../lib/retro-render.mjs'
 import { STEPS, statePath } from '../lib/retro-run.mjs'
+import { setSetting } from '../lib/settings.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const CLI = join(here, '..', 'retro.mjs')
@@ -499,6 +500,21 @@ test('in Codex the retro dispatch names the level and its effort, and its prompt
   const body = readFileSync(join(here, '..', '..', 'agents', 'architecture.md'), 'utf8').split(/^---$/m).slice(2).join('---').trim()
   const prompt = readFileSync(plan.promptFile, 'utf8')
   assert.ok(prompt.startsWith(`${body}\n\nYou are dispatched as \`retro ${ID}\``), prompt.slice(0, 200))
+})
+
+test('window prints the model the settings map its level to, in both runtimes', () => {
+  const dispatch = (runtime) => {
+    const h = host()
+    const deps = { ...NONE, runtime }
+    call(h, ['start', '--date', DATE], deps)
+    setSetting(h.root, 'levelModels', { 'claude-code': { integration: 'small-model', architecture: 'large-model' }, codex: { integration: 'codex-model' } })
+    return call(h, ['window'], deps).detail.dispatch
+  }
+  const claude = dispatch('claude-code')
+  assert.deepEqual([claude.agent, claude.model], ['adf:architecture', 'large-model'])
+  const codex = dispatch('codex')
+  assert.deepEqual([codex.agent, codex.level, codex.model], [undefined, 'architecture', undefined])
+  assert.equal(Object.hasOwn(codex, 'model'), false)
 })
 
 test('an invalid reply is retried once; a second stops the retrospective and nothing after it runs', () => {

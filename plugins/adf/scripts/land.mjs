@@ -18,7 +18,7 @@
 //       else from patch ids (a squash merge)
 //   land.mjs comment-input --change <name>
 //       one input file and one prompt per taken or partial tracker issue: { dispatches: [{ name,
-//       key, state, agent (in Codex level and reasoningEffort), worktree, inputFile, promptFile, replyFile }] }; dispatch each as
+//       key, state, agent (in Codex level and reasoningEffort, and `model` when the settings map the level), worktree, inputFile, promptFile, replyFile }] }; dispatch each as
 //       `land-comment <KEY>`, read-only. A change the main checkout lacks is read from the merge
 //       commit, fetched when it is not local; the main checkout is never pulled
 //   land.mjs comment --change <name> --key <KEY> --file <reply json>

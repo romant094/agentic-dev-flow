@@ -16,6 +16,7 @@ import { landFile, mergedByAncestry, readLand } from '../lib/land.mjs'
 import { initRegistry, readRegistry, setDebtRoot, writeRegistry } from '../lib/registry.mjs'
 import { CORE } from '../lib/roles.mjs'
 import { checkFields, FIELD_LIMITS, handoffFields } from '../lib/tracker.mjs'
+import { setSetting } from '../lib/settings.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -564,4 +565,22 @@ test('codex: comment-input prints level and reasoningEffort, and the prompt file
   const prompt = readFileSync(first.promptFile, 'utf8')
   assert.match(prompt, /^You are a subagent of an ADF change workflow, dispatched at its \*\*integration\*\* capability/)
   assert.ok(prompt.includes('You are dispatched as `land-comment PROJ-1`'))
+})
+
+test('comment-input prints the model the settings map its level to, in both runtimes', () => {
+  const dispatches = (runtime) => {
+    const root = landHost({ merged: false })
+    const call = (...args) => run([...args, '--change', CHANGE, '--root', root, ...(['check', 'wait', 'handoff'].includes(args[0]) ? ['--home', home] : [])], { deps: { runtime } })
+    call('check')
+    call('wait')
+    git(root, 'merge', '-q', '--no-ff', '--no-edit', BRANCH)
+    call('wait')
+    setSetting(root, 'levelModels', { 'claude-code': { integration: 'small-model', architecture: 'large-model' }, codex: { integration: 'codex-model' } })
+    return call('comment-input').dispatches
+  }
+  const claude = dispatches('claude-code')
+  assert.ok(claude.length > 0)
+  assert.deepEqual(claude.map((d) => [d.agent, d.model]), claude.map(() => ['adf:integration', 'small-model']))
+  const codex = dispatches('codex')
+  assert.deepEqual(codex.map((d) => [d.agent, d.level, d.model]), codex.map(() => [undefined, 'integration', 'codex-model']))
 })

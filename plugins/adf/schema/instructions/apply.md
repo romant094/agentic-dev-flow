@@ -154,9 +154,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" prompt --change <change> --rol
 node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" prompt --change <change> --role final-review --question-file <file> --root <root>
 ```
 
-`final-review` reads its range itself: the apply round's base, or with no round the merge base
-of the change's base, to HEAD, returned as `range`; pass `--base` and `--head` only to review
-another range.
+`final-review` reads its range itself, returned as `range`: the apply round's base, else the
+change's merge base, to HEAD. Pass `--base` and `--head` only for another range.
 
 `impl` and `review` take `--task` and never `--group`: the task names its group, and the script
 places the dispatch in that group's worktree.
@@ -183,9 +182,9 @@ Dispatch every subagent as the agent of its level. The mechanical level takes on
 flow checks itself: a diff that is reviewed afterwards, a search, an inventory, a move,
 formatting. A claim nobody re-checks ("committed", "the suite is green", anything about a live
 environment) goes one level up, or the question requires the raw command output instead of an
-account of it. Every fabricated report this flow has recorded was such a claim from the
-cheapest level. Which model runs a level is the runtime's choice; flow text never names a model
-or a vendor.
+account of it. Every fabricated report this flow has recorded was such a claim from the cheapest
+level. A level's model is the settings' `levelModels` for the runtime, else the runtime's
+choice; flow text never names a model or a vendor.
 
 You write only the question, into `--question-file`: for a review, what to look at; for a
 merge resolver or a merge review, the conflict list or the context. A `fix` or `re-review` needs
@@ -196,12 +195,12 @@ the findings. The skeletons carry every fixed rule an agent follows (`implemente
 `re-review`, `merge-review`, `test-first`, `test-first-proof`, `sweep`, `re-sweep`, `sweep-dispositions`,
 `read-only`, `git`, `reply`), among them the implementer's duty to state the task's Files,
 Interfaces and acceptance criteria before the first edit; a question restates none of them. A
-continuation sentence is not a prompt: a fresh agent holds none of the prior context and spends
-its output rediscovering it, so the fields carry that context. A dispatch is finished when its
-reply is recorded; the agent is resumed only for a refused reply's retry and a `provide-context`
-answer, each dispatched afresh where the harness cannot resume it. A read-only question about the
-branch gets no worktree isolation of its own: it writes nothing. A read-only verdict that does
-not answer gets a second, wider read-only dispatch, never the orchestrator opening the files.
+continuation sentence is not a prompt: a fresh agent holds none of the prior context, so the
+fields carry it. A dispatch is finished when its reply is recorded; the agent is resumed only
+for a refused reply's retry and a `provide-context` answer, each dispatched afresh where the
+harness cannot resume it. A read-only question about the branch gets no worktree isolation of
+its own: it writes nothing. A read-only verdict that does not answer gets a second, wider
+read-only dispatch, never the orchestrator opening the files.
 
 **A fix loop's round comes from `dispatch.mjs round`.** When a review, a re-review, a merge
 review or the final review returns a load-bearing finding, ask where its loop stands:

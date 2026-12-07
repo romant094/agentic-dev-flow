@@ -160,9 +160,10 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
     case 'prompts': {
       const candidates = skillCandidates(root, { change })
       const dispatches = REQUIRED_SECTIONS.map((check) => {
-        // The runtime's agent fields (`agent`, or `level` and `reasoningEffort`) pass through.
-        const { name, agent, level, reasoningEffort, replyFile, prompt } = dispatchCli(['prompt', '--change', change, '--role', 'verify', '--check', check, '--root', resolve(cwd, root)], { cwd, env, runtime })
-        return { check, name, ...(agent === undefined ? { level, reasoningEffort } : { agent }), replyFile, prompt }
+        // The runtime's agent fields (`agent`, or `level` and `reasoningEffort`, and `model` when
+        // the settings map the level) pass through.
+        const { name, agent, level, reasoningEffort, model, replyFile, prompt } = dispatchCli(['prompt', '--change', change, '--role', 'verify', '--check', check, '--root', resolve(cwd, root)], { cwd, env, runtime })
+        return { check, name, ...(agent === undefined ? { level, reasoningEffort } : { agent }), ...(model === undefined ? {} : { model }), replyFile, prompt }
       })
       return { ok: true, candidates, dispatches }
     }

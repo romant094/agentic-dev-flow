@@ -63,6 +63,7 @@ import { renderRetro, retroDocument } from './retro-render.mjs'
 import { readDebtRoot } from './registry.mjs'
 import { callRole, CORE, coreRepository, forgeInput, forgeReport, hostSlug, knowledgePaths, upstreamReport } from './roles.mjs'
 import { defaultHome, detectRuntime } from './runtime.mjs'
+import { getSetting } from './settings.mjs'
 import { buildSidecar, fetchRef, metricsOffReport, MODES, RETRO_DIR, sinceLastRetro } from './window.mjs'
 import { create, gitIn, remove as removeWorktree, worktreePath, worktrees } from './workspace.mjs'
 
@@ -244,6 +245,12 @@ function skeletons() {
 export function windowStep(ctx) {
   return runStep(ctx, 'window', (state) => {
     const wt = worktreeOf(state)
+    let levelModels
+    try {
+      levelModels = getSetting(ctx.main, 'levelModels')
+    } catch (error) {
+      refuse(error.message)
+    }
     const knowledge = ctx.knowledgePaths(wt)
     // An enabled provider that did not answer leaves the knowledge base's files in the diff
     // figures: every archive edits them, so they would tie each later fix to each earlier merge.
@@ -262,7 +269,7 @@ export function windowStep(ctx) {
     mkdirSync(dirname(inputFile), { recursive: true })
     writeFileSync(inputFile, `${JSON.stringify(input(sidecar, { root: wt, home: ctx.home }), null, 2)}\n`)
     const plan = planDispatch({ role: 'retro', id: ctx.id }, { root: wt, main: ctx.main, planText: null, exists: existsSync })
-    const agent = dispatchFields(RETRO_ROLES.retro.level, ctx.runtime)
+    const agent = dispatchFields(RETRO_ROLES.retro.level, ctx.runtime, levelModels)
     const fields = [
       ['Dispatch name', plan.name],
       ['Worktree', wt],

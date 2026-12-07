@@ -21,6 +21,7 @@ import { run as verifyCli } from '../verify.mjs'
 import { run as dispatchCli } from '../dispatch.mjs'
 import { checkVerifyReply, FAIL_KINDS, proseEditsIn, WARN_KINDS } from '../lib/verify-reply.mjs'
 import { writeSpecsBase } from '../lib/specs.mjs'
+import { setSetting } from '../lib/settings.mjs'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(SCRIPTS, 'verify.mjs')
@@ -1110,4 +1111,15 @@ test('codex: prompts carries level and reasoningEffort, and each prompt starts w
   const result = verifyCli(['prompts', '--change', CHANGE, '--root', root], { env: {}, runtime: 'codex' })
   assert.deepEqual(result.dispatches.map((d) => [d.check, d.agent, d.level, d.reasoningEffort]), [['c4', undefined, 'architecture', 'high'], ['c8', undefined, 'integration', 'medium']])
   assert.match(result.dispatches[1].prompt, /^You are a subagent of an ADF change workflow, dispatched at its \*\*integration\*\*/)
+})
+
+test('prompts passes the model of a mapped level through, in both runtimes', () => {
+  const { root } = host()
+  runChecks(root, { change: CHANGE })
+  setSetting(root, 'levelModels', { 'claude-code': { architecture: 'large-model' }, codex: { integration: 'codex-model' } })
+  const claude = verifyCli(['prompts', '--change', CHANGE, '--root', root], { env: {}, runtime: 'claude-code' })
+  assert.deepEqual(claude.dispatches.map((d) => [d.check, d.agent, d.model]), [['c4', 'adf:architecture', 'large-model'], ['c8', 'adf:integration', undefined]])
+  const codex = verifyCli(['prompts', '--change', CHANGE, '--root', root], { env: {}, runtime: 'codex' })
+  assert.deepEqual(codex.dispatches.map((d) => [d.check, d.level, d.model]), [['c4', 'architecture', undefined], ['c8', 'integration', 'codex-model']])
+  assert.equal(Object.hasOwn(codex.dispatches[0], 'model'), false)
 })

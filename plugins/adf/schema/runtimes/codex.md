@@ -6,13 +6,15 @@ How the flow's words map to Codex's tools. Read it when a skill sends you here.
 
 Dispatch a subagent with `spawn_agent`. Codex does not load the plugin's agent files, so the
 flow carries the level itself: `dispatch.mjs prompt` prints `reasoningEffort`, and its `prompt`
-already starts with the level's text. The printed dispatch has no `agent` field in Codex. Where
-the flow says "the agent of its level" or "dispatch ... at `agent`", call `spawn_agent` with the
-printed `reasoningEffort` and the printed `prompt`.
+already starts with the level's text. The printed dispatch has no `agent` field in Codex, and it
+carries `model` when the project's settings map the level to one. Where the flow says "the agent
+of its level" or "dispatch ... at `agent`", call `spawn_agent` with the printed
+`reasoningEffort` and the printed `prompt`.
 
 1. Call `spawn_agent` with `reasoning_effort` set to the printed `reasoningEffort`, and the
    printed `prompt` as the message.
-2. Leave `model` unset. The flow never names a model.
+2. Set `model` to the printed `model` when the dispatch prints one; otherwise leave it unset.
+   The model comes from the project's settings; the flow text names none.
 3. Dispatch every agent of a round in one turn. Codex runs them in parallel.
 4. Call `wait_agent` (or `wait`) for every one of them.
 5. Continue an agent with `send_input`.

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { schedule } from '../lib/plan.mjs'
-import { dispatchAgent, dispatchName, MAX_ROUNDS, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
+import { dispatchAgent, dispatchName, MAX_ROUNDS, modelOf, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
 import { frameTools, renderSkeleton } from '../lib/scope.mjs'
 import { PLUGIN_ROOT, PROMPTS_DIR, run } from '../dispatch.mjs'
 import { appendRecord, appendScripted } from '../lib/ledger.mjs'
@@ -1246,13 +1246,13 @@ test('prompt output names no ${CLAUDE_PLUGIN_ROOT}, in either runtime', () => {
 })
 
 test('claude-code dispatch names adf:integration', () => {
-  assert.deepEqual(dispatchAgent('integration', 'claude-code', AGENTS), { agent: 'adf:integration' })
+  assert.deepEqual(dispatchAgent('integration', 'claude-code', {}, AGENTS), { agent: 'adf:integration' })
   const out = run(['plan', '--role', 'impl', '--task', '2', '--change', CHANGE, '--root', host()], { main: MAIN, runtime: 'claude-code' })
   assert.equal(out.agent, 'adf:integration')
 })
 
 test('codex dispatch carries effort medium and the integration body, and the prompt file starts with it', () => {
-  const agent = dispatchAgent('integration', 'codex', AGENTS)
+  const agent = dispatchAgent('integration', 'codex', {}, AGENTS)
   const body = readFileSync(join(AGENTS, 'integration.md'), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
   assert.deepEqual(agent, { reasoningEffort: 'medium', preamble: body })
   assert.match(body, /^You are a subagent of an ADF change workflow/)
@@ -1264,6 +1264,36 @@ test('codex dispatch carries effort medium and the integration body, and the pro
   assert.ok(out.prompt.startsWith(`${body}\n\n`))
 })
 
+test('a mapped level prints its model in both runtimes; an unmapped level prints none', () => {
+  assert.equal(modelOf({ codex: { mechanical: 'm' } }, 'codex', 'mechanical'), 'm')
+  assert.equal(modelOf({}, 'codex', 'mechanical'), null)
+  assert.equal(modelOf(undefined, 'codex', 'mechanical'), null)
+  assert.deepEqual(dispatchAgent('integration', 'claude-code', { 'claude-code': { integration: 'small-model' } }, AGENTS), { agent: 'adf:integration', model: 'small-model' })
+  const root = host()
+  setSetting(root, 'levelModels', { 'claude-code': { integration: 'small-model' }, codex: { integration: 'codex-model' } })
+  const mapped = run(['plan', '--role', 'impl', '--task', '2', '--change', CHANGE, '--root', root], { main: MAIN, runtime: 'claude-code' })
+  assert.deepEqual([mapped.agent, mapped.model], ['adf:integration', 'small-model'])
+  const unmapped = run(['plan', '--role', 'impl', '--task', '1', '--change', CHANGE, '--root', root], { main: MAIN, runtime: 'claude-code' })
+  assert.equal(unmapped.agent, 'adf:mechanical')
+  assert.equal(Object.hasOwn(unmapped, 'model'), false)
+  const codex = run(['prompt', '--role', 'impl', '--task', '2', '--question-file', writeQuestion(root), '--change', CHANGE, '--root', root], { main: MAIN, runtime: 'codex' })
+  assert.deepEqual([codex.level, codex.reasoningEffort, codex.model], ['integration', 'medium', 'codex-model'])
+  assert.ok(codex.prompt.startsWith(`${codex.preamble}\n\n`))
+})
+
+test('the runtime pages pass the printed model and leave it unset when none is printed; the agent files say the settings may map the level', () => {
+  for (const runtime of ['claude-code', 'codex']) {
+    const text = readFileSync(join(PLUGIN_ROOT, 'schema', 'runtimes', `${runtime}.md`), 'utf8').replace(/\s+/g, ' ')
+    assert.match(text, /printed `model`/, runtime)
+    assert.match(text, /unset/, runtime)
+  }
+  for (const level of ['mechanical', 'integration', 'architecture']) {
+    const text = readFileSync(join(AGENTS, `${level}.md`), 'utf8').replace(/\s+/g, ' ')
+    assert.match(text, /The project's settings may map this level to a model/, level)
+    assert.doesNotMatch(text, /chose the model/, level)
+  }
+})
+
 test('every runtime reference has the same section headings', () => {
   const dir = join(PLUGIN_ROOT, 'schema', 'runtimes')
   const headings = (runtime) => readFileSync(join(dir, `${runtime}.md`), 'utf8').split('\n').filter((l) => l.startsWith('## '))
@@ -1273,5 +1303,5 @@ test('every runtime reference has the same section headings', () => {
 })
 
 test('the agent files name no runtime-specific agent id, so their body is right as a Codex preamble', () => {
-  for (const level of ['mechanical', 'integration', 'architecture']) assert.doesNotMatch(dispatchAgent(level, 'codex', AGENTS).preamble, /adf:/)
+  for (const level of ['mechanical', 'integration', 'architecture']) assert.doesNotMatch(dispatchAgent(level, 'codex', {}, AGENTS).preamble, /adf:/)
 })

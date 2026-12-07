@@ -5,11 +5,12 @@
 - plugins/adf/schema/runtimes/claude-code.md
 - plugins/adf/schema/runtimes/codex.md
 - plugins/adf/schema/instructions/apply.md
+- plugins/adf/scripts/lib/settings.mjs
 -->
 
 # Capability levels
 
-The flow sends work to subagents. It sorts every dispatch into one of three capability levels. The level sets the effort and the turn ceiling of the agent. The runtime chooses the model for a level. The flow text never names a model or a vendor.
+The flow sends work to subagents. It sorts every dispatch into one of three capability levels. The level sets the effort and the turn ceiling of the agent. The project's settings may map a level to a model for each runtime, `levelModels` in `adf/settings.json`; a level with no entry runs on the runtime's choice. The flow text never names a model or a vendor.
 
 ## The levels
 
@@ -54,5 +55,7 @@ A script, `dispatch.mjs plan`, gives each dispatch a fixed name, its level and t
 
 - In Claude Code, the agent is `adf:<level>`. The plugin ships one agent file for each level in `plugins/adf/agents/`.
 - In Codex, the plugin's agent files do not load. The dispatch carries the level itself: a `reasoningEffort` value and a prompt that starts with the text of the level. See [the Codex page](../getting-started/codex.md).
+
+The dispatch of a mapped level also prints `model`. The orchestrator passes it to the Agent tool in Claude Code and to `spawn_agent` in Codex. A level with no entry prints no `model`.
 
 An agent that dispatches agents chooses the level that its work needs.

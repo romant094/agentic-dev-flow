@@ -48,6 +48,7 @@ import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { readDebtRoot, readRegistry } from './registry.mjs'
 import { checkouts } from './resolve.mjs'
 import { callRole, knowledgeReport, provider, TRACKER_SKIPPED, trackerReport } from './roles.mjs'
+import { getSetting } from './settings.mjs'
 import { checkFields, handoffFields, heldWrite as trackerHold, trackerCall as tracker } from './tracker.mjs'
 import { worktreePath } from './workspace.mjs'
 import { CHANGES_DIR, SPECS_DIR } from './layout.mjs'
@@ -576,6 +577,12 @@ export function checkInput(root, change, { key = null, core, runtime = 'claude-c
   if (undecided.length) refuse(`decide ${undecided.join(', ')} first: scope.mjs select`)
   const targets = scope.items.filter((i) => IN_SCOPE.includes(i.state) && (key === null || i.key === key))
   if (key !== null && targets.length === 0) refuse(`${key} is not taken or partial; check-input writes the input of a taken or partial item`)
+  let levelModels
+  try {
+    levelModels = getSetting(main, 'levelModels')
+  } catch (error) {
+    refuse(error.message)
+  }
   scope.base = baseCommit(main)
   let knowledge = { state: 'none', point: 'knowledge' }
   if (readRegistry(main)) {
@@ -633,7 +640,7 @@ export function checkInput(root, change, { key = null, core, runtime = 'claude-c
     }
     writeFileSync(inputFile, `${JSON.stringify(input, null, 2)}\n`)
     const level = SCOPE_ROLES['scope-check'].level
-    const agent = dispatchFields(level, runtime)
+    const agent = dispatchFields(level, runtime, levelModels)
     writeFileSync(promptFile, withPreamble(renderSkeleton(PROMPT, { name, level, key: item.key, change, inputFile, replyFile, schema: SCOPE_SCHEMA }), agent.preamble))
     dispatches.push({ name, key: item.key, ...agent.fields, worktree: main, inputFile, promptFile, replyFile })
   }

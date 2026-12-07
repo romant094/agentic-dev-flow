@@ -113,12 +113,18 @@ export function estimateInput(root, change, { runtime = 'claude-code', now = new
   const { main, scope } = load(root, change)
   const candidates = candidatesOf(scope)
   if (candidates.length === 0) refuse('no candidate is left to estimate')
+  let levelModels
+  try {
+    levelModels = getSetting(main, 'levelModels')
+  } catch (error) {
+    refuse(error.message)
+  }
   const dir = quickDir(main, change)
   mkdirSync(join(dir, 'replies'), { recursive: true })
   const file = join(dir, 'estimate-input.md')
   const replyFile = join(dir, 'replies', 'estimate.json')
   const level = QUICK_ROLES['quick-estimate'].level
-  const agent = dispatchFields(level, runtime)
+  const agent = dispatchFields(level, runtime, levelModels)
   const prompt = renderSkeleton(PROMPT, { name: ESTIMATE_NAME, level, change, inputFile: file, replyFile, schema: ESTIMATE_SCHEMA })
   const abs = (rel) => join(main, rel)
   const lines = candidates.map((i) => {

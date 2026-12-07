@@ -11,6 +11,7 @@ import { estimatedType, largeItems, Refusal } from '../lib/quick.mjs'
 import { readScope, writeScope } from '../lib/scope.mjs'
 import { run } from '../quick.mjs'
 import { run as scopeRun } from '../scope.mjs'
+import { setSetting } from '../lib/settings.mjs'
 
 const home = mkdtempSync(join(tmpdir(), 'adf-home-'))
 const tracker = (key, kind, extra = {}) => ({ source: 'tracker', key, title: `${kind} ${key}`, kind, state: 'candidate', reason: null, verdict: null, check: null, flags: [], file: `.superpowers/sdd/fix-it/tracker/${key}.json`, ...extra })
@@ -128,6 +129,16 @@ test('estimate-input writes marks.json with the time it ran', () => {
   const marks = JSON.parse(readFileSync(join(root, '.superpowers', 'sdd', 'fix-it', 'quick', 'marks.json'), 'utf8'))
   assert.deepEqual(Object.keys(marks), ['estimate'])
   assert.ok(Date.parse(marks.estimate) >= before - 1000)
+})
+
+test('estimate-input prints the model the settings map its level to, in both runtimes', () => {
+  const root = host()
+  quick(root, 'filter', '--change', 'fix-it')
+  setSetting(root, 'levelModels', { 'claude-code': { integration: 'small-model', architecture: 'large-model' }, codex: { integration: 'codex-model' } })
+  const claude = run(['estimate-input', '--change', 'fix-it', '--root', root], { runtime: 'claude-code' })
+  assert.deepEqual([claude.agent, claude.model], ['adf:integration', 'small-model'])
+  const codex = run(['estimate-input', '--change', 'fix-it', '--root', root], { runtime: 'codex' })
+  assert.deepEqual([codex.agent, codex.level, codex.model], [undefined, 'integration', 'codex-model'])
 })
 
 const prepared = () => {

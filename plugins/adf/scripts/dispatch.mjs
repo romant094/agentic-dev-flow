@@ -6,10 +6,11 @@
 //   dispatch.mjs plan    --change <name> --role <role> [--task <N>] [--group <G>] [--subject sweep]
 //                        [--round <k>] [--pass 1|2] [--topic <word>] [--check c4|c8]
 //                        [--root <change worktree>]
-//       { ok, name, role, agent, worktree, replyFile, ... }; a verify dispatch also names the
-//       sectionFile its recorded reply becomes. In Codex, which loads no plugin agent, `agent` is
-//       replaced by `level`, `reasoningEffort` (the agent file's `effort`) and `preamble` (its
-//       body), and `prompt` starts with the preamble
+//       { ok, name, role, agent, worktree, replyFile, ... }, and `model` when the settings map the
+//       level (`levelModels`, read from --root); a verify dispatch also names the sectionFile its
+//       recorded reply becomes. In Codex, which loads no plugin agent, `agent` is replaced by
+//       `level`, `reasoningEffort` (the agent file's `effort`) and `preamble` (its body), and
+//       `prompt` starts with the preamble
 //       --round names a task's fix round, or a fix or re-review round after a merge review or
 //       the final review (fix B r2); with --subject sweep, a fix or re-review of a sweep
 //       finding's consolidation round (fix sweep r1), and on sweep the round's re-sweep
@@ -588,12 +589,13 @@ function readQuestion(file) {
 }
 
 // The plan as printed: Claude Code names the agent; Codex gets the level's effort and preamble.
-function forRuntime(plan, runtime) {
-  if (runtime !== 'codex') return plan
+// Both get the level's `model` when the settings' `levelModels` map it.
+function forRuntime(plan, runtime, levelModels) {
   if (plan.agent === undefined) return plan
   const { agent, ...rest } = plan
   const level = agent.replace(/^adf:/, '')
-  return { ...rest, level, ...dispatchAgent(level, runtime) }
+  const fields = dispatchAgent(level, runtime, levelModels)
+  return runtime === 'codex' ? { ...rest, level, ...fields } : { ...plan, ...fields }
 }
 
 export function run(argv, { cwd = process.cwd(), main, env = process.env, runtime = detectRuntime({ env, scriptPath: PLUGIN_ROOT }) } = {}) {
@@ -652,7 +654,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
   const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
   const checkout = main ?? mainCheckout(root)
   const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change) })
-  const shown = forRuntime(plan, runtime)
+  const shown = forRuntime(plan, runtime, getSetting(root, 'levelModels'))
   if (command === 'plan') return { ok: true, ...shown }
   const cut = {}
   const body = promptFor(inputs, plan, values, root, planText, checkout, cut)

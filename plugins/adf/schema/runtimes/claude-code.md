@@ -6,8 +6,9 @@ How the flow's words map to Claude Code's tools. Read it when a skill sends you 
 
 Dispatch a subagent with the Agent tool. Set `subagent_type` to the `agent` that
 `dispatch.mjs plan` or `dispatch.mjs prompt` prints (`adf:<level>`), and pass the printed
-`prompt` as the prompt. Dispatch every agent of a round in one message. Read each reply from
-its result, or continue an agent with SendMessage.
+`prompt` as the prompt. When the dispatch prints `model`, pass the printed `model` as the Agent
+tool's `model`; leave `model` unset when none is printed. Dispatch every agent of a round in one
+message. Read each reply from its result, or continue an agent with SendMessage.
 
 ## Asking the developer
 
