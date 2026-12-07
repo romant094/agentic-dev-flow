@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { schedule } from '../lib/plan.mjs'
-import { dispatchAgent, dispatchName, MAX_ROUNDS, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
+import { dispatchAgent, dispatchName, MAX_ROUNDS, modelOf, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
 import { frameTools, renderSkeleton } from '../lib/scope.mjs'
 import { PLUGIN_ROOT, PROMPTS_DIR, run } from '../dispatch.mjs'
 import { appendRecord, appendScripted } from '../lib/ledger.mjs'
@@ -360,6 +360,8 @@ test('the sweep prompt names the base, the range and the fixed question; a merge
   const fix = call(root, 'prompt', '--role', 'fix', '--group', 'A', '--round', '2', '--question-file', q)
   assert.equal(fix.name, 'fix A r2')
   assert.ok(fix.prompt.includes(`--reason <why> --root ${root}`))
+  // A merge resolver fixes no finding, so its prompt asks for no defect class.
+  assert.doesNotMatch(fix.prompt, /defect class/)
   assert.doesNotMatch(fix.prompt, /<n>/)
 })
 
@@ -655,7 +657,7 @@ test('every verbatim block of a prompt skeleton is in its instruction, word for 
 // that section. A skeleton rendered neither way would reach its agent without the rules.
 test('every prompt skeleton reaches its agent through the frame or renderSkeleton, so with the Tools rule', () => {
   const plans = ROLES.flatMap((role) => [{ role, check: 'c4', round: 1 }, { role, check: 'c8', round: 2, subject: 'sweep' }])
-  const options = [{}, { testFirst: true }, { testFirst: true, proof: true }, { dispositions: true }]
+  const options = [{}, { testFirst: true }, { testFirst: true, proof: true }, { dispositions: true }, { classes: true }]
   const framed = new Set(['frame', ...plans.flatMap((p) => options.flatMap((o) => ruleSkeletons(p, o)))])
   const libDir = join(PLUGIN_ROOT, 'scripts', 'lib')
   const skeletal = new Set()
@@ -940,7 +942,7 @@ test('distinct dispatch names never share an invalid count', () => {
     [['ai-fix F1 r1', 'retry'], ['ai-fix F2 r1', 'retry'], ['ai-fix F1 r2', 'retry'], ['ai-review r1 s1', 'retry'], ['T3 fix r1', 'retry'], ['ai-fix F1 r1', 'stop'], ['ai-fix F2 r1', 'stop']]
   )
   // A fixer's reply is checked against the finding its name carries, never keyed by its content.
-  const f2 = writeReply(root, 'f2', { finding: 'F2', outcome: 'fixed', sha: 'abc1234', failureMode: 'off by one' })
+  const f2 = writeReply(root, 'f2', { finding: 'F2', outcome: 'fixed', sha: 'abc1234', failureMode: 'off by one', defectClass: 'an index is off by one', instances: [{ file: 'src/a.ts', line: 1, state: 'fixed' }] })
   assert.deepEqual(call(root, 'reply', '--name', 'ai-fix F3 r1', '--file', f2).errors, ['$.finding: F2 is not F3, the finding this dispatch was sent to fix'])
   assert.equal(call(root, 'reply', '--name', 'ai-fix F2 r2', '--file', f2).next, 'proceed')
 })
@@ -969,6 +971,8 @@ test('the reviewer prompt names its one input and its JSON reply, and from round
   const second = call(root, 'prompt', '--role', 'ai-review', '--round', '2', '--slice', '1').prompt
   assert.ok(second.includes('- Slice: 1'))
   assert.match(second, /A previous round's verdict, a fix commit's message and a\s+fixer's claim/)
+  // A place a fix left is outside the diff: a finding on it names that place.
+  assert.match(second, /A place listed `left` is code from\s+before the change[\s\S]*its `file`\s+and `line` are the listed place, not a path of the diff/)
   assert.throws(() => call(root, 'prompt', '--role', 'ai-review', '--round', '1', '--base', 'a', '--head', 'b'), /do not belong to ai-review/)
   assert.throws(() => call(root, 'prompt', '--role', 'ai-review', '--round', '1', '--findings', 'x'), /unknown flag --findings/)
 })
@@ -1152,20 +1156,44 @@ test('the retro prompt serves the retrospective, reads its input file, is read-o
   assert.doesNotMatch(prompt, /\{\{\w+\}\}/)
 })
 
+test('a task review prompt numbers the acceptance items and carries the acceptance rules', () => {
+  const root = host()
+  const q = join(root, 'q.txt')
+  writeFileSync(q, 'Review Task 1.')
+  const prompt = call(root, 'prompt', '--role', 'review', '--task', '1', '--question-file', q).prompt
+  assert.ok(prompt.includes('- Acceptance:\n  - 1. it works.'), prompt)
+  assert.match(prompt, /- Files in scope:\n(?: {2}- .*\n)+- Acceptance:\n/)
+  assert.ok(prompt.includes('Answer each item once in `acceptance`'), prompt)
+  // A task with no acceptance item gets no field; the rules still say how to answer.
+  const bare = host(PLAN.replaceAll('**Behaviour and acceptance:** it works.\n', ''))
+  writeFileSync(join(bare, 'q.txt'), 'Review Task 1.')
+  const none = call(bare, 'prompt', '--role', 'review', '--task', '1', '--question-file', join(bare, 'q.txt')).prompt
+  assert.doesNotMatch(none, /- Acceptance:/)
+  assert.ok(none.includes('Answer each item once in `acceptance`'), none)
+  assert.deepEqual(ruleSkeletons({ role: 'review' }), ['reviewer', 'acceptance', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'review' }, { testFirst: true }), ['reviewer', 'acceptance', 'test-first', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'review' }, { testFirst: true, proof: true }), ['reviewer', 'acceptance', 'test-first-proof', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'final-review' }), ['reviewer', 'git', 'reply'])
+})
+
 // ---------------------------------------------------------------- loop state by script
 
 const LOOP_FINDING = { severity: 'important', kind: 'quality', category: 'quality', file: 'src/t1.mjs', line: 3, title: 'Unchecked error', body: 'The error is dropped.\nIt reaches the caller.' }
-const loopReview = (findings, unverifiable = []) => ({ role: 'review', summary: 'Reviewed.', findings, unverifiable })
+// A task review answers the plan's one acceptance item with null: its group worktree does not
+// exist here, so the item becomes a minor acceptance finding after the reply's own.
+const loopReview = (findings, unverifiable = []) => ({ role: 'review', summary: 'Reviewed.', findings, unverifiable, acceptance: [{ item: 1, test: null }] })
+// A merge or final review built from the same reply carries no acceptance map.
+const asRole = ({ acceptance, ...reply }, role) => ({ ...reply, role })
 const loopReReview = (previous, outOfScope = []) => ({ role: 're-review', summary: 'Checked.', previous: previous.map(([id, status]) => ({ id, status, file: 'src/t1.mjs', line: 3 })), findings: [], outOfScope })
 
 test('the fix and re-review prompts render the open findings, honour the rulings and refuse when none is open', () => {
   const root = host()
   const reviewed = call(root, 'reply', '--name', 'T1 review', '--file', writeReply(root, 'T1-review', loopReview([LOOP_FINDING, { ...LOOP_FINDING, title: 'Plan says so', planMandated: true }, { ...LOOP_FINDING, severity: 'minor', title: 'Naming' }])))
-  assert.deepEqual([reviewed.result.open, reviewed.result.toRule, reviewed.result.deferred], [['F1'], ['F2'], ['F3']])
+  assert.deepEqual([reviewed.result.open, reviewed.result.toRule, reviewed.result.deferred], [['F1'], ['F2'], ['F3', 'F4']])
   // No question file: the findings are the question.
   const fix = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '1').prompt
   assert.ok(fix.includes('- Open findings:\n  - F1 (important, quality) src/t1.mjs:3: Unchecked error\n    The error is dropped.\n    It reaches the caller.'), fix)
-  assert.doesNotMatch(fix, /F2 \(|F3 \(/)
+  assert.doesNotMatch(fix, /F2 \(|F3 \(|F4 \(/)
   assert.match(fix, /None beyond the rules below\./)
   const rule = (finding, as) => appendRecord(root, CHANGE, 'ruling', { subject: 'T1', finding, as, decision: 'the plan is wrong here' })
   rule('F2', 'fix')
@@ -1179,11 +1207,39 @@ test('the fix and re-review prompts render the open findings, honour the rulings
   const done = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-done', loopReReview([['F2', 'addressed']], [{ file: 'src/old.mjs', line: null, title: 'Old naming' }])))
   assert.deepEqual([done.valid, done.result.open, done.result.result], [true, [], 'clean'])
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '2'), /T1 has no open finding to fix/)
-  // A subject with no accepted review still needs the question.
+  // A subject with no accepted review still needs the question, and its fix states no class.
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--task', '3', '--round', '1'), /needs --question-file/)
+  writeFileSync(join(root, 'q3.txt'), 'Fix the parser.')
+  assert.doesNotMatch(call(root, 'prompt', '--role', 'fix', '--task', '3', '--round', '1', '--question-file', join(root, 'q3.txt')).prompt, /defect class/)
   // A plan-mandated finding alone is ruled first, not fixed.
-  call(root, 'reply', '--name', 'merge-review A', '--file', writeReply(root, 'mr', { ...loopReview([{ ...LOOP_FINDING, planMandated: true }]), role: 'merge-review' }))
+  call(root, 'reply', '--name', 'merge-review A', '--file', writeReply(root, 'mr', asRole(loopReview([{ ...LOOP_FINDING, planMandated: true }]), 'merge-review')))
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--group', 'A', '--round', '1'), /A has no open finding to fix; A is not clean \(to rule F1\)/)
+})
+
+test("the re-review carries the round's defect classes; a missed place keeps the finding open and reaches the next fix", () => {
+  const root = host()
+  call(root, 'reply', '--name', 'T1 review', '--file', writeReply(root, 'T1-review', loopReview([LOOP_FINDING])))
+  const CLASS = { finding: 'F1', defectClass: 'an unchecked error', search: 'grep -n catch src', instances: [{ file: 'src/t1.mjs', line: 3, state: 'fixed' }, { file: 'src/t2.mjs', line: 9, state: 'left', reason: "another task's file" }] }
+  recordReply(root, CHANGE, { name: 'T1 fix r1', file: 'f.json', result: { status: 'DONE', commits: [], classes: [CLASS] } })
+  const prompt = call(root, 'prompt', '--role', 're-review', '--task', '1', '--round', '1').prompt
+  assert.ok(prompt.includes("- Defect classes:\n  - F1: an unchecked error\n    Search: grep -n catch src\n    - src/t1.mjs:3 fixed\n    - src/t2.mjs:9 left: another task's file"), prompt)
+  assert.match(prompt, /- Open findings:\n(?: {2}.*\n)+- Defect classes:\n/)
+  assert.ok(prompt.includes('with each such place in `missed`'), prompt)
+  const answer = (status) => ({ ...loopReReview([]), previous: [{ id: 'F1', status, file: 'src/t1.mjs', line: 3, missed: [{ file: 'src/t1.mjs', line: 9 }] }] })
+  const addressed = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-addressed', answer('addressed')))
+  assert.deepEqual(addressed.errors, ['$.previous[0].missed: an addressed finding has no missed place; answer not-addressed'])
+  const missed = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-missed', answer('not-addressed')))
+  assert.deepEqual([missed.valid, missed.result.open], [true, ['F1']])
+  assert.deepEqual(subjectState(root, CHANGE, 'T1').missed, { F1: [{ file: 'src/t1.mjs', line: 9 }] })
+  const next = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '2').prompt
+  assert.ok(next.includes('  - F1 (important, quality) src/t1.mjs:3: Unchecked error\n    The error is dropped.\n    It reaches the caller.\n    Missed: src/t1.mjs:9'), next)
+  assert.ok(next.includes('Each open finding with an F id (F1, F2, ...) is one instance of a defect class'), next)
+  // A round with no stated class gives no field.
+  assert.doesNotMatch(call(root, 'prompt', '--role', 're-review', '--task', '1', '--round', '2').prompt, /- Defect classes:/)
+  // The defect-class rules go only to a fix whose Open findings field holds an F<n>.
+  assert.deepEqual(ruleSkeletons({ role: 'fix' }, { classes: true }), ['implementer', 'defect-class', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'fix' }), ['implementer', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'fix', subject: 'sweep', round: 1 }, { classes: true }), ['implementer', 'consolidation', 'git', 'reply'])
 })
 
 // #28: an unverifiable item ruled fix is an open finding of the fix loop, like an F<n>.
@@ -1196,6 +1252,8 @@ test('an unverifiable item ruled fix shows among the open findings, and the re-r
   assert.deepEqual([state.state, state.open, state.unverifiable], ['fix', ['U1'], []])
   const fix = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '1').prompt
   assert.ok(fix.includes('- Open findings:\n  - U1 (unverifiable): The cache expires after an hour\n    Check: No test sets the clock\n    Ruled fix: add a test with a fake clock'), fix)
+  // A ruled-fix U<n> has no defect class, so the prompt asks for none.
+  assert.doesNotMatch(fix, /defect class/)
   const done = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-u', loopReReview([['U1', 'addressed']])))
   assert.deepEqual([done.valid, done.result.open, done.result.result], [true, [], 'clean'])
   assert.equal(subjectState(root, CHANGE, 'T1').state, 'clean')
@@ -1207,12 +1265,12 @@ test('the deferred minors and out-of-scope items are collected into deferred.jso
   writeFileSync(q, 'Review the branch.')
   call(root, 'reply', '--name', 'T1 review', '--file', writeReply(root, 'T1-review', loopReview([LOOP_FINDING, { ...LOOP_FINDING, severity: 'minor', title: 'Naming', body: 'Call it parse.' }])))
   const file = join(root, '.superpowers', 'sdd', CHANGE, 'deferred.json')
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((i) => [i.subject, i.id, i.source, i.title]), [['T1', 'F2', 'minor', 'Naming']])
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((i) => [i.subject, i.id, i.source, i.title]), [['T1', 'F2', 'minor', 'Naming'], ['T1', 'F3', 'minor', 'No test exercises acceptance item 1']])
   call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr', loopReReview([['F1', 'addressed']], [{ file: 'src/old.mjs', line: 7, title: 'Old naming' }])))
   const items = JSON.parse(readFileSync(file, 'utf8'))
-  assert.deepEqual(items.map((i) => [i.subject, i.dispatch, i.source]), [['T1', 'T1 review', 'minor'], ['T1', 'T1 re-review r1', 'out-of-scope']])
+  assert.deepEqual(items.map((i) => [i.subject, i.dispatch, i.source]), [['T1', 'T1 review', 'minor'], ['T1', 'T1 review', 'minor'], ['T1', 'T1 re-review r1', 'out-of-scope']])
   const final = call(root, 'prompt', '--role', 'final-review', '--question-file', q).prompt
-  assert.ok(final.includes('- Deferred:\n  - T1 F2 (minor, quality) src/t1.mjs:3: Naming\n    Call it parse.\n  - T1 out of scope src/old.mjs:7: Old naming'), final)
+  assert.ok(final.includes('- Deferred:\n  - T1 F2 (minor, quality) src/t1.mjs:3: Naming\n    Call it parse.\n  - T1 F3 (minor, tests) test/t1.spec.mjs: No test exercises acceptance item 1\n    it works.\n  - T1 out of scope src/old.mjs:7: Old naming'), final)
   assert.ok(final.includes(`- Deferred file: ${file}`))
   assert.match(call(host(), 'prompt', '--role', 'final-review', '--question-file', q).prompt, /- Deferred: none/)
 })
@@ -1276,13 +1334,13 @@ test('prompt output names no ${CLAUDE_PLUGIN_ROOT}, in either runtime', () => {
 })
 
 test('claude-code dispatch names adf:integration', () => {
-  assert.deepEqual(dispatchAgent('integration', 'claude-code', AGENTS), { agent: 'adf:integration' })
+  assert.deepEqual(dispatchAgent('integration', 'claude-code', {}, AGENTS), { agent: 'adf:integration' })
   const out = run(['plan', '--role', 'impl', '--task', '2', '--change', CHANGE, '--root', host()], { main: MAIN, runtime: 'claude-code' })
   assert.equal(out.agent, 'adf:integration')
 })
 
 test('codex dispatch carries effort medium and the integration body, and the prompt file starts with it', () => {
-  const agent = dispatchAgent('integration', 'codex', AGENTS)
+  const agent = dispatchAgent('integration', 'codex', {}, AGENTS)
   const body = readFileSync(join(AGENTS, 'integration.md'), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
   assert.deepEqual(agent, { reasoningEffort: 'medium', preamble: body })
   assert.match(body, /^You are a subagent of an ADF change workflow/)
@@ -1294,6 +1352,36 @@ test('codex dispatch carries effort medium and the integration body, and the pro
   assert.ok(out.prompt.startsWith(`${body}\n\n`))
 })
 
+test('a mapped level prints its model in both runtimes; an unmapped level prints none', () => {
+  assert.equal(modelOf({ codex: { mechanical: 'm' } }, 'codex', 'mechanical'), 'm')
+  assert.equal(modelOf({}, 'codex', 'mechanical'), null)
+  assert.equal(modelOf(undefined, 'codex', 'mechanical'), null)
+  assert.deepEqual(dispatchAgent('integration', 'claude-code', { 'claude-code': { integration: 'small-model' } }, AGENTS), { agent: 'adf:integration', model: 'small-model' })
+  const root = host()
+  setSetting(root, 'levelModels', { 'claude-code': { integration: 'small-model' }, codex: { integration: 'codex-model' } })
+  const mapped = run(['plan', '--role', 'impl', '--task', '2', '--change', CHANGE, '--root', root], { main: MAIN, runtime: 'claude-code' })
+  assert.deepEqual([mapped.agent, mapped.model], ['adf:integration', 'small-model'])
+  const unmapped = run(['plan', '--role', 'impl', '--task', '1', '--change', CHANGE, '--root', root], { main: MAIN, runtime: 'claude-code' })
+  assert.equal(unmapped.agent, 'adf:mechanical')
+  assert.equal(Object.hasOwn(unmapped, 'model'), false)
+  const codex = run(['prompt', '--role', 'impl', '--task', '2', '--question-file', writeQuestion(root), '--change', CHANGE, '--root', root], { main: MAIN, runtime: 'codex' })
+  assert.deepEqual([codex.level, codex.reasoningEffort, codex.model], ['integration', 'medium', 'codex-model'])
+  assert.ok(codex.prompt.startsWith(`${codex.preamble}\n\n`))
+})
+
+test('the runtime pages pass the printed model and leave it unset when none is printed; the agent files say the settings may map the level', () => {
+  for (const runtime of ['claude-code', 'codex']) {
+    const text = readFileSync(join(PLUGIN_ROOT, 'schema', 'runtimes', `${runtime}.md`), 'utf8').replace(/\s+/g, ' ')
+    assert.match(text, /printed `model`/, runtime)
+    assert.match(text, /unset/, runtime)
+  }
+  for (const level of ['mechanical', 'integration', 'architecture']) {
+    const text = readFileSync(join(AGENTS, `${level}.md`), 'utf8').replace(/\s+/g, ' ')
+    assert.match(text, /The project's settings may map this level to a model/, level)
+    assert.doesNotMatch(text, /chose the model/, level)
+  }
+})
+
 test('every runtime reference has the same section headings', () => {
   const dir = join(PLUGIN_ROOT, 'schema', 'runtimes')
   const headings = (runtime) => readFileSync(join(dir, `${runtime}.md`), 'utf8').split('\n').filter((l) => l.startsWith('## '))
@@ -1303,5 +1391,5 @@ test('every runtime reference has the same section headings', () => {
 })
 
 test('the agent files name no runtime-specific agent id, so their body is right as a Codex preamble', () => {
-  for (const level of ['mechanical', 'integration', 'architecture']) assert.doesNotMatch(dispatchAgent(level, 'codex', AGENTS).preamble, /adf:/)
+  for (const level of ['mechanical', 'integration', 'architecture']) assert.doesNotMatch(dispatchAgent(level, 'codex', {}, AGENTS).preamble, /adf:/)
 })

@@ -68,6 +68,7 @@ import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { readDebtRoot, readRegistry } from './registry.mjs'
 import { callRole, CORE, forgeReport, trackerReport } from './roles.mjs'
 import { debtGroups, findScope, renderSkeleton, trackerDir, trackerTargets } from './scope.mjs'
+import { getSetting } from './settings.mjs'
 import { checkFields, FIELD_LIMITS, HANDOFF_FIELDS, handoffFields, heldWrite, trackerCall } from './tracker.mjs'
 import { fetchRef, readBlobs } from './window.mjs'
 import { worktreePath } from './workspace.mjs'
@@ -380,6 +381,12 @@ function specDeltas(dir) {
 export function commentInputStep(ctx) {
   return runStep(ctx, 'comment-input', (land) => {
     const { scope } = requireScope(ctx)
+    let levelModels
+    try {
+      levelModels = getSetting(ctx.main, 'levelModels')
+    } catch (error) {
+      refuse(error.message)
+    }
     const merge = land.steps.wait.detail ?? {}
     const found = changeAt(ctx)
     const at = found?.root === ctx.main ? found : changeAtMerge(ctx, merge) ?? found
@@ -399,7 +406,7 @@ export function commentInputStep(ctx) {
     mkdirSync(join(out, 'replies'), { recursive: true })
     const abs = (rel) => (isAbsolute(rel) ? rel : join(ctx.main, rel))
     const level = LAND_ROLES['land-comment'].level
-    const agent = dispatchFields(level, ctx.runtime)
+    const agent = dispatchFields(level, ctx.runtime, levelModels)
     const dispatches = [...trackerTargets(scope), ...debt].map((item) => {
       const name = landCommentName(item.key)
       const inputFile = join(out, 'comment', `${fileKey(item.key)}.json`)

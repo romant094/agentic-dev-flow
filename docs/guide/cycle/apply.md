@@ -8,6 +8,8 @@
 - plugins/adf/scripts/lib/guard.mjs
 - plugins/adf/schema/instructions/apply.md
 - plugins/adf/scripts/preflight.mjs
+- plugins/adf/scripts/lib/reply.mjs
+- plugins/adf/scripts/lib/loop.mjs
 -->
 
 # /adf:apply
@@ -28,6 +30,8 @@ The command refuses, and changes nothing, in these cases:
 - Every task is complete. The message sends you to `/adf:verify`.
 - Every task is complete and `verify.md` says `Verdict: FAIL`. Open an apply round with `plan.mjs reopen`.
 
+The preflight refuses a plan that names a path or a symbol that is in the worktree but not at the fork point of the change's base, and that the change did not make. For an untracked file or a local edit, the plan needs no edit: commit the file to the base or remove it from the worktree.
+
 ## What it asks
 
 The command asks only in these cases:
@@ -47,7 +51,7 @@ It stops and reports in these cases:
 
 1. Provision the worktree with the hooks of the project's plugins.
 2. Show the progress: the tasks complete, the tasks remaining, and the test-first tasks.
-3. Dispatch an implementer and reviewers for each task, into the worktree of its task group. The main session never implements a task. Each implementer and fixer prompt quotes the commands of the key `checks` in `adf/settings.json`, so the agent runs the project's own commands.
+3. Dispatch an implementer and reviewers for each task, into the worktree of its task group. The main session never implements a task. Each implementer and fixer prompt quotes the commands of the key `checks` in `adf/settings.json`, so the agent runs the project's own commands. The review of a task answers each acceptance item of the plan with the test that exercises it, and a script checks each test it names. An item with no test is a finding: one for the fix loop in a test-first task, a deferred minor one in another. A fix states, for each open finding of a review (an `F<n>`), its defect class and every place of that class, and fixes each place in the task's files. A place outside them comes back as a concern. The re-review checks every place and repeats the search; a place the fix missed keeps the finding open, and the next fix sees it.
 4. Tick each task when its review loop is clean. A task with no code whose check only you can run, such as a bench pass, is ticked on the file that records your result.
 5. Merge each group when every task of it is complete. A scoped review checks the merge.
 6. Run the final review, the reuse sweep and the whole suite.
@@ -80,7 +84,7 @@ Run `/adf:apply` again. A script reads the state again from the Execution Graph 
 
 After a `FAIL` from `/adf:verify` that needs a code change, open an apply round:
 
-1. Write the text of the fix task into a file.
+1. Write the text of the fix task into a file. The task text carries a `**Defect class:**` field: one sentence of the class, then one item per place, each a backticked `path:line` that the task's Files cover.
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan.mjs" reopen --change <name> --title "<the fix>" --task-file <file>`.
 3. Run `/adf:apply`.
 4. Run `/adf:verify` again.

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { unknownKeywords } from '../lib/json-schema.mjs'
+import { RUNTIMES } from '../lib/runtime.mjs'
 import { DEFAULTS, getSetting, INITIAL, isSetMessage, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
 import { run as cli, UsageError } from '../settings.mjs'
 import { git, host } from './git-host.mjs'
@@ -108,6 +109,17 @@ test('renderSettings shows each key, its value and what it means', () => {
   assert.match(text, /- `wholeSuiteCommand`: "npm test"\. The one command/)
   assert.match(text, /- `testFirstShares`: not set\./)
   assert.match(text, /- `checks`: none\./)
+  assert.match(renderSettings(DEFAULTS), /- `levelModels`: none\. The model each capability level runs on, for each runtime\./)
+})
+
+test('levelModels is optional: one map per runtime, each level a model with no whitespace, inherit refused in Claude Code', () => {
+  assert.deepEqual(settingsErrors({ levelModels: { 'claude-code': { mechanical: 'small-model' }, codex: {} } }), [])
+  assert.ok(settingsErrors({ levelModels: { other: {} } }).includes('$.levelModels: other is not allowed'))
+  assert.ok(settingsErrors({ levelModels: { codex: { fast: 'x' } } }).includes('$.levelModels.codex: fast is not allowed'))
+  assert.match(settingsErrors({ levelModels: { codex: { mechanical: 'a b' } } })[0], /does not match/)
+  assert.deepEqual(settingsErrors({ levelModels: { 'claude-code': { integration: 'inherit' } } }), ["$.levelModels.claude-code.integration: Claude Code's Agent tool takes a model alias, not inherit; leave the level out for the runtime's choice"])
+  assert.deepEqual(Object.keys(settingsSchema().properties.levelModels.properties), RUNTIMES)
+  assert.deepEqual(getSetting(tmp(), 'levelModels'), {})
 })
 
 // ---------------------------------------------------------------- settings.mjs, the CLI
@@ -133,6 +145,22 @@ test('settings.mjs refuses an unknown key, a value that is not JSON or fails the
   assert.throws(() => cli(['get', '--root', root]), /--key is required/)
   assert.throws(() => cli(['show', '--key', 'checks', '--root', root]), /--key does not belong to show/)
   assert.equal(existsSync(join(root, SETTINGS_FILE)), false)
+})
+
+test('settings.mjs models records the member of the runtime that runs it and keeps the other', () => {
+  const root = tmp()
+  const file = join(root, SETTINGS_FILE)
+  assert.deepEqual(cli(['models', '--root', root], { runtime: 'claude-code' }), { file, runtime: 'claude-code', models: {}, recorded: false })
+  const set = (runtime, map) => cli(['models', '--set', map, '--root', root], { runtime })
+  assert.deepEqual(set('claude-code', '{"mechanical":"small-model"}'), { file, runtime: 'claude-code', models: { mechanical: 'small-model' }, recorded: true })
+  assert.deepEqual(set('codex', '{}'), { file, runtime: 'codex', models: {}, recorded: true })
+  assert.deepEqual(getSetting(root, 'levelModels'), { 'claude-code': { mechanical: 'small-model' }, codex: {} })
+  assert.equal(cli(['models', '--root', root], { runtime: 'codex' }).recorded, true)
+  assert.throws(() => set('codex', 'x'), (e) => e instanceof UsageError && /--set must be JSON/.test(e.message))
+  const before = readFileSync(file, 'utf8')
+  assert.throws(() => set('claude-code', '{"fast":"x"}'), /levelModels\.claude-code: fast is not allowed/)
+  assert.equal(readFileSync(file, 'utf8'), before)
+  assert.throws(() => cli(['models', '--key', 'checks', '--root', root]), /--key does not belong to models/)
 })
 
 test('settings.mjs set --commit commits the settings alone with its fixed message', () => {

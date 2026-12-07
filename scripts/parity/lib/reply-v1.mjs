@@ -15,7 +15,8 @@
 //   review, final-review, merge-review
 //                  verdict dropped; findings [{ severity, file, line?, summary }] -> [{ severity,
 //                  kind quality, category quality, file, line ?? null, title and body summary }];
-//                  summary and unverifiable [] added
+//                  summary and unverifiable [] added, and acceptance [] to a review (v1 answered
+//                  no acceptance item)
 //   re-review      as a review, into the re-review shape: previous [] (the fixture's open set is
 //                  empty), outOfScope [] added
 //   sweep          verdict dropped; findings and dispositions unchanged
@@ -29,6 +30,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkReply, replyContext } from '../../../plugins/adf/scripts/lib/reply.mjs'
 import { NO_COUNT_LINE, runCovering } from '../../../plugins/adf/scripts/lib/suite.mjs'
+import { CHANGES_DIR } from '../../../plugins/adf/scripts/lib/layout.mjs'
 
 // A text that parses as a JSON object whose `role` is a v1 role, as that object; else null.
 export function asV1Reply(text) {
@@ -180,6 +182,7 @@ export function convert(role, value, fixture) {
     out.push(['summary', `converted from a v1 ${role} reply`])
     if (role === 're-review') out.push(['previous', []], ['outOfScope', []])
     else out.push(['unverifiable', []])
+    if (role === 'review') out.push(['acceptance', []])
     return { converted: true, value: fromEntries(out) }
   }
   if (role === 'sweep') return { converted: true, value: fromEntries(entries.filter(([k]) => k !== 'verdict')) }
@@ -232,9 +235,9 @@ export function makeFixture(commits = 40) {
   write('.gitignore', '.superpowers/\nsummaries.json\n')
   write('runner.cjs', RUNNER)
   write('src/a.mjs', 'export const a = 0\n')
-  write(`openspec/changes/${CHANGE}/.adf.json`, `${JSON.stringify({ schema: 'adf', base: 'develop' })}\n`)
-  write(`openspec/changes/${CHANGE}/plan.md`, PLAN)
-  write(`openspec/changes/${CHANGE}/tasks.md`, '- [ ] 1.1 parser\n')
+  write(`${CHANGES_DIR}/${CHANGE}/.adf.json`, `${JSON.stringify({ schema: 'adf', base: 'develop' })}\n`)
+  write(`${CHANGES_DIR}/${CHANGE}/plan.md`, PLAN)
+  write(`${CHANGES_DIR}/${CHANGE}/tasks.md`, '- [ ] 1.1 parser\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   git('checkout', '-q', '-b', `feat/${CHANGE}`)
@@ -275,7 +278,7 @@ export function makeFixture(commits = 40) {
     },
     // The change's delta lists exactly these REMOVED requirements (none: no delta).
     removals(requirements) {
-      const dir = join(root, 'openspec', 'changes', CHANGE, 'specs')
+      const dir = join(root, CHANGES_DIR, CHANGE, 'specs')
       rmSync(dir, { recursive: true, force: true })
       if (!requirements.length) return
       mkdirSync(join(dir, 'cap'), { recursive: true })

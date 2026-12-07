@@ -14,6 +14,11 @@
 //   phase-without-value  a trailing `--phase` is a usage error (the origin ran propose)
 //   bare-root-fallback   a bare filename missing beside the first path but present at the
 //                        repository root names the root file (the origin reported it missing)
+//   content-missing      only ours has findings, each a `content-missing` warning, and the exit
+//                        codes agree: a Modify identifier its file lacks (since iteration 30)
+//   not-at-base          only ours has findings, each `not-at-base` or `content-missing`: a path
+//                        or symbol in the worktree but not at the fork point of the base
+//                        (since iteration 30)
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -206,7 +211,7 @@ function normalizeOrigin(line) {
   return { kind: 'unrecognized', line }
 }
 
-const FIELDS = ['task', 'kind', 'verb', 'path', 'symbol', 'range', 'lines', 'line']
+const FIELDS = ['task', 'kind', 'verb', 'path', 'symbol', 'range', 'lines', 'line', 'word']
 const key = (f) => JSON.stringify(FIELDS.map((k) => f[k] ?? null))
 
 function runOrigin(tmp, name, extra) {
@@ -251,6 +256,10 @@ function explain(c, theirs, ours, onlyOrigin, onlyOurs) {
   if (onlyOrigin.length && !onlyOurs.length && onlyOrigin.every(atRoot) && (ours.code === theirs.code || ours.findings.length === 0)) {
     return 'bare-root-fallback'
   }
+  // The kinds the origin has not: a warning leaves the exit code, a refusal can change it.
+  const ofKind = (...kinds) => onlyOurs.length && onlyOurs.every(([, kind]) => kinds.includes(kind))
+  if (!onlyOrigin.length && ofKind('content-missing') && ours.code === theirs.code) return 'content-missing'
+  if (!onlyOrigin.length && ofKind('not-at-base', 'content-missing')) return 'not-at-base'
   return null
 }
 

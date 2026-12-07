@@ -110,7 +110,8 @@ are `review-range`, `review-slices`, `review-suite`, `review-round-<k>` on a che
 
    It writes one file under `<review>`: the host prompt, the core's reply format and marker
    grammar, then the filtered diff; from round 2 also the findings the fixes targeted, with
-   their state and failure modes. Keep its path and size; leave its content to the reviewer.
+   their state, failure modes, defect classes and instances. Keep its path and size; leave its
+   content to the reviewer.
    A refusal with `needsRuling` names the slices ruling of step 3.
 
 6. **Dispatch `ai-review r<k>`.**
@@ -169,11 +170,15 @@ are `review-range`, `review-slices`, `review-suite`, `review-round-<k>` on a che
 
    `--finding` is the finding the fixer was dispatched for: the retry count is kept by the
    dispatch name `ai-fix F<n> r<k>`, never by the reply's content, and a reply naming another
-   finding is invalid. `fixed` is checked against the round's fix range and the finding's file:
-   the commit touches that file, its tests (test files named after it) or both, and nothing
-   else. It closes the finding. A commit that fails the check makes the reply invalid, and an
-   invalid reply follows step 7's retry rule. Every refusal says `next`: `retry` or `stop`. Then run `fixplan` again; the fixes
-   are done when `next` is null.
+   finding is invalid. `fixed` is checked against the round's fix range, the finding's file and
+   the instances the reply lists: the commit touches that file, the files of the instances the
+   reply lists `fixed`, their tests (test files named after them), and nothing else; the
+   finding's file and each `fixed` instance's file, or a test of it, are in the commit. A
+   `left` instance is allowed only in an existing file the review range did not change. A valid
+   `fixed` reply closes the finding. A commit
+   or an instance that fails the check makes the reply invalid, and an invalid reply follows
+   step 7's retry rule. Every refusal says `next`: `retry` or `stop`. Then run `fixplan` again;
+   the fixes are done when `next` is null.
 
 9. **Settle what is not fixed.**
    - A false-positive claim (`awaiting: "developer"`, or the fix plan's `awaitingDeveloper`):

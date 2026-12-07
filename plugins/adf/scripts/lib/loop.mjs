@@ -21,7 +21,12 @@
 //                 defect found while checking one is a new review's finding); `checks` holds
 //                 them all, ruled or not, for the prompts;
 //   state         unreviewed (no result) | rule (toRule or unverifiable left) | fix (open left)
-//                 | clean.
+//                 | clean;
+//   missed        { id: [{ file, line }] }: the places of a finding's defect class its fix left,
+//                 from the last result whose `previous` answers the id, for the next fix.
+//
+// roundClasses(eventsText, fixName): the defect classes a round's fix stated (lib/reply.mjs), read
+// from the last valid event of that name, for its re-review; renderClass renders one.
 //
 // sweepState(root, change): the reuse sweep's findings, S<k> by first report (R<r>-S<k> in apply
 // round r, so an id names one finding across the change's rounds), and the open ones.
@@ -89,7 +94,7 @@ export function subjectRulings(records, subject, since = null) {
 }
 
 export function loopState(history, rulings = new Map()) {
-  if (history.length === 0) return { state: 'unreviewed', findings: [], open: [], toRule: [], unverifiable: [], checks: [], addressed: [] }
+  if (history.length === 0) return { state: 'unreviewed', findings: [], open: [], toRule: [], unverifiable: [], checks: [], addressed: [], missed: {} }
   const findings = new Map(history.flatMap((r) => r.findings ?? []).map((f) => [f.id, f]))
   const checks = history.flatMap((r) => r.unverifiable ?? []).map((u, i) => ({ id: `U${i + 1}`, ...u }))
   const addressed = new Set(history.flatMap((r) => r.addressed ?? []))
@@ -101,7 +106,18 @@ export function loopState(history, rulings = new Map()) {
   // An item ruled fix is the fix loop's, in `open`, until a re-review answers it.
   const unverifiable = checks.filter((u) => !rulings.has(u.id))
   const state = toRule.length || unverifiable.length ? 'rule' : open.length ? 'fix' : 'clean'
-  return { state, findings: [...findings.values()], open, toRule, unverifiable, checks, addressed: [...addressed] }
+  // The last answer of an id gives its missed places; one with none clears them.
+  const missed = {}
+  for (const { id, missed: places = [] } of history.flatMap((r) => r.previous ?? [])) {
+    if (places.length) missed[id] = places
+    else delete missed[id]
+  }
+  return { state, findings: [...findings.values()], open, toRule, unverifiable, checks, addressed: [...addressed], missed }
+}
+
+// The defect classes the fix named `fixName` stated, from its last valid event; [] with none.
+export function roundClasses(eventsText, fixName) {
+  return parseEvents(eventsText).findLast((e) => e.event === 'valid' && e.name === fixName)?.result?.classes ?? []
 }
 
 // One subject's loop state, read from the change worktree's events log and ledger.
@@ -133,10 +149,19 @@ const where = (f) => `${f.file}${Number.isInteger(f.line) ? `:${f.line}` : ''}`
 const indent = (text) => String(text).split('\n').join('\n    ')
 
 // One finding as a prompt field entry: the id, severity, category and location, then its title,
-// its body on the lines below, and a fix ruling's decision.
-export function renderFinding(f, ruling) {
+// its body on the lines below, the places of its class the last fix missed, and a fix ruling's
+// decision.
+export function renderFinding(f, ruling, missed = []) {
+  const left = missed.length ? `\nMissed: ${missed.map(where).join(', ')}` : ''
   const decided = ruling?.as === 'fix' ? `\nRuled fix: ${ruling.decision}` : ''
-  return indent(`${f.id} (${f.severity}, ${f.category}) ${where(f)}: ${f.title}\n${f.body}${decided}`)
+  return indent(`${f.id} (${f.severity}, ${f.category}) ${where(f)}: ${f.title}\n${f.body}${left}${decided}`)
+}
+
+// One defect class a fix stated, as a prompt field entry: the finding and the class, the search,
+// then each instance with its state, and a left one's reason.
+export function renderClass(c) {
+  const instances = c.instances.map((x) => `- ${where(x)} ${x.state}${x.state === 'left' ? `: ${x.reason}` : ''}`)
+  return indent([`${c.finding}: ${c.defectClass}`, `Search: ${c.search}`, ...instances].join('\n'))
 }
 
 // One unverifiable item ruled fix, as a prompt field entry: the id, the requirement, the check
@@ -154,7 +179,7 @@ export function openFindings(state, change) {
   }
   const byId = new Map(state.findings.map((f) => [f.id, f]))
   const checks = new Map((state.checks ?? []).map((u) => [u.id, u]))
-  return state.open.map((id) => (checks.has(id) ? renderUnverifiable(checks.get(id), state.rulings?.get(id)) : renderFinding(byId.get(id), state.rulings?.get(id))))
+  return state.open.map((id) => (checks.has(id) ? renderUnverifiable(checks.get(id), state.rulings?.get(id)) : renderFinding(byId.get(id), state.rulings?.get(id), state.missed?.[id])))
 }
 
 // ---------------------------------------------------------------- the test-first proof
@@ -335,7 +360,7 @@ export function consolidationState(root, change, options = {}) {
   const byId = new Map(loop.findings.map((f) => [f.id, f]))
   const rendered = [
     ...sweep.open.map(renderSweepFinding),
-    ...loop.open.map((id) => renderFinding(byId.get(id), rulings.get(id)))
+    ...loop.open.map((id) => renderFinding(byId.get(id), rulings.get(id), loop.missed[id]))
   ]
   const files = unique([
     ...sweep.open.flatMap((f) => [locate(f.introduced)?.file, locate(f.existing)?.file]),

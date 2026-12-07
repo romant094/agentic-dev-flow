@@ -35,6 +35,7 @@ test('a filled guide converts with no value lost and validates', () => {
     worktreeCopies: ['.env', 'apps/server/.env.local'],
     worktreePreparation: [{ command: 'npm run build --workspace @x/shared', inputs: ['packages/shared/src', 'packages/shared/tsconfig.json'] }],
     formatCommand: 'npx biome format --write {files}',
+    levelModels: {},
     sharedFiles: []
   })
   // The prose under the new template's headings, and the team's own section after them.

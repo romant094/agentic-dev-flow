@@ -6,16 +6,18 @@
 //            tasks.md's ticks cleared; the scope is empty unless keys are given (the origin had no
 //            scope step), and a scope key has no recorded check
 //   apply    `T<n> impl` from the branch commit whose subject is the plan's Commit step of Task n;
-//            `T<n> review` clean when the task is ticked and no ledger ruling names it; `merge-review
-//            <G>` clean at the merge of the group's branch; `final-review` clean when no commit
-//            but the apply record follows the last task commit; `sweep` clean when no ledger record
-//            names the sweep, its dispositions the deltas' Code Disposition lines; the ledger's
-//            deviation, debt and ruling records as the orchestrator's writes
+//            `T<n> review` clean when the task is ticked and no ledger ruling names it, each
+//            acceptance item answered with the test the task's commits add, else null (injected);
+//            `merge-review <G>` clean at the merge of the group's branch; `final-review` clean
+//            when no commit but the apply record follows the last task commit; `sweep` clean when
+//            no ledger record names the sweep, its dispositions the deltas' Code Disposition lines;
+//            the ledger's deviation, debt and ruling records as the orchestrator's writes
 //   verify   `verify c4` from verify.md's coherence section; `verify c8` from its stale-skill
 //            section, answered per candidate the replay lists (c8Reply); a ruling on a numbered
 //            check also in the port's shape, the check named by the section's title
 //   review   `ai-review r<k>` from review.md's findings table and rounds line; `ai-fix F<n> r1`
-//            from a `fixed in <sha>` disposition and the finding's paragraph
+//            from a `fixed in <sha>` disposition and the finding's paragraph, its class the
+//            failure mode and its one instance the row's place (injected)
 //   archive  `ingest` from the memory diff of the ingest commit (or the squash) and its log
 //            entry; the ledger's resolve records; `spec-merge <capability>` per conflict the
 //            replay finds (specMergeReply), from the origin's main spec after the merge
@@ -34,7 +36,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { validateJson } from '../../../plugins/adf/scripts/lib/json-schema.mjs'
-import { checkReply, schemaOf } from '../../../plugins/adf/scripts/lib/reply.mjs'
+import { acceptanceContext, checkReply, schemaOf } from '../../../plugins/adf/scripts/lib/reply.mjs'
 import { dispatchName, parseGraph, parseName, taskBody } from '../../../plugins/adf/scripts/lib/dispatch.mjs'
 import { parsePlan, parseTaskItems } from '../../../plugins/adf/scripts/lib/plan.mjs'
 import { checkFindings, checkFix } from '../../../plugins/adf/scripts/lib/review.mjs'
@@ -45,6 +47,7 @@ import { extractRequirementsSection, parseProposalCapabilities, validateChangeDe
 import { removalsIn } from '../../../plugins/adf/scripts/lib/sweep.mjs'
 import { buildRecord } from '../../../plugins/adf/scripts/lib/ledger.mjs'
 import { recordName, TESTS_DIR } from '../../../plugins/adf/scripts/lib/suite.mjs'
+import { isTestFile } from '../../../plugins/adf/scripts/lib/tdd-proof.mjs'
 import { assertIsolated } from './sandbox.mjs'
 
 export const PHASES = ['propose', 'apply', 'verify', 'review', 'archive']
@@ -251,6 +254,20 @@ function proposePhase(git, h, scratch, candidate, scope) {
 // ---------------------------------------------------------------- apply
 
 const COMMIT_STEP = /\*\*Step\s+\d+:\s*Commit\*\*\s*[—–-]+\s*`([^`]+)`/
+// A test's title as a test file writes it: `test('…'` or `it("…"`.
+const TEST_TITLE = /\b(?:test|it)\s*\(\s*(['"`])(.+?)\1/
+
+// The test a task's commits add, for each acceptance item of its review: the first test file
+// among the commits' files that the first commit's parent lacks, with the first title its text at
+// the last commit holds; null when there is none.
+function addedTest(git, matched) {
+  if (matched.length === 0) return null
+  const first = matched[0].sha
+  const last = matched.at(-1).sha
+  const file = [...new Set(matched.flatMap((c) => c.files))].find((f) => isTestFile(f) && git.show(`${first}^`, f) === null)
+  const name = file ? TEST_TITLE.exec(git.show(last, file) ?? '')?.[2] : undefined
+  return name ? { file, name } : null
+}
 
 function applyPhase(git, h, archived, ledger, candidate) {
   const out = []
@@ -273,11 +290,12 @@ function applyPhase(git, h, archived, ledger, candidate) {
     const ticked = own.length > 0 && own.every((i) => i.done)
     const tickSource = own.map((i) => src(h.merge, `${h.archive}/tasks.md`, i.line))
     const name = dispatchName({ role: 'impl', task: task.number })
+    let matched = []
     if (!ticked) out.push(missing('apply', 'reply', name, `tasks.md does not tick every item Task ${task.number} implements (${implemented.join(', ') || 'none named'})`))
     else if (!h.tip) out.push(missing('apply', 'reply', name, 'no per-commit history: the change was squash-merged and no local branch survives, so one squash commit holds every task', { outcome: 'done', source: tickSource }))
     else {
       // A task whose Commit step says none commits nothing: its done reply names no commit.
-      const matched = commitsNothing ? [] : message ? h.all.filter((c) => c.subject.trim() === message) : []
+      matched = commitsNothing ? [] : message ? h.all.filter((c) => c.subject.trim() === message) : []
       if (matched.length === 0 && !commitsNothing) out.push(missing('apply', 'reply', name, message ? `no branch commit has the subject of Task ${task.number}'s Commit step ("${message}")` : `Task ${task.number} has no Commit step naming its message`))
       else {
         if (matched.length) taskCommit.set(task.number, matched.at(-1).sha)
@@ -300,8 +318,17 @@ function applyPhase(git, h, archived, ledger, candidate) {
     if (!ticked) out.push(missing('apply', 'reply', reviewName, `Task ${task.number} is not ticked`))
     else if (rulings.length) out.push(missing('apply', 'reply', reviewName, `${rulings.map((r) => r.id).join(', ')} names a finding of Task ${task.number} whose severity, kind, category, file and line the records lack`, { rulings: rulings.map((r) => ({ id: r.id, finding: r.finding, decision: r.decision })) }))
     else {
-      const reply = { role: 'review', summary: `Task ${task.number}: no finding; the origin ticked it and no ruling names it`, findings: [], unverifiable: [] }
-      out.push(replyItem('apply', reviewName, reply, [...tickSource, { why: `no ledger ruling names Task ${task.number}` }], (text) => checkReply('review', text, { parts: parseName(reviewName), history: [], rulings: [] }), { by: 'reply.mjs checkReply review' }))
+      // The origin records no acceptance map: each item gets the test the task's commits add.
+      const sha = taskCommit.get(task.number) ?? null
+      const acceptance = acceptanceContext(planText, task.number, (file) => (sha ? git.show(sha, file) : null))
+      const test = addedTest(git, matched)
+      const value = acceptance.items.map((_, i) => ({ item: i + 1, test }))
+      const reply = { role: 'review', summary: `Task ${task.number}: no finding; the origin ticked it and no ruling names it`, findings: [], unverifiable: [], acceptance: value }
+      const context = { parts: parseName(reviewName), change: candidate.name, worktree: sha, history: [], rulings: [], acceptance }
+      out.push(replyItem('apply', reviewName, reply, [...tickSource, { why: `no ledger ruling names Task ${task.number}` }], (text) => checkReply('review', text, context), {
+        by: 'reply.mjs checkReply review',
+        injected: [{ field: 'acceptance', value, why: "the origin records no acceptance map; one entry per item, the first test file the task's commit adds and its first test title, else null" }]
+      }))
     }
   }
 
@@ -558,8 +585,23 @@ function reviewPhase(h, archived, records) {
     const name = dispatchName({ role: 'ai-fix', finding: `F${r.n}`, round: 1 })
     const para = findingParagraph(text, r.n)
     const failureMode = para ? para.text.split(/(?<=\.)\s+The fix\b/)[0].trim() : null
+    const at = /`([^`]+?)(?::(\d+))?`/.exec(r.where)
     if (!failureMode) out.push(missing('review', 'reply', name, `review.md has no paragraph for finding ${r.n} to give its failure mode`, { sha: fixed[1] }))
-    else out.push(replyItem('review', name, { finding: `F${r.n}`, outcome: 'fixed', sha: fixed[1], failureMode }, [src(h.merge, file, r.line), src(h.merge, file, para.line)], (t) => checkFix(t), { by: 'review.mjs checkFix', context: 'the sha is the origin\'s fix commit; the driver names its cherry-pick' }))
+    else if (!at) out.push(missing('review', 'reply', name, `the findings table names no file for finding ${r.n} to give its instance`, { sha: fixed[1], failureMode }))
+    else {
+      // The record gives no finding title and no other place: the class is the failure mode, the
+      // one instance the finding's own place.
+      const instances = [{ file: at[1], line: at[2] ? Number(at[2]) : null, state: 'fixed' }]
+      const reply = { finding: `F${r.n}`, outcome: 'fixed', sha: fixed[1], failureMode, defectClass: failureMode, instances }
+      out.push(replyItem('review', name, reply, [src(h.merge, file, r.line), src(h.merge, file, para.line)], (t) => checkFix(t), {
+        by: 'review.mjs checkFix',
+        injected: [
+          { field: 'defectClass', value: failureMode, why: 'the review record gives no finding title; the failure mode stands for the class' },
+          { field: 'instances', value: instances, why: "the review record names no other place; the finding's own place is its one fixed instance" }
+        ],
+        context: 'the sha is the origin\'s fix commit; the driver names its cherry-pick'
+      }))
+    }
   }
   return out
 }

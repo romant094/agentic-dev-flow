@@ -55,6 +55,12 @@ const PLAN = `# Plan
 - [ ] **Step 2: Commit** — none; this task only checks the printer.
 `
 
+// PLAN with an acceptance list on Task 1, a test-first task, and one item of prose on Task 2.
+const ACCEPTANCE_PLAN = PLAN.replace(
+  '**Level:** mechanical\n',
+  '**Level:** mechanical\n\n**Behaviour and acceptance:**\n- parses a date\n- refuses an empty line\n\n- [ ] **Step 1: RED** — a failing test\n- [ ] **Step 2: GREEN** — the parser\n'
+).replace('**Level:** integration\n', '**Level:** integration\n\n**Behaviour and acceptance:** prints it.\n')
+
 // The covering runner: `pass`, `fail` (TAP names the failure), `none` (no count line), `zero`
 // (a summary of no test).
 const RUNNER = `const mode = process.argv[2]
@@ -83,7 +89,7 @@ function commit(root, files, message = Object.keys(files)[0]) {
 // A repository whose develop holds the change's records and the runner, with the change branch
 // checked out: the change's range is develop..HEAD, and the plan has one group, so every dispatch
 // works in the root.
-function host() {
+function host(planText = PLAN) {
   const root = join(realpathSync(mkdtempSync(join(tmpdir(), 'adf-reply-'))), 'repo')
   execFileSync('git', ['init', '-q', '-b', 'develop', root])
   git(root, 'config', 'user.email', 't@example.com')
@@ -93,7 +99,7 @@ function host() {
     'runner.cjs': RUNNER,
     'src/a.mjs': 'export const a = 1\n',
     [`adf/changes/${CHANGE}/.adf.json`]: `${JSON.stringify({ schema: 'adf', base: 'develop' })}\n`,
-    [`adf/changes/${CHANGE}/plan.md`]: PLAN,
+    [`adf/changes/${CHANGE}/plan.md`]: planText,
     [`adf/changes/${CHANGE}/tasks.md`]: '- [ ] 1.1 parser\n- [ ] 1.2 printer\n'
   }, 'init')
   git(root, 'checkout', '-q', '-b', `feat/${CHANGE}`)
@@ -267,7 +273,16 @@ test('the context refuses a task the plan lacks', () => {
 // ---------------------------------------------------------------- reviews
 
 const finding = (over = {}) => ({ severity: 'important', kind: 'quality', category: 'quality', file: 'src/a.mjs', line: 3, title: 'Unchecked error', body: 'The error is dropped.', ...over })
-const reviewReply = (findings, unverifiable = []) => ({ role: 'review', summary: 'Reviewed.', findings, unverifiable })
+// PLAN's tasks have no acceptance field, so a task review answers an empty list.
+const reviewReply = (findings, unverifiable = []) => ({ role: 'review', summary: 'Reviewed.', findings, unverifiable, acceptance: [] })
+// A merge or final review built from the same reply carries no acceptance map.
+const asRole = ({ acceptance, ...reply }, role) => ({ ...reply, role })
+// Records a reply through `dispatch.mjs reply`, so later checks read it from the attempts log.
+const recorded = (root, name, value) => {
+  const file = join(root, 'replies', `${name.replace(/ /g, '-')}.json`)
+  write(root, `replies/${name.replace(/ /g, '-')}.json`, JSON.stringify(value))
+  return dispatch(['reply', '--change', CHANGE, '--name', name, '--file', file, '--root', root], { main: root })
+}
 
 test('a review computes the spec and quality verdicts, the ids and the result', () => {
   const { root } = host()
@@ -278,7 +293,7 @@ test('a review computes the spec and quality verdicts, the ids and the result', 
   assert.deepEqual(fix.findings.map((f) => [f.id, f.planMandated]), [['F1', false], ['F2', false], ['F3', false]])
   const rule = check(root, 'T1 review', reviewReply([finding(), finding({ severity: 'critical', planMandated: true })])).result
   assert.deepEqual([rule.quality, rule.open, rule.toRule, rule.result], ['needs-fixes', ['F1'], ['F2'], 'rule'])
-  const unverifiable = check(root, 'final-review', { ...reviewReply([], [{ requirement: 'R2', check: 'Run it on the bench.' }]), role: 'final-review' }).result
+  const unverifiable = check(root, 'final-review', asRole(reviewReply([], [{ requirement: 'R2', check: 'Run it on the bench.' }]), 'final-review')).result
   assert.deepEqual([unverifiable.spec, unverifiable.quality, unverifiable.result, unverifiable.subject], ['pass', 'approved', 'rule', 'final'])
 })
 
@@ -292,11 +307,7 @@ test('a category that disagrees with its kind is refused', () => {
 
 test('a re-review answers exactly the open set; the round open set and the ids continue', () => {
   const { root } = host()
-  const reply = (name, value) => {
-    const file = join(root, 'replies', `${name.replace(/ /g, '-')}.json`)
-    write(root, `replies/${name.replace(/ /g, '-')}.json`, JSON.stringify(value))
-    return dispatch(['reply', '--change', CHANGE, '--name', name, '--file', file, '--root', root], { main: root })
-  }
+  const reply = (name, value) => recorded(root, name, value)
   const reReview = (previous, findings = []) => ({ role: 're-review', summary: 'Checked.', previous, findings, outOfScope: [{ file: 'src/c.mjs', line: null, title: 'Old naming' }] })
   const p = (id, status) => ({ id, status, file: 'src/a.mjs', line: 3 })
   assert.deepEqual(check(root, 'T1 re-review r1', reReview([])).errors, ['$.previous: no accepted review of T1 is recorded, so there is no open set to answer'])
@@ -320,6 +331,159 @@ test('a re-review answers exactly the open set; the round open set and the ids c
   const last = reply('T1 re-review r2', reReview([p('F2', 'addressed'), p('F4', 'addressed')]))
   assert.deepEqual([last.result.open, last.result.result], [[], 'clean'])
   assert.match(check(root, 're-review B r1', reReview([])).errors[0], /no accepted review of B/)
+})
+
+// ---------------------------------------------------------------- acceptance
+
+const TEST_FILE = 'test/a.spec.mjs'
+const named = (name, file = TEST_FILE) => ({ file, name })
+const PARSES = "test('parses a date', () => {})\n"
+const REFUSES = "test('refuses an empty line', () => {})\n"
+
+test('a task review answers every acceptance item once, with a test the worktree holds', () => {
+  const { root } = host(ACCEPTANCE_PLAN)
+  commit(root, { [TEST_FILE]: PARSES + REFUSES })
+  const answer = (acceptance) => check(root, 'T1 review', { ...reviewReply([]), acceptance })
+  const both = answer([{ item: 1, test: named('parses a date') }, { item: 2, test: named('refuses an empty line') }])
+  assert.deepEqual([both.errors, both.result.findings, both.result.result], [[], [], 'clean'])
+  assert.deepEqual(answer([{ item: 1, test: named('parses a date') }, { item: 1, test: named('parses a date') }, { item: 3, test: null }]).errors, [
+    '$.acceptance[1].item: item 1 is answered twice',
+    '$.acceptance[2].item: Task 1 has 2 acceptance items, not 3',
+    '$.acceptance: item 2 of Task 1 is not answered'
+  ])
+  // A file outside the worktree that would pass is never read: the path alone refuses it.
+  writeFileSync(join(root, '..', 'x.spec.mjs'), REFUSES)
+  const second = (test) => answer([{ item: 1, test: named('parses a date') }, { item: 2, test }]).errors
+  assert.deepEqual(second(named('refuses an empty line', 'test/none.spec.mjs')), [`$.acceptance[1].test.file: test/none.spec.mjs does not exist in ${root}`])
+  assert.deepEqual(second(named('refuses an empty line', 'src/a.mjs')), ['$.acceptance[1].test.file: src/a.mjs is not a test file'])
+  assert.deepEqual(second(named('trims the line')), [`$.acceptance[1].test.name: ${TEST_FILE} has no test named "trims the line"`])
+  assert.deepEqual(second(named('refuses an empty line', '../x.spec.mjs')), ['$.acceptance[1].test.file: ../x.spec.mjs is not a path inside the dispatch worktree'])
+  const absolute = join(root, TEST_FILE)
+  assert.deepEqual(second(named('refuses an empty line', absolute)), [`$.acceptance[1].test.file: ${absolute} is not a path inside the dispatch worktree`])
+  const { acceptance, ...bare } = reviewReply([])
+  assert.deepEqual(check(root, 'T1 review', bare).errors, ['$: acceptance is required'])
+})
+
+test('a null test makes an acceptance finding: important in a test-first task, minor in another', () => {
+  const { root } = host(ACCEPTANCE_PLAN)
+  commit(root, { [TEST_FILE]: PARSES })
+  const t1 = check(root, 'T1 review', { ...reviewReply([finding({ severity: 'minor' })]), acceptance: [{ item: 1, test: named('parses a date') }, { item: 2, test: null }] })
+  assert.deepEqual(t1.errors, [])
+  assert.deepEqual(t1.result.findings[1], {
+    id: 'F2',
+    severity: 'important',
+    kind: 'quality',
+    category: 'tests',
+    file: TEST_FILE,
+    line: null,
+    title: 'No test exercises acceptance item 2',
+    body: 'refuses an empty line',
+    planMandated: false,
+    source: 'acceptance',
+    item: 2
+  })
+  assert.deepEqual([t1.result.open, t1.result.deferred, t1.result.quality, t1.result.result], [['F2'], ['F1'], 'needs-fixes', 'fix'])
+  const t2 = check(root, 'T2 review', { ...reviewReply([]), acceptance: [{ item: 1, test: null }] })
+  assert.deepEqual(t2.errors, [])
+  assert.deepEqual([t2.result.findings[0].severity, t2.result.findings[0].file, t2.result.findings[0].body, t2.result.findings[0].item], ['minor', 'src/b.mjs', 'prints it.', 1])
+  assert.deepEqual([t2.result.open, t2.result.deferred, t2.result.quality, t2.result.result], [[], ['F1'], 'approved', 'clean'])
+})
+
+test('acceptance belongs to a task review only', () => {
+  const { root } = host(ACCEPTANCE_PLAN)
+  for (const [name, role] of [['final-review', 'final-review'], ['merge-review A', 'merge-review']]) {
+    assert.deepEqual(check(root, name, { ...reviewReply([]), role }).errors, [`$.acceptance: a ${role} reply carries no acceptance map; only a task review answers acceptance items`])
+  }
+})
+
+test('a re-review addresses an acceptance finding only with a test', () => {
+  const { root } = host(ACCEPTANCE_PLAN)
+  commit(root, { [TEST_FILE]: PARSES })
+  const reviewed = recorded(root, 'T1 review', { ...reviewReply([]), acceptance: [{ item: 1, test: named('parses a date') }, { item: 2, test: null }] })
+  assert.deepEqual([reviewed.valid, reviewed.result.open], [true, ['F1']])
+  const answer = (test) => ({ role: 're-review', summary: 'Checked.', previous: [{ id: 'F1', status: 'addressed', file: TEST_FILE, line: null, ...(test ? { test } : {}) }], findings: [], outOfScope: [] })
+  assert.deepEqual(check(root, 'T1 re-review r1', answer()).errors, ['$.previous[0].test: F1 is an acceptance finding; an addressed answer names the test that now exercises item 2'])
+  // A test is checked wherever it is given.
+  assert.deepEqual(check(root, 'T1 re-review r1', answer(named('refuses an empty line'))).errors, [`$.previous[0].test.name: ${TEST_FILE} has no test named "refuses an empty line"`])
+  commit(root, { [TEST_FILE]: PARSES + REFUSES })
+  const fixed = check(root, 'T1 re-review r1', answer(named('refuses an empty line')))
+  assert.deepEqual([fixed.errors, fixed.result.result], [[], 'clean'])
+})
+
+// ---------------------------------------------------------------- the defect classes of a fix
+
+const instance = (file, line, state, reason) => ({ file, line, state, ...(reason ? { reason } : {}) })
+const defectClass = (id, ...instances) => ({ finding: id, defectClass: 'an unchecked error', search: 'grep -n catch src', instances })
+
+test("a done fix states the class of every open finding and each instance, checked against its commits and the task's files", () => {
+  const { root } = host()
+  const reviewed = recorded(root, 'T1 review', reviewReply([finding(), finding({ line: 5, title: 'Unchecked parse' })]))
+  assert.deepEqual([reviewed.valid, reviewed.result.open], [true, ['F1', 'F2']])
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  const run = covering(root, 'T1 fix r1', 'pass')
+  const fix = (classes) => check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [run], ...(classes ? { classes } : {}) }))
+  assert.deepEqual(fix().errors, ['$.classes: required for a done fix of T1: one class for each open finding, F1, F2'])
+  assert.deepEqual(fix([defectClass('F1', instance('src/a.mjs', 3, 'fixed')), defectClass('F7', instance('src/a.mjs', 5, 'fixed')), defectClass('F1', instance('src/a.mjs', 3, 'fixed'))]).errors, [
+    '$.classes[1].finding: F7 is not an open finding of T1',
+    '$.classes[2].finding: F1 is answered twice',
+    '$.classes: the open finding F2 of T1 has no class'
+  ])
+  assert.deepEqual(fix([defectClass('F1', instance('src/gone.mjs', 1, 'left', 'the old parser'), instance('runner.cjs', 1, 'fixed')), defectClass('F2', instance('src/a.mjs', 5, 'left', 'the caller checks it'))]).errors, [
+    `$.classes[0].instances[0]: src/gone.mjs does not exist in ${root}`,
+    '$.classes[0].instances[1]: runner.cjs is fixed, but no commit of this reply touches it or a test of it',
+    '$.classes[1].instances[0]: src/a.mjs is in the files in scope of Task 1; an instance there is fixed, never left'
+  ])
+  const classes = [defectClass('F1', instance('src/a.mjs', 3, 'fixed'), instance('runner.cjs', 1, 'left', 'shared by the other tools')), defectClass('F2', instance('src/a.mjs', 5, 'fixed'))]
+  const valid = fix(classes)
+  assert.deepEqual(valid.errors, [])
+  assert.deepEqual([valid.result.status, valid.result.next], ['DONE_WITH_CONCERNS', 'read-concerns'])
+  assert.deepEqual(valid.result.concerns, [{ text: "an instance of F1's class stays at runner.cjs:1: shared by the other tools", file: 'runner.cjs', source: 'script' }])
+  assert.deepEqual(valid.result.classes, classes)
+})
+
+test('an instance file is read as git names it: ./ dropped, a path outside the worktree refused, a deleted fixed file accepted', () => {
+  const { root } = host()
+  commit(root, { 'src/old.mjs': 'export const old = 1\n' })
+  recorded(root, 'T1 review', reviewReply([finding()]))
+  write(root, 'src/a.mjs', 'export const a = 2\n')
+  git(root, 'rm', '-q', 'src/old.mjs')
+  git(root, 'add', 'src/a.mjs')
+  git(root, 'commit', '-q', '-m', 'fix: the error')
+  const sha = git(root, 'rev-parse', 'HEAD')
+  const run = covering(root, 'T1 fix r1', 'pass')
+  const fix = (...instances) => check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [run], classes: [defectClass('F1', ...instances)] }))
+  assert.deepEqual(fix(instance('./src/a.mjs', 5, 'left', 'the caller checks it'), instance(join(root, 'src/a.mjs'), 3, 'fixed'), instance('../other/a.mjs', 1, 'left', 'another repository')).errors, [
+    '$.classes[0].instances[0]: ./src/a.mjs is in the files in scope of Task 1; an instance there is fixed, never left',
+    `$.classes[0].instances[1]: ${join(root, 'src/a.mjs')} is not a path inside the dispatch worktree`,
+    '$.classes[0].instances[2]: ../other/a.mjs is not a path inside the dispatch worktree'
+  ])
+  // A fixed instance needs only a commit of the reply on its file: the commit may delete it.
+  const valid = fix(instance('./src/a.mjs', 3, 'fixed'), instance('src/old.mjs', 1, 'fixed'), instance('.//runner.cjs', 1, 'left', 'shared by the other tools'))
+  assert.deepEqual(valid.errors, [])
+  assert.deepEqual(valid.result.concerns.filter((c) => c.file === 'runner.cjs'), [{ text: "an instance of F1's class stays at runner.cjs:1: shared by the other tools", file: 'runner.cjs', source: 'script' }])
+})
+
+test('a test-only fix covers an instance on its source file', () => {
+  const { root } = host()
+  recorded(root, 'T1 review', reviewReply([finding({ category: 'tests', title: 'No test of the error' })]))
+  const sha = commit(root, { [TEST_FILE]: REFUSES }, 'test: the error')
+  const run = covering(root, 'T1 fix r1', 'pass')
+  const classes = [defectClass('F1', instance('src/a.mjs', 3, 'fixed'), instance('src/a.mjs', 5, 'fixed'))]
+  const out = check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [sha], testRuns: [run], classes }))
+  assert.deepEqual([out.errors, out.result.status, out.result.classes], [[], 'DONE', classes])
+  // Only a fix of a review's open findings states classes.
+  const impl = check(root, 'T1 impl', implReply({ commits: [sha], testRuns: [covering(root, 'T1 impl', 'pass')], classes }))
+  assert.deepEqual(impl.errors, ['$.classes: T1 impl fixes no open finding of a review, so its reply carries no classes'])
+})
+
+test('a fix of a subject with no accepted review, such as a merge resolver, carries no classes', () => {
+  const { root } = host()
+  const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
+  const classes = [defectClass('F1', instance('src/a.mjs', 3, 'fixed'))]
+  for (const [name, subject] of [['T1 fix r1', 'T1'], ['fix A r1', 'A']]) {
+    const out = check(root, name, implReply({ role: 'fix', commits: [sha], testRuns: [covering(root, name, 'pass')], classes }))
+    assert.deepEqual(out.errors, [`$.classes: no accepted review of ${subject} is recorded, so the reply carries no classes`])
+  }
 })
 
 // ---------------------------------------------------------------- sweep and investigate

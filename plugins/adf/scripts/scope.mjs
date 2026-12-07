@@ -26,7 +26,7 @@
 //       rank ({ key, token }), a tie ({ tie: [keys] }) or null
 //   scope.mjs check-input --change <name> [--key <KEY>]
 //       one input file and one prompt per taken or partial item (or the one named), the base
-//       commit recorded. { ok, base, dispatches: [{ name, key, agent (in Codex level and reasoningEffort), worktree, inputFile,
+//       commit recorded. { ok, base, dispatches: [{ name, key, agent (in Codex level and reasoningEffort, and `model` when the settings map the level), worktree, inputFile,
 //       promptFile, replyFile }] }: dispatch each as `scope-check <KEY>`, read-only
 //   scope.mjs check --change <name> --key <KEY> --file <reply json>
 //       the reply checked against schema/scope-check.schema.json and the script's rules, and

@@ -30,13 +30,16 @@
 //   plan.mjs reopen --change <name> --title <text> --task-file <file> [--root <dir>]
 //       Opens an apply round after a verify FAIL, or adds a task to the round open for that same
 //       FAIL record: appends the fix task (the file holds its text below the back-reference:
-//       Files, Interfaces, Level, Behaviour and acceptance, the steps) to tasks.md under the
+//       Files, Interfaces, Level, Behaviour and acceptance, `**Defect class:**` (one sentence of
+//       the class, then one backticked `path:line` item per instance, each in the task's Files),
+//       the steps) to tasks.md under the
 //       round's own group and to plan.md with its back-reference, puts it in the round's own
 //       Execution Graph row (wave 1), commits both files ("docs(adf): open apply round <r>
 //       of <change>") and writes an `apply-round` ledger record. { ok, round, opened, task,
-//       item, group, frozen, checks, base, commit, record }: `frozen` the groups merged before
+//       item, group, frozen, checks, base, commit, record, warnings }: `frozen` the groups merged before
 //       the round, which form no pair and get no wave from it; `checks` the failing checks the
-//       record names; `base` the HEAD it opened on, where the round's sweep range starts.
+//       record names; `base` the HEAD it opened on, where the round's sweep range starts;
+//       `warnings` the `<kind>: <message>` of each lint warning the new task adds.
 //       Refused, nothing written, unless verify.md is committed with its last `Verdict:` line
 //       FAIL, and when the task adds a plan-lint error.
 //
@@ -300,10 +303,13 @@ function reopen(o) {
     throw new Refusal(error.message)
   }
   // The task passes the lints the plan passed: an error it adds refuses, nothing written.
-  const lintErrors = (p, t) =>
-    [...lintPlanText({ planText: p, tasksText: t, frozen }).findings, ...lintTasks(t)].filter((f) => f.severity === 'error').map((f) => `${f.kind}: ${f.message}`)
+  const lintOf = (severity) => (p, t) =>
+    [...lintPlanText({ planText: p, tasksText: t, frozen }).findings, ...lintTasks(t)].filter((f) => f.severity === severity).map((f) => `${f.kind}: ${f.message}`)
+  const [lintErrors, lintWarnings] = [lintOf('error'), lintOf('warning')]
   const before = new Set(lintErrors(planText, tasksText))
   const added = lintErrors(out.planText, out.tasksText).filter((e) => !before.has(e))
+  const seen = new Set(lintWarnings(planText, tasksText))
+  const warnings = lintWarnings(out.planText, out.tasksText).filter((w) => !seen.has(w))
   if (added.length) throw new Refusal(`the round's task does not pass the plan lint, nothing written: ${added.join('; ')}`)
   checkCommitPlace(o.root)
   const base = git('rev-parse', 'HEAD')
@@ -313,7 +319,7 @@ function reopen(o) {
   const checks = failingChecks(recordText)
   const list = (values) => (values.length ? values.join(',') : 'none')
   const { record } = appendScripted(o.root, o.change, 'apply-round', { round: String(round), checks: list(checks), task: out.item, group: out.group ?? 'none', base, verify, frozen: list(frozen) })
-  return { code: 0, result: { ok: true, round, opened: !same, task: out.task, item: out.item, group: out.group, frozen, checks, base, commit, record } }
+  return { code: 0, result: { ok: true, round, opened: !same, task: out.task, item: out.item, group: out.group, frozen, checks, base, commit, record, warnings } }
 }
 
 export async function run(argv) {

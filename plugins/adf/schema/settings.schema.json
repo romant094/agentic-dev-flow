@@ -64,10 +64,31 @@
       "type": ["string", "null"],
       "minLength": 1
     },
+    "levelModels": {
+      "description": "The model each capability level runs on, for each runtime. A member per runtime, `claude-code` or `codex`, maps a level (`mechanical`, `integration`, `architecture`) to a model, for example {\"codex\": {\"mechanical\": \"<model>\"}}; a runtime or a level with no entry runs on the runtime's choice. The dispatch scripts print the level's model next to its agent, and the orchestrator passes it to the runtime's dispatch tool: in Claude Code the Agent tool's `model`, which takes a model alias, not a full model id or `inherit`; in Codex `spawn_agent`'s `model`. /adf:init asks for the map of its runtime and records it with settings.mjs models.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claude-code": { "$ref": "#/$defs/levelMap" },
+        "codex": { "$ref": "#/$defs/levelMap" }
+      }
+    },
     "sharedFiles": {
       "description": "The files that many changes edit for reasons of their own, such as locale files or a route table, each a glob relative to the project root, for example `i18n/locales/*.json`. The retrospective does not count a later fix against a change when the only files they share are these; the change's diff size still counts them. Set it with `settings.mjs set --key sharedFiles --value '[\"i18n/locales/*.json\"]' --commit`.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     }
+  },
+  "$defs": {
+    "levelMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mechanical": { "$ref": "#/$defs/model" },
+        "integration": { "$ref": "#/$defs/model" },
+        "architecture": { "$ref": "#/$defs/model" }
+      }
+    },
+    "model": { "type": "string", "minLength": 1, "pattern": "^\\S+$" }
   }
 }

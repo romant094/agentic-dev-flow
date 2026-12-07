@@ -32,7 +32,7 @@
 // after this run's start, so a ruling of an earlier run never decides a finding of this one.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, posix, resolve } from 'node:path'
 import { attemptsFile, parseEvents, readLog, recordReply, standing } from './attempts.mjs'
 import { commitPaths } from './commit.mjs'
 import { MAX_ATTEMPTS, parseName } from './dispatch.mjs'
@@ -56,11 +56,12 @@ export const recordMessage = (change) => `docs(${COMMIT_SCOPE}): review ${change
 const isQuick = (root, change) => schemaOf(root, change).name === 'quick'
 export const QUICK_ONE_ROUND = 'a quick task has one review round; take the rest to /adf:propose'
 const affectedTests = (root, change) => readJson(join(quickDir(root, change), 'tests.json'))
-// A fix commit touches the finding's file, its tests, or both. A test of a file is a test file
-// (lib/tdd-proof.mjs's recognition) whose name, without its extension, is `test_<name>` or the
-// file's name, then any dot variants, then a test marker: `__tests__/a.spec.ts`, `a.test.ts`,
-// `test_a.py` or the variant `Name.variant.spec.tsx` for `a.ts` or `Name.tsx`. A hyphen joins a
-// name; only a dot starts a variant.
+// A fix commit touches the finding's file, the files of the instances its reply lists `fixed`
+// and their tests, and no other file; a test alone counts for its file. A test of a file is a
+// test file (lib/tdd-proof.mjs's recognition) whose name, without its extension, is
+// `test_<name>` or the file's name, then any dot variants, then a test marker:
+// `__tests__/a.spec.ts`, `a.test.ts`, `test_a.py` or the variant `Name.variant.spec.tsx` for
+// `a.ts` or `Name.tsx`. A hyphen joins a name; only a dot starts a variant.
 const bareName = (path) => path.split('/').pop().replace(/\.[^.]*$/, '')
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const isTestOf = (test, file) => {
@@ -277,7 +278,7 @@ export function roundRange(root, change, state, k) {
 }
 
 // What the input of round k adds from round 2: the previous round's blocking findings and any
-// other the fixers answered, each with its state and failure mode.
+// other the fixers answered, each with its state, failure mode, defect class and instances.
 export function previousFindings(root, change, state, k) {
   if (k < 2) return []
   const prev = state.rounds[k - 2]
@@ -288,7 +289,7 @@ export function previousFindings(root, change, state, k) {
     if (!blockOn.includes(f.severity) && !fix) continue
     const d = state.dispositions[f.id]
     const status = d ? describe(d) : fix?.outcome === 'false-positive' ? 'open: the fixer claims a false positive, which waits for the developer' : 'open'
-    out.push({ ...f, state: status, failureMode: fix?.failureMode ?? null })
+    out.push({ ...f, state: status, failureMode: fix?.failureMode ?? null, defectClass: fix?.defectClass ?? null, instances: fix?.instances ?? [] })
   }
   return out
 }
@@ -410,12 +411,16 @@ export function fixTarget(root, change, { round: k, finding: id }) {
 }
 
 // A fixer's reply to the fix of `finding` (the dispatch `ai-fix F<n> r<k>`, named by the command,
-// never by the reply): a reply naming another finding is invalid. `fixed` with a commit in round
-// k's fix range that touches the finding's file, its tests or both closes the finding; a commit
-// that fails the check makes the reply invalid, so it uses the finding's one retry like any other
-// invalid reply. `false-positive` leaves it open with its argument, for the developer. Every
-// refusal carries `next`: `retry` (dispatch the fixer again) or `stop` (no fixer is dispatched
-// for this finding; `stopped` when the stage stopped).
+// never by the reply): a reply naming another finding is invalid. `fixed` closes the finding
+// when its commit lies in round k's fix range and touches the finding's file, the files of the
+// instances the reply lists `fixed` and their tests, and no other file; the commit touches the
+// finding's file and each fixed instance's file, or a test of it, and an instance listed `left`
+// lies in an existing file the review range did not change, code from before the change. An
+// instance's path is read as git names it (`./`, `//` dropped) and never leaves the repository.
+// A commit or an instance that fails the check makes the reply invalid, so it uses the finding's
+// one retry like any other invalid reply. `false-positive` leaves it open with its argument, for
+// the developer. Every refusal carries `next`: `retry` (dispatch the fixer again) or `stop` (no
+// fixer is dispatched for this finding; `stopped` when the stage stopped).
 export function recordFix(root, change, options) {
   try {
     return fixReplyChecked(root, change, options)
@@ -425,8 +430,18 @@ export function recordFix(root, change, options) {
   }
 }
 
-// What is wrong with `sha` as the fix of `f` in round `r`: { errors, sha, files }.
-function fixCommitErrors(root, state, r, f, sha0) {
+// An instance's file as git names it, relative to the repository root: `./` and `//` dropped;
+// null for an absolute path or one that leaves the root. lib/reply.mjs reads an apply fix's
+// instances the same way.
+export function repoPath(file) {
+  if (isAbsolute(file)) return null
+  const path = posix.normalize(file)
+  return path === '..' || path.startsWith('../') ? null : path
+}
+
+// What is wrong with `sha` as the fix of `f` in round `r`, whose reply lists `instances`:
+// { errors, sha, files, tests }.
+function fixCommitErrors(root, state, r, f, sha0, instances) {
   const git = gitAt(root)
   const no = (message) => ({ errors: [`$.sha: ${message}`] })
   const sha = tryGit(git, 'rev-parse', '--verify', '--quiet', `${sha0}^{commit}`)
@@ -438,11 +453,31 @@ function fixCommitErrors(root, state, r, f, sha0) {
   if (git('rev-list', '--parents', '-n', '1', sha).split(' ').length > 2) return no(`${sha.slice(0, 7)} is a merge commit; a fix is one commit of its own`)
   const files = git('diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', sha).split('\0').filter(Boolean)
   if (files.length === 0) return no(`${sha.slice(0, 7)} touches no file; a fix commit touches ${f.file}, the file ${f.id} names, or its tests`)
-  const others = files.filter((x) => x !== f.file && !isTestOf(x, f.file))
-  if (others.length > 0) return no(`${sha.slice(0, 7)} touches ${others.join(', ')}, which is neither ${f.file} nor a test of it; a fix commit touches its finding's file and its tests only`)
+  // The files the fix may change: its finding's and those of the instances it lists fixed, each
+  // instance's file read as git names it.
+  const paths = instances.map((x) => repoPath(x.file))
+  const owned = [f.file, ...instances.flatMap((x, i) => (x.state === 'fixed' && paths[i] !== null ? [paths[i]] : []))]
+  const covers = (file) => files.some((x) => x === file || isTestOf(x, file))
+  const others = files.filter((x) => !owned.some((o) => x === o || isTestOf(x, o)))
+  if (others.length > 0) return no(`${sha.slice(0, 7)} touches ${others.join(', ')}, which is neither ${f.file}, nor the file of a fixed instance, nor a test of either; a fix commit touches its finding's file, the files of its fixed instances and their tests only`)
+  // The finding's own place is fixed in the commit: its file, or a test of it for a missing test.
+  if (!covers(f.file)) return no(`${sha.slice(0, 7)} touches neither ${f.file}, the file ${f.id} names, nor a test of it; a fix commit fixes its finding's own place`)
+  // A left instance is code from before the change: an existing file the review range did not
+  // change.
+  const range = state.start.range
+  const changed = new Set(git('diff', '--name-only', '-z', '--no-renames', range.base, range.head).split('\0').filter(Boolean))
+  const errors = []
+  instances.forEach((x, i) => {
+    const at = `$.instances[${i}]: ${x.file}`
+    if (paths[i] === null) errors.push(`${at} is not a path inside the repository`)
+    else if (x.state === 'fixed' && !covers(paths[i])) errors.push(`${at} is a fixed instance, but ${sha.slice(0, 7)} touches neither it nor a test of it`)
+    else if (x.state === 'left' && changed.has(paths[i])) errors.push(`${at} is changed by the review range ${range.spec}; an instance there is fixed, never left`)
+    else if (x.state === 'left' && !existsSync(join(root, paths[i]))) errors.push(`${at} does not exist in ${root}`)
+  })
+  if (errors.length > 0) return { errors }
   const reused = Object.entries(state.dispositions).find(([, x]) => x.as === 'fixed' && x.sha === sha)
   if (reused) return no(`${sha.slice(0, 7)} is already the fix of ${reused[0]}; each fix is its own commit`)
-  return { errors: [], sha, files }
+  return { errors: [], sha, files, tests: files.filter((x) => owned.some((o) => isTestOf(x, o))) }
 }
 
 function fixReplyChecked(root, change, { round: k, finding: id, text, file = null, resume = true, now = new Date().toISOString() }) {
@@ -455,7 +490,7 @@ function fixReplyChecked(root, change, { round: k, finding: id, text, file = nul
   if (CLOSED.includes(d?.as)) refuse(`${f.id} is already ${describe(d)}`)
   const checked = checkFix(text)
   let commit = { errors: [] }
-  if (checked.valid && checked.reply.finding === id && checked.reply.outcome === 'fixed') commit = fixCommitErrors(root, state, r, f, checked.reply.sha)
+  if (checked.valid && checked.reply.finding === id && checked.reply.outcome === 'fixed') commit = fixCommitErrors(root, state, r, f, checked.reply.sha, checked.reply.instances)
   const errors = !checked.valid ? checked.errors : checked.reply.finding === id ? commit.errors : [`$.finding: ${checked.reply.finding} is not ${id}, the finding this dispatch was sent to fix`]
   const refused = recordChecked(root, change, state, { name: fixName(id, k), file, errors, resume })
   if (refused) return { ...refused, fenced: checked.fenced }
@@ -471,11 +506,11 @@ function fixReplyChecked(root, change, { round: k, finding: id, text, file = nul
       next: `put the argument to the developer: a dismissal needs ledger.mjs ruling --change ${change} --finding ${f.id} --as dismissed --decision "<their reason>", then the marker and review.mjs disposition --as dismissed; a rejected claim needs ledger.mjs ruling --change ${change} --finding ${f.id} --as fix --decision "<their reason>", then review.mjs fixplan lists it again`
     }
   }
-  const { sha, files } = commit
+  const { sha, files, tests } = commit
   writeJson(fixFile, { ...reply, sha, at: now })
   const record = { as: 'fixed', round: k, sha, files, failureMode: reply.failureMode, at: now }
   writeJson(join(state.dir, 'dispositions.json'), { ...state.dispositions, [f.id]: record })
-  return { ok: true, finding: f.id, outcome: 'fixed', sha, files, tests: files.filter((x) => x !== f.file) }
+  return { ok: true, finding: f.id, outcome: 'fixed', sha, files, tests }
 }
 
 // ---------------------------------------------------------------- dispositions

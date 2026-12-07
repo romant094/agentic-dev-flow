@@ -3,6 +3,7 @@
 - plugins/adf/scripts/review.mjs
 - plugins/adf/scripts/lib/review.mjs
 - plugins/adf/schema/instructions/review.md
+- plugins/adf/scripts/lib/review-state.mjs
 -->
 
 # /adf:review
@@ -26,7 +27,7 @@ The reviewer reads the diff of the branch against the base, and nothing else. It
 1. Start the run. A script measures the diff and applies the exclusion list.
 2. Open a round, write the reviewer's input and dispatch `ai-review r<k>`.
 3. Store the reply. A script checks it and numbers the findings.
-4. Fix each blocking finding with one `ai-fix F<n> r<k>` agent at a time.
+4. Fix each blocking finding with one `ai-fix F<n> r<k>` agent at a time. The fixer states the defect class of the finding and fixes its other places in the same commit. A place in code from before the change can stay; the next round's reviewer sees it.
 5. Settle the findings that remain with you.
 6. Open the next round, which re-reviews the fixes. Repeat until nothing is left to review.
 7. Run the suite when a fix landed.

@@ -6,10 +6,11 @@
 //   dispatch.mjs plan    --change <name> --role <role> [--task <N>] [--group <G>] [--subject sweep]
 //                        [--round <k>] [--pass 1|2] [--topic <word>] [--check c4|c8]
 //                        [--root <change worktree>]
-//       { ok, name, role, agent, worktree, replyFile, ... }; a verify dispatch also names the
-//       sectionFile its recorded reply becomes. In Codex, which loads no plugin agent, `agent` is
-//       replaced by `level`, `reasoningEffort` (the agent file's `effort`) and `preamble` (its
-//       body), and `prompt` starts with the preamble
+//       { ok, name, role, agent, worktree, replyFile, ... }, and `model` when the settings map the
+//       level (`levelModels`, read from --root); a verify dispatch also names the sectionFile its
+//       recorded reply becomes. In Codex, which loads no plugin agent, `agent` is replaced by
+//       `level`, `reasoningEffort` (the agent file's `effort`) and `preamble` (its body), and
+//       `prompt` starts with the preamble
 //       --round names a task's fix round, or a fix or re-review round after a merge review or
 //       the final review (fix B r2); with --subject sweep, a fix or re-review of a sweep
 //       finding's consolidation round (fix sweep r1), and on sweep the round's re-sweep
@@ -109,10 +110,16 @@
 //
 // prompt reads the loop state by script (lib/loop.mjs). A `fix` or `re-review` whose subject (the
 // task, the group, or the final review) has an accepted review carries `Open findings`, rendered
-// from the results and the rulings, so its question file becomes optional; with no open finding
-// it refuses. `final-review` writes .superpowers/sdd/<change>/deferred.json and carries what the
-// earlier reviews deferred. In an apply round the final review's loop, the sweep's findings and
-// consolidation rounds and the deferred list read only the round's events and records. The `review` of a test-first task runs its proof first when the
+// from the results and the rulings, each with the places of its class the last re-review found
+// missed, so its question file becomes optional; with no open finding it refuses. A `re-review`
+// of no consolidation also carries `Defect classes`, the classes and instances its round's fix
+// stated (lib/loop.mjs roundClasses; no field when it stated none). `final-review` writes
+// .superpowers/sdd/<change>/deferred.json and carries what the earlier reviews deferred. In an
+// apply round the final review's loop, the sweep's findings and consolidation rounds and the
+// deferred list read only the round's events and records. A task's
+// `review` carries `Acceptance`, the task's acceptance items numbered from 1 (lib/reply.mjs
+// acceptanceContext, as the reply's check reads them; no field for a task with none): its reply answers each item with a test or
+// null, and lib/reply.mjs checks each test and turns each null into a finding. The `review` of a test-first task runs its proof first when the
 // settings' `testFirstShares` is a list (lib/tdd-proof.mjs taskProof) and carries
 // the result; without it, the reviewer runs tdd-proof. reply then adds to a task review's result
 // the proof's critical finding (proof false, commitPasses true), to a sweep's the HEAD it ran
@@ -129,7 +136,9 @@ import { attemptsFile, missingReply, recordDispatch, recordReply, resetAttempts,
 import {
   dispatchAgent,
   ARCHIVE_ROLES,
+  CLASS_FINDING,
   DispatchError,
+  dispatchName,
   parseName,
   planDispatch,
   REVIEW_ROLES,
@@ -145,7 +154,7 @@ import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
 import { unplannedIn } from './lib/plan.mjs'
 import { parsePlanTasks } from './lib/plan-symbols.mjs'
-import { checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
+import { acceptanceContext, checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
 import { checkFindings, checkFix } from './lib/review.mjs'
 import { reviewPackage } from './lib/sdd.mjs'
 import { checkSpecMergeReply, writeConflictTexts } from './lib/spec-merge.mjs'
@@ -158,8 +167,10 @@ import {
   consolidationState,
   LOOP_ROLES,
   openFindings,
+  renderClass,
   renderDeferred,
   renderSweepFinding,
+  roundClasses,
   roundStart,
   subjectHistory,
   subjectOf,
@@ -347,6 +358,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
   let dispositions = false
   let proof = null
   let questionOptional = false
+  let classes = false
   if ((values.base === undefined) !== (values.head === undefined)) throw new UsageError('--base and --head go together')
   // The final review reads the change's range (lib/sweep.mjs changeRange) when none is given; a
   // range that does not resolve leaves the prompt without one, as before.
@@ -373,6 +385,11 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Task', `Task ${inputs.task} (group ${plan.group})`])
     fields.push(['Worktree', plan.worktree])
     fields.push(['Files in scope', task.files.map((f) => `${f.verb}: ${join(plan.worktree, f.path)}${f.to ? ` -> ${join(plan.worktree, f.to)}` : ''}`)])
+    // A task review answers each acceptance item by its number (lib/reply.mjs checks the answer).
+    if (inputs.role === 'review') {
+      const { items } = acceptanceContext(planText, inputs.task)
+      fields.push(['Acceptance', items.map((item, i) => `${i + 1}. ${item}`)])
+    }
     // A fix round is a fresh dispatch: it reads the implementer's brief as the implementer did.
     if (inputs.role === 'impl' || inputs.role === 'fix') fields.push(['Task brief', join(sdd, `task-${inputs.task}-brief.md`)])
     // A test-first task's proof runs here, before its review, when the settings name the
@@ -415,6 +432,13 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
           throw new DispatchError(error.message)
         }
         questionOptional = true
+        // Only an open F<n> has a defect class; a ruled-fix U<n> has none.
+        classes = inputs.role === 'fix' && state.open.some((id) => CLASS_FINDING.test(id))
+      }
+      // The re-review checks every instance of each class its round's fix stated.
+      if (inputs.role === 're-review') {
+        const fixName = dispatchName({ role: 'fix', task: inputs.task, group: inputs.group, round: inputs.round })
+        fields.push(['Defect classes', roundClasses(readOr(attemptsFile(root, change)) ?? '', fixName).map(renderClass)])
       }
     }
     // The final review receives what the earlier reviews deferred.
@@ -484,7 +508,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Reply schema', schemaPath(inputs.check)], ['Reply file', plan.replyFile])
   }
   const question = values['question-file'] === undefined ? undefined : readQuestion(values['question-file'])
-  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), questionOptional })
+  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), classes, questionOptional })
 }
 
 // The errors of one reply under its role's checker and, for an apply role, the computed result
@@ -592,12 +616,13 @@ function readQuestion(file) {
 }
 
 // The plan as printed: Claude Code names the agent; Codex gets the level's effort and preamble.
-function forRuntime(plan, runtime) {
-  if (runtime !== 'codex') return plan
+// Both get the level's `model` when the settings' `levelModels` map it.
+function forRuntime(plan, runtime, levelModels) {
   if (plan.agent === undefined) return plan
   const { agent, ...rest } = plan
   const level = agent.replace(/^adf:/, '')
-  return { ...rest, level, ...dispatchAgent(level, runtime) }
+  const fields = dispatchAgent(level, runtime, levelModels)
+  return runtime === 'codex' ? { ...rest, level, ...fields } : { ...plan, ...fields }
 }
 
 export function run(argv, { cwd = process.cwd(), main, env = process.env, runtime = detectRuntime({ env, scriptPath: PLUGIN_ROOT }), projectsDir } = {}) {
@@ -656,7 +681,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
   const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
   const checkout = main ?? mainCheckout(root)
   const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change) })
-  const shown = forRuntime(plan, runtime)
+  const shown = forRuntime(plan, runtime, getSetting(root, 'levelModels'))
   if (command === 'plan') return { ok: true, ...shown }
   const cut = {}
   const body = promptFor(inputs, plan, values, root, planText, checkout, cut)

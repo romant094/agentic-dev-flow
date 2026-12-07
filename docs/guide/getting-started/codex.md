@@ -43,7 +43,7 @@ To use another plugin of the package, for example `adf-memory`, do these steps:
 2. Run `/skills`.
 3. Invoke the skill `adf:init` by the name that `/skills` lists, or pick it in the list.
 
-`/adf:init` asks the questions that [the Claude Code page](claude-code.md#set-up-the-project) lists.
+`/adf:init` asks the questions that [the Claude Code page](claude-code.md#set-up-the-project) lists. `/adf:init` records the level models of Codex apart from those of Claude Code.
 
 Not checked: the `$adf:init` mention form. Use the name that `/skills` lists.
 

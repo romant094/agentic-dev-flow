@@ -33,9 +33,10 @@
 //       core's reply format and marker grammar, and the filtered diff. With --change the round
 //       must be open; round 1 reads the start's range, round k the fix range from the commit
 //       round k - 1's fixes were made on, after round k - 1's blocking findings with their
-//       state and failure modes; slices need the `review-slices` ruling; --out defaults to
-//       review/input-r<k>[-s<n>].md. Without --change, --out is required and round 2 and later
-//       need --since. A diff over review.maxBytes needs --slice. An empty diff is refused.
+//       state, failure modes, defect classes and instances; slices need the `review-slices`
+//       ruling; --out defaults to review/input-r<k>[-s<n>].md. Without --change, --out is
+//       required and round 2 and later need --since. A diff over review.maxBytes needs
+//       --slice. An empty diff is refused.
 //       { ok, file, round, slice: { index, of, dir } | null, range, files, bytes, payloadBytes }
 //   review.mjs response --file <json> [--kind findings|fix] [--root <dir>]
 //       check a reply against its schema; for findings also the verdict over review.blockOn,
@@ -69,13 +70,16 @@
 //                  [--root <dir>]
 //       check the reply of the fixer dispatched as `ai-fix F<n> r<k>` (the finding is the
 //       command's: a reply naming another finding is invalid); `fixed` needs its sha in the
-//       round's fix range, one commit touching the finding's file, its tests or both (a test
-//       of the file: a test file named after it) and nothing else, and records the
-//       disposition; `false-positive` leaves the finding open with its argument, for the
-//       developer. A commit that fails the check makes the reply invalid. Invalid replies: one
-//       retry, as response, keyed by the dispatch name. Every refusal carries `next`: `retry`
-//       (`retry: true`) or `stop` (no fixer for this finding; `stopped: true` when the stage
-//       stopped).
+//       round's fix range, one commit touching the finding's file, the files of the instances
+//       the reply lists `fixed` and their tests (a test of a file: a test file named after it)
+//       and nothing else, the finding's file and each fixed instance's file, or a test of it,
+//       among them; a `left` instance lies in an existing file the review range did not change,
+//       and no instance path leaves the repository; it records the disposition, and `tests`
+//       is the commit's tests of those files. `false-positive` leaves the finding open with its
+//       argument, for the developer. A commit or an instance that fails the check makes the
+//       reply invalid. Invalid replies: one retry, as response, keyed by the dispatch name.
+//       Every refusal carries `next`: `retry` (`retry: true`) or `stop` (no fixer for this
+//       finding; `stopped: true` when the stage stopped).
 //       { ok, finding, outcome, sha?, files?, tests?, awaiting?, next? }; refused: as response,
 //       or { ok: false, error, retry: false, next: 'stop', stopped? }
 //   review.mjs disposition --change <name> --finding F<n> --as dismissed|accepted|recorded

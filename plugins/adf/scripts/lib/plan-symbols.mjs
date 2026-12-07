@@ -4,8 +4,22 @@
 // Create, does not), no line range runs past its file, and every symbol a Consumes bullet
 // names is found. Produces is never checked: it names what the task will create.
 //
-// All I/O is injected (read, exists, lineCount, grep, branchChanges), so the checks run
-// against an in-memory tree in tests and against the host repository from the CLI.
+// The worktree can hold work the change's base lacks: a merged foreign branch, an untracked
+// file. So at both phases the checks also read the fork point of the change's base, the merge
+// base of the base ref and HEAD (`forkPoint`, { ref, sha }, named in the message), through two
+// readers: `baseRead` (a file's text there, or null) and `baseGrep` (a word anywhere there). A
+// path, a Consumes symbol or a Modify identifier that is in the worktree but not at the fork
+// point is `not-at-base`, unless the change made it: an earlier task creates the path, a done
+// task's Files name it, or at --phase apply the branch changed it (for a directory Files path,
+// a path under it). A symbol or an identifier is exempt when a worktree file that holds it is,
+// and a Consumes symbol also when an earlier task produces it. At --phase propose an identifier a
+// Modify bullet names must be in its file (`content-missing`): a warning, since the identifier
+// shape is a heuristic; the task's Interfaces or an earlier task's Produces excuse only this
+// warning. A warning never fails the check (`isError`).
+//
+// All I/O is injected (read, exists, lineCount, grep, branchChanges, baseRead, baseGrep), so
+// the checks run against an in-memory tree in tests and against the host repository from the
+// CLI. `grep` returns the worktree files that hold a word, `baseGrep` whether any file does.
 import { CHANGES_DIR } from './layout.mjs'
 
 export const VERBS = ['Create', 'Modify', 'Test', 'Move', 'Delete', 'Revert']
@@ -32,6 +46,10 @@ const isPathLike = (token) => {
 }
 
 const IDENT = /^([A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)*(?:\(.*\)|:\s.*)?$/s
+
+// The identifier heads of backticked tokens, in order, each once.
+const identHeads = (tokens) => [...new Set(tokens.map((t) => IDENT.exec(t.text)?.[1]).filter(Boolean))]
+const LITERALS = ['true', 'false', 'null', 'none']
 
 // A parenthetical right after the path: "(`fn`, lines 36-62)", "(…, line 793)", "(251-267; imports)".
 const parenRange = (rest) => {
@@ -79,7 +97,11 @@ const parseFileBullet = (text) => {
     if (found) file.range = found
     return file
   })
-  return { files }
+  // The content a Modify step edits: the identifiers it names in backticks after its paths.
+  if (verb !== 'Modify') return { files }
+  const after = tokens.slice(listed.length).filter((t) => !isPathLike(t.text))
+  const words = identHeads(after).filter((w) => !LITERALS.includes(w))
+  return words.length ? { files, words } : { files }
 }
 
 const parseConsumesBullet = (text) => {
@@ -145,7 +167,16 @@ export function parsePlanTasks(planText) {
   return starts.map(({ number, i }, k) => {
     const body = lines.slice(i + 1, k + 1 < starts.length ? starts[k + 1].i : lines.length)
     const impl = /^>\s*Implements\s+`?tasks\.md`?\s+(\d+\.\d+)/m.exec(body.join('\n'))
-    const task = { number, implements: impl ? impl[1] : null, files: [], consumes: [], produces: [], unparsed: [] }
+    const task = {
+      number,
+      implements: impl ? impl[1] : null,
+      files: [],
+      contents: [],
+      consumes: [],
+      produces: [],
+      interfaceWords: [],
+      unparsed: []
+    }
 
     const filesAt = body.findIndex((l) => /^\*\*Files:\*\*/.test(l))
     if (filesAt >= 0) {
@@ -154,6 +185,7 @@ export function parsePlanTasks(planText) {
         const parsed = parseFileBullet(bullet)
         if (!parsed) task.unparsed.push(bullet.split('\n')[0])
         else if (parsed.files) task.files.push(...parsed.files)
+        if (parsed?.words) task.contents.push({ paths: parsed.files.map((f) => f.path), words: parsed.words })
       }
       task.unparsed.push(...stray)
     }
@@ -163,6 +195,8 @@ export function parsePlanTasks(planText) {
       let section = null
       const consumes = []
       const produces = []
+      // Every line the block holds, its label line first: a name in it is one the task adds.
+      const ifaceLines = [body[ifaceAt].replace(/^\*\*Interfaces:\*\*/, '')]
       for (const line of blockLines(body, ifaceAt + 1)) {
         const top = /^-\s+(Consumes|Produces)?/.exec(line)
         if (top) {
@@ -172,10 +206,12 @@ export function parsePlanTasks(planText) {
         } else if (!/^\s/.test(line)) break
         else if (section === 'Consumes') consumes[consumes.length - 1] += `\n${line.trim()}`
         else if (section === 'Produces') produces[produces.length - 1] += `\n${line.trim()}`
+        ifaceLines.push(line)
       }
       // Produces is never checked; its symbols only excuse a later task's Consumes.
       for (const p of produces) task.produces.push(...parseConsumesBullet(p).map((e) => e.symbol))
       for (const c of consumes) task.consumes.push(...parseConsumesBullet(c))
+      task.interfaceWords = identHeads(tokensOf(ifaceLines.join('\n')))
     }
     return task
   })
@@ -189,6 +225,9 @@ const rangeText = ([s, e]) => (s === e ? `${s}` : `${s}-${e}`)
 
 export const NO_TASKS = 'no `### Task N` heading found'
 
+// A warning is shown and never fails the check.
+export const isError = (f) => f.severity !== 'warning'
+
 // Findings are objects: { task, kind, message } plus the fields of their kind. Kinds:
 //   no-tasks          the plan has no `### Task N` heading (task is null)
 //   path-exists       a Create names a path that is already there        { verb, path }
@@ -196,8 +235,23 @@ export const NO_TASKS = 'no `### Task N` heading found'
 //   path-is-directory a line range is given on a directory                { verb, path }
 //   range-beyond      a line range ends past the file's last line         { verb, path, range, lines }
 //   symbol-missing    a Consumes symbol is found nowhere                  { symbol, path? }
+//   not-at-base       a Files path, a Consumes symbol or a Modify identifier is in the worktree
+//                     but not at the fork point     { verb, path } | { symbol, path? } | { verb, path, word }
+//   content-missing   a warning, at --phase propose only: a Modify identifier is not in its
+//                     file                                                { severity, verb, path, word }
 //   unparsed          a Files line has no shape this module reads         { line }
-export async function checkPlanSymbols({ read, exists, lineCount, grep, branchChanges, changeName, phase = 'propose' }) {
+export async function checkPlanSymbols({
+  read,
+  exists,
+  lineCount,
+  grep,
+  branchChanges,
+  baseRead,
+  baseGrep,
+  forkPoint,
+  changeName,
+  phase = 'propose'
+}) {
   const dir = `${CHANGES_DIR}/${changeName}`
   const tasks = parsePlanTasks(await read(`${dir}/plan.md`))
   // A plan with no task heading would otherwise pass with nothing checked.
@@ -219,27 +273,64 @@ export async function checkPlanSymbols({ read, exists, lineCount, grep, branchCh
   // names the root file: a root `package.json` beside a nested path is not a missing file.
   for (const t of tasks)
     for (const f of t.files)
-      if (f.bare && f.verb !== 'Create' && !(await exists(f.path)) && (await exists(f.bare))) f.path = f.bare
+      if (f.bare && f.verb !== 'Create' && !(await exists(f.path)) && (await exists(f.bare))) {
+        for (const c of t.contents) c.paths = c.paths.map((p) => (p === f.path ? f.bare : p))
+        f.path = f.bare
+      }
   const created = new Map() // path -> lowest task number that creates it
   for (const t of tasks)
     for (const f of t.files) if (f.verb === 'Create' && !created.has(f.path)) created.set(f.path, t.number)
   const modified = new Map() // path -> lowest task number that modifies it
   for (const t of tasks)
     for (const f of t.files) if (f.verb === 'Modify' && !modified.has(f.path)) modified.set(f.path, t.number)
+  // A task whose tasks.md item is ticked is done.
+  const isDone = (t) => Boolean(t.implements && ticked(t.implements))
+  // A done task may have brought the paths it names into the worktree itself.
+  const doneFiles = new Set()
+  for (const t of tasks.filter(isDone)) for (const f of t.files) for (const p of [f.path, f.to]) if (p) doneFiles.add(p)
+  // A directory path (a trailing `/`) stands for every path under it.
+  const isDir = (path) => path.endsWith('/')
+  const holds = (set, path) => (isDir(path) ? [...set].some((p) => p.startsWith(path)) : set.has(path))
+  const branchPaths = apply ? [changes.added, changes.modified, changes.removed ?? new Set()] : []
+  const branchChanged = (path) => branchPaths.some((set) => holds(set, path))
+  const at = forkPoint ? ` (${forkPoint.ref} at ${forkPoint.sha.slice(0, 12)})` : ''
+  const baseTexts = new Map()
+  const atBase = (path) => {
+    if (!baseTexts.has(path)) baseTexts.set(path, Promise.resolve(baseRead(path)))
+    return baseTexts.get(path)
+  }
+  // Whether any of the paths holds the word at the fork point.
+  const baseHas = async (paths, word) => {
+    for (const p of paths) {
+      const text = await atBase(p)
+      if (text !== null && hasWord(text, word)) return true
+    }
+    return false
+  }
+  const worktreeText = async (path) => {
+    try {
+      return await read(path)
+    } catch {
+      return null // a directory or an unreadable file holds no word
+    }
+  }
 
   for (const t of tasks) {
-    // A task whose tasks.md item is ticked is done. Under --phase apply it is skipped; under
-    // --phase propose its Create lines are (#55): the file it created is there, and a plan revised
-    // later keeps the verb that records what the task did.
-    const done = Boolean(t.implements && ticked(t.implements))
+    // Under --phase apply a done task is skipped; under --phase propose its Create lines are
+    // (#55): the file it created is there, and a plan revised later keeps the verb that records
+    // what the task did.
+    const done = isDone(t)
     if (apply && done) continue
     const say = (kind, fields, what, why) => findings.push({ task: t.number, kind, ...fields, message: `${what} — ${why}` })
     // A file an earlier task of this plan creates is not there yet to be checked: its
     // path, its line ranges and the symbols it holds are all that task's to deliver.
     const byEarlierTask = (path) => created.get(path) < t.number
+    const underEarlierTask = (path) => (isDir(path) ? [...created].some(([p, n]) => n < t.number && p.startsWith(path)) : byEarlierTask(path))
     // A file an earlier task modifies may have grown, so a line range on it is not yet checkable.
     const modifiedEarlier = (path) => modified.get(path) < t.number
     const producedEarlier = (symbol) => tasks.some((o) => o.number < t.number && o.produces.includes(symbol))
+    // A path the change itself brings need not be at the fork point.
+    const exempt = (path) => underEarlierTask(path) || holds(doneFiles, path) || branchChanged(path)
 
     for (const f of t.files) {
       if (f.verb !== 'Create' && byEarlierTask(f.path)) continue
@@ -254,6 +345,9 @@ export async function checkPlanSymbols({ read, exists, lineCount, grep, branchCh
         if (apply && (f.verb === 'Move' || f.verb === 'Delete') && changes.removed?.has(f.path)) continue
         say('path-missing', where, `${f.verb} ${f.path}`, 'path does not exist')
         continue
+      }
+      if (!exempt(f.path) && (await atBase(f.path)) === null) {
+        say('not-at-base', where, `${f.verb} ${f.path}`, `present in the worktree but not at the fork point of the change's base${at}`)
       }
       if (
         f.range &&
@@ -278,23 +372,67 @@ export async function checkPlanSymbols({ read, exists, lineCount, grep, branchCh
       }
     }
 
+    // The content a Modify step edits, at --phase propose only: a change in flight is not
+    // refused at its next preflight. Each word must be in a listed file of the worktree, and
+    // then, unless a done task names that file, in a listed file at the fork point. A file an
+    // earlier task creates is that task's to deliver.
+    for (const c of apply ? [] : t.contents) {
+      if (c.paths.some(byEarlierTask)) continue
+      const readable = []
+      for (const p of c.paths) {
+        const text = (await exists(p)) ? await worktreeText(p) : null
+        if (text !== null) readable.push({ path: p, text })
+      }
+      if (!readable.length) continue // a missing path is reported above
+      for (const word of c.words) {
+        const holders = readable.filter((x) => hasWord(x.text, word)).map((x) => x.path)
+        const fields = { verb: 'Modify', path: holders[0] ?? readable[0].path, word }
+        const what = `Modify ${fields.path}`
+        if (!holders.length) {
+          // A name the task's Interfaces give, or an earlier task produces, is new.
+          if (t.interfaceWords.includes(word) || producedEarlier(word)) continue
+          say(
+            'content-missing',
+            { severity: 'warning', ...fields },
+            what,
+            `\`${word}\` is not in the file; name the content the step edits, or name a new one in Interfaces`
+          )
+          continue
+        }
+        if (holders.some(exempt)) continue
+        if (!(await baseHas(c.paths, word))) {
+          say('not-at-base', fields, what, `\`${word}\` is in the worktree's file but not at the fork point of the change's base${at}`)
+        }
+      }
+    }
+
     for (const c of t.consumes) {
       if (c.path && byEarlierTask(c.path)) continue
       if (producedEarlier(c.symbol)) continue
+      const where = { symbol: c.symbol, ...(c.path ? { path: c.path } : {}) }
+      let inPath = false
       if (c.path && (await exists(c.path))) {
-        try {
-          if (hasWord(await read(c.path), c.symbol)) continue
-        } catch {
-          // unreadable: fall through to the repository search
-        }
+        const text = await worktreeText(c.path) // unreadable: fall through to the repository search
+        inPath = text !== null && hasWord(text, c.symbol)
       }
-      if (await grep(c.symbol)) continue
-      say(
-        'symbol-missing',
-        { symbol: c.symbol, ...(c.path ? { path: c.path } : {}) },
-        `Consumes ${c.symbol}`,
-        c.path ? `not found in ${c.path} or anywhere in the repository` : 'not found in the repository'
-      )
+      // The worktree files that hold the symbol.
+      const holders = inPath ? [c.path] : await grep(c.symbol)
+      if (!holders.length) {
+        say(
+          'symbol-missing',
+          where,
+          `Consumes ${c.symbol}`,
+          c.path ? `not found in ${c.path} or anywhere in the repository` : 'not found in the repository'
+        )
+        continue
+      }
+      // A symbol in a file the change made or changed is the change's own, with a path or not.
+      // A directory path is no exemption: a sibling file the change touched says nothing of
+      // the file that holds the symbol, which the holder test checks.
+      if ((c.path && !isDir(c.path) && exempt(c.path)) || holders.some(exempt)) continue
+      if (c.path && (await baseHas([c.path], c.symbol))) continue
+      if (await baseGrep(c.symbol)) continue
+      say('not-at-base', where, `Consumes ${c.symbol}`, `found in the worktree but not at the fork point of the change's base${at}`)
     }
 
     for (const line of t.unparsed) say('unparsed', { line }, 'Files line cannot be parsed', line)
@@ -321,13 +459,16 @@ export function parseNameStatus(text) {
   return { added, modified, removed }
 }
 
-// The apply phase diffs the branch against the change's base, a branch name kept in the
-// change's metadata file (`base`). The remote-tracking `origin/<base>` is preferred when it
-// exists, else the local `<base>`. No base is an error, never a guess.
+// Both phases read the fork point of the change's base, a branch name kept in the change's
+// metadata file (`base`); the apply phase also diffs the branch against it. The remote-tracking
+// `origin/<base>` is preferred when it exists, else the local `<base>`. No base is an error,
+// never a guess.
 export function baseRef(meta, hasRef) {
   const base = meta?.base
   if (typeof base !== 'string' || !base.trim()) {
-    throw new Error('the change metadata (lib/changes.mjs readChangeMeta) has no "base" branch; --phase apply needs it')
+    throw new Error(
+      'the change metadata (lib/changes.mjs readChangeMeta) has no "base" branch; --phase apply needs it, and so does --phase propose, for the fork point'
+    )
   }
   return hasRef(`refs/remotes/origin/${base}`) ? `origin/${base}` : base
 }

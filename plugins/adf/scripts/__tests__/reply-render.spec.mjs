@@ -29,7 +29,7 @@ const REPLIES = {
 }
 const NAMED = {
   'ai-review r1': { summary: 'one issue', findings: [{ id: 'F1', severity: 'HIGH', category: 'security', file: 'src/a.mjs', line: 1, title: 'injection', body: 'escape it' }] },
-  'ai-fix F1 r1': { finding: 'F1', outcome: 'fixed', sha: 'abcdef1234', failureMode: 'unescaped input' },
+  'ai-fix F1 r1': { finding: 'F1', outcome: 'fixed', sha: 'abcdef1234', failureMode: 'unescaped input', defectClass: 'input reaches the page unescaped', instances: [{ file: 'src/a.mjs', line: 1, state: 'fixed' }] },
   'spec-merge greeting': [{ capability: 'greeting', requirement: 'Greeting', text: '### Requirement: Greeting\nThe system SHALL greet.', reason: 'both sides kept' }],
   ingest: { nothingLearned: true, pages: [], stale: [], invariant: '', likelyMistake: '' }
 }

@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { run as dispatch } from '../dispatch.mjs'
 import { recordReply } from '../lib/attempts.mjs'
 import { appendScripted } from '../lib/ledger.mjs'
+import { acceptanceItems, parsePlan } from '../lib/plan.mjs'
 import { isTestFile, taskProof } from '../lib/tdd-proof.mjs'
 import { run } from '../tdd-proof.mjs'
 import { commitIn, git, host, superpowersHome } from './git-host.mjs'
@@ -109,6 +110,9 @@ const PLAN = `# Plan
 
 **Level:** integration
 
+**Behaviour and acceptance:**
+- f returns 2
+
 - [ ] **Step 1: RED** — a failing test
 - [ ] **Step 2: GREEN** — the code
 `
@@ -134,8 +138,11 @@ function doneTask(testText, shares, plan = PLAN) {
   writeFileSync(q, 'Review it.')
   const home = superpowersHome()
   const prompt = () => dispatch(['prompt', '--change', 'add-x', '--role', 'review', '--task', '1', '--question-file', q, '--base', parent, '--head', sha, '--home', home, '--root', change], { main: root }).prompt
+  // The review answers each acceptance item of Task 1 with the commit's test file and text it
+  // holds; these tests carry no title, so their first line stands in for one.
+  const acceptance = acceptanceItems(parsePlan(plan).tasks[0]).items.map((_, i) => ({ item: i + 1, test: { file: 'test/f.test.mjs', name: testText.split('\n')[0] } }))
   const review = (findings = []) => {
-    writeFileSync(join(change, 'review.json'), JSON.stringify({ role: 'review', summary: 'Reviewed.', findings, unverifiable: [] }))
+    writeFileSync(join(change, 'review.json'), JSON.stringify({ role: 'review', summary: 'Reviewed.', findings, unverifiable: [], acceptance }))
     return dispatch(['reply', '--change', 'add-x', '--name', 'T1 review', '--file', 'review.json', '--root', change], { main: root }).result
   }
   return { root, change, sha, prompt, review }

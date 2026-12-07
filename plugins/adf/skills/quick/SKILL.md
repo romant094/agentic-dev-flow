@@ -260,11 +260,14 @@ The branch and `quick.md` stay for the developer to keep or remove.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/review.mjs" fixplan --change <name> --round 1 --root <root>
    ```
 
-   Fix each blocking finding yourself, in that order. Commit each fix with `commit.mjs`. A fix
-   commit touches only the finding's file and its tests. Write the reply with Write, in the
-   shape of `${CLAUDE_PLUGIN_ROOT}/schema/review-fix.schema.json`:
-   `{ "finding": "F<n>", "outcome": "fixed", "sha": "<commit>", "failureMode": "<what failed>" }`.
-   Record it:
+   Fix each blocking finding yourself, in that order. State its defect class, the rule its code
+   breaks, and fix the other instances of the class in the change in the same commit. Commit
+   each fix with `commit.mjs`. A fix commit touches only the finding's file, the files of the
+   instances it fixes and their tests. Write the reply with Write, in the shape of
+   `${CLAUDE_PLUGIN_ROOT}/schema/review-fix.schema.json`:
+   `{ "finding": "F<n>", "outcome": "fixed", "sha": "<commit>", "failureMode": "<what failed>", "defectClass": "<the rule>", "instances": [{ "file": "<path>", "line": <n>, "state": "fixed" }] }`.
+   List every instance, the finding's own place among them. A place in code from before the
+   change can stay: `"state": "left"` with a `"reason"`. Record it:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/review.mjs" fix --change <name> --round 1 --finding F<n> --file <fix json> --root <root>

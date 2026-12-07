@@ -378,7 +378,10 @@ export function compareRun({ cache, main, record, candidate, forge = [], glabCal
   // gates: propose's gates, verify's checks, the review verdict
   compared.push('gates')
   for (const s of stepsMatching(record, (s) => /^node changes\.mjs done /.test(s.command ?? ''))) {
-    for (const g of (s.result?.gates ?? []).filter((g) => !g.ok)) add('gates', `gate:${g.gate}`, `propose's ${g.gate} gate refuses the origin's ${s.command.split(' ')[3]}`, { evidence: { step: s.n }, hints: hintsOf([s]) })
+    for (const g of (s.result?.gates ?? []).filter((g) => !g.ok)) {
+      const kinds = [...new Set((g.findings ?? []).map((f) => f.kind).filter(Boolean))].sort()
+      add('gates', `gate:${g.gate}`, `propose's ${g.gate} gate refuses the origin's ${s.command.split(' ')[3]}`, { evidence: { step: s.n, kinds }, hints: hintsOf([s]) })
+    }
   }
   const verdicts = stepsMatching(record, (s) => /^node verify\.mjs verdict /.test(s.command ?? ''))
   const firstVerdict = verdicts[0]?.result

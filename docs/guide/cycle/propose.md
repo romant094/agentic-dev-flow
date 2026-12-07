@@ -5,6 +5,8 @@
 - plugins/adf/scripts/lib/mr-links.mjs
 - plugins/adf/schema/instructions/propose.md
 - plugins/adf/schema/instructions/plan.md
+- plugins/adf/scripts/lib/plan-symbols.mjs
+- plugins/adf/scripts/lib/plan.mjs
 -->
 
 # /adf:propose
@@ -53,6 +55,10 @@ It writes these files under `adf/changes/<name>/`:
 `verify.md` and `review.md` come from later commands.
 
 Each artifact has gates. The command fixes the findings of a gate in the artifact before it goes on.
+
+The plan writes the acceptance of each task as a list, one checkable behaviour per item. The review of the task answers each item with a test. `plan-lint` warns on an open task whose acceptance is not a list.
+
+The plan gate also checks that every path and symbol the plan names is at the fork point of the base, not only in the worktree, and warns when a `Modify:` bullet names content its file lacks. When a step needs work that another open branch adds, the command stops and asks you to merge that work into the base first, or to start the change from that branch, and to push it. The finding names the base and the commit that the gate read.
 
 A step of `plan.md` that checks a path by reading, with no test, says on its line why no test can cover it, such as real hardware or a live environment. `/adf:verify` fails a path of a new mechanism that nothing exercised, unless a line of the change's files gives that reason.
 

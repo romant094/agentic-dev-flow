@@ -321,18 +321,21 @@ export function coreBlock({ blockOn = DEFAULT_BLOCK_ON, schemaText = readFileSyn
 }
 
 // The previous round's findings the fix range was made for, from round 2: each with its state
-// now and the fixer's failure mode. `previous` is [{ id, severity, file, line, title, body,
-// state, failureMode }].
+// now, the fixer's failure mode and, when the fixer stated them, the defect class and its
+// instances, fixed or left. `previous` is [{ id, severity, file, line, title, body, state,
+// failureMode, defectClass, instances }].
 export function previousBlock(round, previous) {
   const lines = [
     `## Round ${round - 1} findings`,
     '',
-    `The fix range below was made for these findings of round ${round - 1}. Each gives its state now and, where a fixer answered it, the failure mode the fixer stated. Check each fix against its stated failure mode: a fix can miss its finding, fix it in part or add a new defect, and each of these is a finding of this round.`,
+    `The fix range below was made for these findings of round ${round - 1}. Each gives its state now and, where a fixer answered it, the failure mode the fixer stated; a fix also gives its defect class and its instances. Check each fix against its stated failure mode: a fix can miss its finding, fix it in part or add a new defect, and each of these is a finding of this round.`,
     ''
   ]
   for (const f of previous) {
     lines.push(`### ${f.id} (${f.severity}): ${f.title}`, '', `Location: \`${where(f)}\`. State: ${f.state}.`, '', f.body.trim(), '')
     lines.push(`Failure mode: ${f.failureMode ? f.failureMode.trim() : 'none stated: no fixer answered this finding.'}`, '')
+    if (f.defectClass) lines.push(`Defect class: ${f.defectClass.trim()}`, '')
+    if (f.instances?.length) lines.push(`Instances: ${f.instances.map((x) => `\`${where(x)}\` ${x.state}${x.state === 'left' ? `: ${x.reason.trim()}` : ''}`).join('; ')}`, '')
   }
   return lines.join('\n').trimEnd()
 }

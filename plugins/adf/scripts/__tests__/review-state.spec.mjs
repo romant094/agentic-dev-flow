@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { appendRecord } from '../lib/ledger.mjs'
 import { readRegistry, writeRegistry } from '../lib/registry.mjs'
-import { checkRecord, isTestOf, mapLine, markerCheck, reviewDir } from '../lib/review-state.mjs'
+import { checkRecord, isTestOf, liveState, mapLine, markerCheck, previousFindings, reviewDir } from '../lib/review-state.mjs'
 import { isTestFile } from '../lib/tdd-proof.mjs'
 import { run as dispatch } from '../dispatch.mjs'
 import { run as review } from '../review.mjs'
@@ -64,12 +64,12 @@ function reviewed(change, ...list) {
   return out
 }
 
-function fix(change, round, id, files, failureMode = 'a null input crashed the page') {
+function fix(change, round, id, files, failureMode = 'a null input crashed the page', instances = [{ file: 'src/a.ts', line: 2, state: 'fixed' }], defectClass = 'a null input crashes the page') {
   for (const [file, text] of Object.entries(files)) write(change, file, text)
   git(change, 'add', '--', ...Object.keys(files))
   git(change, 'commit', '-q', '-m', `fix: ${id}`)
   const sha = git(change, 'rev-parse', 'HEAD')
-  return { sha, out: R(change, 'fix', '--change', 'add-x', '--round', String(round), '--finding', id, '--file', reply(change, `ai-fix-${id}-r${round}`, { finding: id, outcome: 'fixed', sha, failureMode })) }
+  return { sha, out: R(change, 'fix', '--change', 'add-x', '--round', String(round), '--finding', id, '--file', reply(change, `ai-fix-${id}-r${round}`, { finding: id, outcome: 'fixed', sha, failureMode, defectClass, instances })) }
 }
 
 const runSuite = (change) => suite(['run', '--change', 'add-x', '--section', 'review', '--root', change])
@@ -199,18 +199,19 @@ test('a fix is one commit in the fix range touching its finding file and tests o
   assert.deepEqual([plan.next.name, plan.fixes.map((e) => e.name)], ['ai-fix F1 r1', ['ai-fix F1 r1', 'ai-fix F3 r1', 'ai-fix F2 r1']])
   const fixFile = (name, value, id = value.finding) => R(change, 'fix', '--change', 'add-x', '--round', '1', '--finding', id, '--file', reply(change, name, value))
   const old = git(change, 'rev-parse', 'HEAD~1')
-  const outOfRange = fixFile('x1', { finding: 'F1', outcome: 'fixed', sha: old, failureMode: 'm' })
+  const cls = { defectClass: 'a line is read before its check', instances: [{ file: 'src/a.ts', line: 1, state: 'fixed' }] }
+  const outOfRange = fixFile('x1', { finding: 'F1', outcome: 'fixed', sha: old, failureMode: 'm', ...cls })
   assert.deepEqual([outOfRange.ok, outOfRange.retry, outOfRange.next], [false, true, 'retry'])
   assert.match(outOfRange.errors[0], /is not in round 1's fix range/)
-  const unknown = fixFile('x2', { finding: 'F9', outcome: 'fixed', sha: old, failureMode: 'm' })
+  const unknown = fixFile('x2', { finding: 'F9', outcome: 'fixed', sha: old, failureMode: 'm', ...cls })
   assert.deepEqual([unknown.retry, unknown.next], [false, 'stop'])
   assert.match(unknown.error, /F9 is not a finding of round 1/)
   const good = fix(change, 1, 'F1', { 'src/a.ts': 'a1 fixed again\na2\n', 'src/a.test.ts': 'test\n' })
   assert.deepEqual([good.out.ok, good.out.tests], [true, ['src/a.test.ts']])
-  const reused = fixFile('x3', { finding: 'F3', outcome: 'fixed', sha: good.sha, failureMode: 'm' })
+  const reused = fixFile('x3', { finding: 'F3', outcome: 'fixed', sha: good.sha, failureMode: 'm', ...cls })
   assert.deepEqual([reused.retry, reused.next], [true, 'retry'])
   assert.match(reused.errors[0], /already the fix of F1/)
-  const closed = fixFile('x4', { finding: 'F1', outcome: 'fixed', sha: good.sha, failureMode: 'm' })
+  const closed = fixFile('x4', { finding: 'F1', outcome: 'fixed', sha: good.sha, failureMode: 'm', ...cls })
   assert.deepEqual([closed.retry, closed.next], [false, 'stop'])
   assert.match(closed.error, /F1 is already fixed in/)
   const claim = fixFile('x5', { finding: 'F2', outcome: 'false-positive', failureMode: 'b1 is never null', argument: 'src/b.ts:1 is a constant' })
@@ -234,11 +235,11 @@ test('a fix commit touches the finding file, its tests or both; another source f
   // Another source file, alone or beside the named one, is refused; the finding keeps its one retry.
   const source = fix(change, 1, 'F2', { 'src/a.ts': 'a1\na2 fixed\n', 'src/b.ts': 'b1 too\n' })
   assert.deepEqual([source.out.ok, source.out.retry, source.out.next, source.out.name], [false, true, 'retry', 'ai-fix F2 r1'])
-  assert.match(source.out.errors[0], /touches src\/b\.ts, which is neither src\/a\.ts nor a test of it; a fix commit touches its finding's file and its tests only/)
+  assert.match(source.out.errors[0], /touches src\/b\.ts, which is neither src\/a\.ts, nor the file of a fixed instance, nor a test of either; a fix commit touches its finding's file, the files of its fixed instances and their tests only/)
   // A test-only commit whose tests are another file's is refused too.
   const unrelated = fix(change, 1, 'F3', { 'src/b.test.ts': 'test b1\n' })
   assert.deepEqual([unrelated.out.ok, unrelated.out.retry, unrelated.out.next], [false, true, 'retry'])
-  assert.match(unrelated.out.errors[0], /touches src\/b\.test\.ts, which is neither src\/a\.ts nor a test of it/)
+  assert.match(unrelated.out.errors[0], /touches src\/b\.test\.ts, which is neither src\/a\.ts, nor the file of a fixed instance, nor a test of either/)
   // The second refused commit of one finding stops the stage.
   const stop = fix(change, 1, 'F3', { 'src/b.ts': 'b1 changed\n' })
   assert.deepEqual([stop.out.ok, stop.out.retry, stop.out.stopped, stop.out.next], [false, undefined, true, 'stop'])
@@ -246,6 +247,52 @@ test('a fix commit touches the finding file, its tests or both; another source f
   const stopped = fix(change, 1, 'F2', { 'src/a.ts': 'a1\na2 fixed again\n' })
   assert.deepEqual([stopped.out.ok, stopped.out.stopped, stopped.out.next], [false, true, 'stop'])
   assert.match(stopped.out.error, /the review stage of add-x stopped/)
+})
+
+test('a fix commit may touch the files of its fixed instances; a fixed instance outside the commit, or a left one in a file of the range, is refused', () => {
+  const change = setup({ files: { 'src/a.ts': 'a1\na2\n', 'src/b.ts': 'b1\nb2\n' } })
+  reviewed(change, finding('F1', 'HIGH'), finding('F2', 'HIGH'), finding('F3', 'HIGH'))
+  const defectClass = 'a null input crashes the page'
+  // One commit fixes the finding's place and another instance of its class in another file.
+  const instances = [
+    { file: 'src/a.ts', line: 2, state: 'fixed' },
+    { file: 'src/b.ts', line: 2, state: 'fixed' },
+    { file: 'a.txt', line: 1, state: 'left', reason: 'code from before the change' }
+  ]
+  const both = fix(change, 1, 'F1', { 'src/a.ts': 'a1\na2 fixed\n', 'src/b.ts': 'b1\nb2 fixed\n' }, 'a null input crashed the page', instances, defectClass)
+  assert.deepEqual([both.out.ok, both.out.files, both.out.tests], [true, ['src/a.ts', 'src/b.ts'], []], both.out.error)
+  const previous = previousFindings(change, 'add-x', liveState(change, 'add-x'), 2)[0]
+  assert.deepEqual([previous.id, previous.defectClass, previous.instances], ['F1', defectClass, instances])
+  // A commit over an instance file only leaves the finding's own place: refused, with a retry.
+  const elsewhere = fix(change, 1, 'F3', { 'src/b.ts': 'b1 fixed\nb2 fixed\n' }, 'm', [{ file: 'src/b.ts', line: 1, state: 'fixed' }])
+  assert.deepEqual([elsewhere.out.ok, elsewhere.out.next], [false, 'retry'])
+  assert.match(elsewhere.out.errors[0], /^\$\.sha: [0-9a-f]{7} touches neither src\/a\.ts, the file F3 names, nor a test of it; a fix commit fixes its finding's own place$/)
+  // A fixed instance whose file the commit does not touch is refused, with the finding's retry.
+  const own = { file: 'src/a.ts', line: 2, state: 'fixed' }
+  const missed = fix(change, 1, 'F2', { 'src/a.ts': 'a1\na2 fixed again\n' }, 'm', [own, { file: 'src/b.ts', line: 1, state: 'fixed' }])
+  assert.deepEqual([missed.out.ok, missed.out.next], [false, 'retry'])
+  assert.match(missed.out.errors[0], /^\$\.instances\[1\]: src\/b\.ts is a fixed instance, but [0-9a-f]{7} touches neither it nor a test of it$/)
+  // A left instance in a file the review range changed is refused: it is the change's own code.
+  const left = fix(change, 1, 'F2', { 'src/a.ts': 'a1\na2 fixed twice\n' }, 'm', [own, { file: 'src/b.ts', line: 1, state: 'left', reason: 'another module' }])
+  assert.deepEqual([left.out.ok, left.out.next], [false, 'stop'])
+  assert.match(left.out.errors[0], /src\/b\.ts is changed by the review range .*; an instance there is fixed, never left/)
+})
+
+test("a fix's instance paths are read as repository paths; one outside the repository, or a left file that does not exist, is refused", () => {
+  const change = setup({ files: { 'src/a.ts': 'a1\na2\n', 'src/b.ts': 'b1\nb2\n' } })
+  reviewed(change, finding('F1', 'HIGH'))
+  const own = { file: './src/a.ts', line: 2, state: 'fixed' }
+  const left = (file) => ({ file, line: 1, state: 'left', reason: 'older code' })
+  // `src//b.ts` is src/b.ts, a file of the range; the other two name no file of the repository.
+  const bad = fix(change, 1, 'F1', { 'src/a.ts': 'a1\na2 fixed\n' }, 'm', [own, left('src//b.ts'), left('../outside.ts'), left('src/gone.ts')])
+  assert.deepEqual([bad.out.ok, bad.out.next], [false, 'retry'])
+  assert.equal(bad.out.errors.length, 3, bad.out.errors.join('\n'))
+  assert.match(bad.out.errors[0], /^\$\.instances\[1\]: src\/\/b\.ts is changed by the review range .*; an instance there is fixed, never left$/)
+  assert.equal(bad.out.errors[1], '$.instances[2]: ../outside.ts is not a path inside the repository')
+  assert.equal(bad.out.errors[2], `$.instances[3]: src/gone.ts does not exist in ${change}`)
+  // `./` is dropped before the paths are compared: the fixed instance is the commit's file.
+  const good = fix(change, 1, 'F1', { 'src/a.ts': 'a1\na2 fixed again\n' }, 'm', [own, left('./a.txt')])
+  assert.deepEqual([good.out.ok, good.out.files], [true, ['src/a.ts']], good.out.error)
 })
 
 test('a test of a file is a test file named after it', () => {
@@ -278,7 +325,9 @@ test('a false-positive claim the developer rejects is listed again as a fix, wit
   assert.deepEqual([listed.next.finding, listed.awaitingDeveloper], ['F1', []])
   assert.deepEqual(listed.next.rejected, { argument: 'src/b.ts:1 is a constant', decision: 'b1 is read from the request', ruling: ruling.id })
   assert.match(R(change, 'disposition', '--change', 'add-x', '--finding', 'F1', '--as', 'dismissed').error, /ruled F1 fix .*, not dismissed/)
-  // A second claim after the ruling waits for the developer again.
+  // A second claim after the ruling waits for the developer again. The claim's time is strictly
+  // later than the ruling's, never the same millisecond.
+  while (new Date().toISOString() <= ruling.at);
   R(change, 'fix', '--change', 'add-x', '--round', '1', '--finding', 'F1', '--file', reply(change, 'fp2', claim))
   assert.deepEqual(R(change, 'fixplan', '--change', 'add-x', '--round', '1').awaitingDeveloper.map((c) => c.finding), ['F1'])
 })

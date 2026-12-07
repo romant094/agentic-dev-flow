@@ -59,9 +59,9 @@
 //       verify/c8-candidates.json, the list its reply is checked against
 //   verify.mjs prompts --change <name> [--root <dir>]
 //       skill-candidates, then the prompt of the verify c4 and the verify c8 dispatch, each as
-//       dispatch.mjs prompt writes it: { ok, candidates, dispatches: [{ check, name, agent,
-//       replyFile, prompt }] }; each reply is recorded with dispatch.mjs reply, which writes the
-//       section
+//       dispatch.mjs prompt writes it: { ok, candidates, dispatches: [{ check, name, agent (in
+//       Codex level and reasoningEffort, and `model` when the settings map the level), replyFile,
+//       prompt }] }; each reply is recorded with dispatch.mjs reply, which writes the section
 //   verify.mjs developer --change <name> --text-file <file> --verdict <pass|warn|fail|not-run>
 //                        [--summary <text>] [--root <dir>]
 //       write verify/developer.txt (the file's text, verbatim) and its section developer.json;
@@ -185,9 +185,10 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
     case 'prompts': {
       const candidates = skillCandidates(root, { change })
       const dispatches = REQUIRED_SECTIONS.map((check) => {
-        // The runtime's agent fields (`agent`, or `level` and `reasoningEffort`) pass through.
-        const { name, agent, level, reasoningEffort, replyFile, prompt } = dispatchCli(['prompt', '--change', change, '--role', 'verify', '--check', check, '--root', resolve(cwd, root)], { cwd, env, runtime })
-        return { check, name, ...(agent === undefined ? { level, reasoningEffort } : { agent }), replyFile, prompt }
+        // The runtime's agent fields (`agent`, or `level` and `reasoningEffort`, and `model` when
+        // the settings map the level) pass through.
+        const { name, agent, level, reasoningEffort, model, replyFile, prompt } = dispatchCli(['prompt', '--change', change, '--role', 'verify', '--check', check, '--root', resolve(cwd, root)], { cwd, env, runtime })
+        return { check, name, ...(agent === undefined ? { level, reasoningEffort } : { agent }), ...(model === undefined ? {} : { model }), replyFile, prompt }
       })
       return { ok: true, candidates, dispatches }
     }

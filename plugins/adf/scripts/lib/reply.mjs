@@ -5,10 +5,15 @@
 // the role (lib/dispatch.mjs parseName), and the reply's `role` must be that role.
 //
 //   role                          schema                   check -> compute
-//   impl, fix                     impl.schema.json         commits, test runs, scope -> status
-//   review, final-review,         task-review.schema.json  category agrees with kind -> ids,
-//     merge-review                                         spec and quality verdicts, result
-//   re-review                     re-review.schema.json    the open set answered -> open set
+//   impl, fix                     impl.schema.json         commits, test runs, scope; a fix's
+//                                                          classes -> status
+//   review, final-review,         task-review.schema.json  category agrees with kind; a task
+//     merge-review                                         review answers each acceptance item
+//                                                          once, with a test the worktree holds
+//                                                          or null -> ids, spec and quality
+//                                                          verdicts, result
+//   re-review                     re-review.schema.json    the open set answered, each named
+//                                                          test held -> open set
 //   sweep                         sweep.schema.json        dispositions -> CLEAN | FINDINGS
 //   investigate                   investigate.schema.json  the schema only; nothing computed
 //   retro                         retro.schema.json        keys, waiting items, candidate,
@@ -18,12 +23,16 @@
 // each in the role's prompt. retro serves no change: lib/retro.mjs checks and records it.
 //
 // The context (`replyContext`) is read once the schema accepts the reply:
-//   { root, change, name, parts, planText?, worktree?, scope?, history?, rulings?, sweep?, input? }
+//   { root, change, name, parts, planText?, worktree?, scope?, readTest?, acceptance?, history?,
+//     rulings?, sweep?, input? }
 // root is the change worktree; worktree the dispatch's own (a group worktree for a task of a
-// parallel group); scope the plan tasks whose **Files:** bound the dispatch; history the computed
-// results of the subject's accepted reviews in attempts.jsonl; rulings the ledger's last ruling
-// of each id on the subject (lib/loop.mjs); sweep lib/sweep.mjs sweepInputs; input a retro's
-// input.json (lib/retro.mjs input), whose change is undefined.
+// parallel group; the change worktree for a re-review of no task); scope the plan tasks whose
+// **Files:** bound the dispatch; readTest(file) a file's text in worktree, null when absent (a
+// review and a re-review); acceptance a task review's acceptanceContext; history the computed
+// results of the subject's accepted reviews in attempts.jsonl (the reviews and a fix of no
+// consolidation); rulings the ledger's last ruling of each id on the subject (lib/loop.mjs);
+// sweep lib/sweep.mjs sweepInputs; input a retro's input.json (lib/retro.mjs input), whose
+// change is undefined.
 //
 // The computed results:
 //
@@ -37,30 +46,43 @@
 //                failing, timedOut? }] }     result from the last run by its stamp, counts
 //                                            from the last run that printed a count line
 //                                            (lib/suite.mjs lastCounted),
-//       concerns: [{ text, file?, source: agent | script }], outOfScope: [file], blocker? }
+//       concerns: [{ text, file?, source: agent | script }], outOfScope: [file], blocker?,
+//       classes? }
 //     Each commit must lie in the change's commits of the dispatch worktree (the merge-base of
 //     the metadata's base with HEAD, to HEAD). A done reply needs a passing last run (exit 0, not
 //     timed out, no failed count). Its last counted run must pass and count a test (a total of 0
 //     is refused). No counted run, and a file outside the scope's **Files:** (the task's; a
 //     group's tasks for `fix <G>`; every task for the final `fix`), are script concerns:
 //     DONE_WITH_CONCERNS.
+//     A done fix of a subject with open F<n> findings (lib/loop.mjs loopState; never a
+//     consolidation's fix) states `classes`: one for each open F<n>, no other id. Each instance's
+//     file is read as git names it and lies inside the dispatch worktree. A `fixed` instance's
+//     file, or a test of it (lib/review-state.mjs isTestOf), is among the files of the reply's
+//     commits; a `left` one exists, lies outside the scope's **Files:** and is a script concern.
+//     Only such a fix states classes, never one before an accepted review of its subject (a
+//     merge resolver); the result carries them.
 //
 //   review, final-review, merge-review
 //     { subject, findings: [{ id, ...finding, planMandated }], spec: pass | fail,
 //       quality: approved | needs-fixes, open, toRule, deferred: [id], unverifiable,
 //       result: rule | fix | clean }
 //     Ids are F<k>, after the highest id of the subject (T<n>, a group letter, or `final`), so
-//     they stay distinct across rounds. spec fails on any spec finding (category missing, extra,
-//     misunderstood); quality needs fixes on a critical or important finding. A plan-mandated
-//     finding goes to toRule, a minor quality finding to deferred, every other finding to open,
-//     the fix loop's input. result: rule while toRule or unverifiable is not empty (a ruling
-//     can add to the fix), else fix while open is not, else clean.
+//     they stay distinct across rounds. Each `test: null` of a task review's acceptance answer
+//     adds a `tests` finding after the reply's own (source `acceptance`, its `item`): important
+//     in a test-first task (RED and GREEN steps), minor in another. spec fails on any spec
+//     finding (category missing, extra, misunderstood); quality needs fixes on a critical or
+//     important finding. A plan-mandated finding goes to toRule, a minor quality finding to
+//     deferred, every other finding to open, the fix loop's input. result: rule while toRule or
+//     unverifiable is not empty (a ruling can add to the fix), else fix while open is not, else
+//     clean.
 //
 //   re-review
 //     { subject, previous, addressed: [id], findings, open, toRule, deferred, outOfScope, result }
 //     previous must answer exactly the subject's open set (lib/loop.mjs loopState: the last
-//     accepted review's or re-review's, with the ledger's rulings on the subject applied); open is
-//     its not-addressed ids and the new open findings; result as for a review.
+//     accepted review's or re-review's, with the ledger's rulings on the subject applied); an
+//     addressed acceptance finding names the test that now exercises its item; an addressed
+//     answer has no `missed` place (a place of the class the fix left); open is its
+//     not-addressed ids and the new open findings; result as for a review.
 //
 //   sweep
 //     { verdict: CLEAN | FINDINGS, findings, dropped, dispositions? }
@@ -68,18 +90,20 @@
 //     re-sweep, `sweep r<k>`), one for each REMOVED or RENAMED requirement it lists; no `introduced` or `existing` carries text after
 //     its line (lib/sweep.mjs locationErrors); the findings a DUP marker accepts are dropped.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attemptsFile } from './attempts.mjs'
 import { globToRegExp } from './changes.mjs'
-import { APPLY_SCHEMAS, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
+import { APPLY_SCHEMAS, CLASS_FINDING, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
-import { dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
+import { acceptanceItems, dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
+import { isTestOf, repoPath } from './review-state.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
 import { lastCounted, NO_COUNT_LINE, readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
+import { isTestFile } from './tdd-proof.mjs'
 import { dupFilter, locationErrors, sweepInputs } from './sweep.mjs'
 import { relativeFindings } from './dup.mjs'
 import { gitIn } from './workspace.mjs'
@@ -123,16 +147,88 @@ function routeFindings(findings, history) {
 
 const resultOf = ({ open, toRule, unverifiable = [] }) => (toRule.length || unverifiable.length ? 'rule' : open.length ? 'fix' : 'clean')
 
+// ---------------------------------------------------------------- acceptance
+
+// What a task review's acceptance answer is checked against: the task's acceptance items
+// (lib/plan.mjs acceptanceItems), whether the task is test-first (RED and GREEN steps), the file
+// an item with no test is reported on (the task's first Test: path, else its first Files path),
+// and readTest(file), a test file's text or null. replyContext and the parity replay build it.
+export function acceptanceContext(planText, task, readTest) {
+  const found = parsePlan(planText).tasks.find((t) => t.number === task)
+  const files = found?.files ?? []
+  return {
+    task,
+    items: found ? acceptanceItems(found).items : [],
+    testFirst: Boolean(found?.red && found?.green),
+    file: (files.find((f) => f.verb === 'Test') ?? files[0])?.path ?? null,
+    readTest
+  }
+}
+
+// A path that is absolute or climbs out of the worktree; such a file is never read.
+const leavesWorktree = (file) => isAbsolute(file) || /^\.\.(?:[\\/]|$)/.test(normalize(file))
+
+// The errors of one named test: a path inside the worktree, a test file there, holding its name.
+function testErrors(test, path, readTest, worktree) {
+  if (leavesWorktree(test.file)) return [`${path}.file: ${test.file} is not a path inside the dispatch worktree`]
+  const text = readTest(test.file)
+  if (text === null) return [`${path}.file: ${test.file} does not exist in ${worktree}`]
+  if (!isTestFile(test.file)) return [`${path}.file: ${test.file} is not a test file`]
+  if (!text.includes(test.name)) return [`${path}.name: ${test.file} has no test named "${test.name}"`]
+  return []
+}
+
+// A task review answers each acceptance item once, by its number, and every test it names holds.
+function acceptanceErrors(answers, acceptance, worktree) {
+  const { task, items, readTest } = acceptance
+  const errors = []
+  const seen = new Set()
+  answers.forEach(({ item, test }, i) => {
+    if (seen.has(item)) errors.push(`$.acceptance[${i}].item: item ${item} is answered twice`)
+    else if (item > items.length) errors.push(`$.acceptance[${i}].item: Task ${task} has ${items.length} acceptance item${items.length === 1 ? '' : 's'}, not ${item}`)
+    seen.add(item)
+    if (test !== null) errors.push(...testErrors(test, `$.acceptance[${i}].test`, readTest, worktree))
+  })
+  items.forEach((_, i) => {
+    if (!seen.has(i + 1)) errors.push(`$.acceptance: item ${i + 1} of Task ${task} is not answered`)
+  })
+  return errors
+}
+
+// Each item answered with no test is a finding of the review, routed with the reply's own.
+function acceptanceFindings(answers, ctx) {
+  return answers
+    .filter((a) => a.test === null)
+    .map(({ item }) => ({
+      severity: ctx.acceptance.testFirst ? 'important' : 'minor',
+      kind: 'quality',
+      category: 'tests',
+      file: ctx.acceptance.file ?? `${CHANGES_DIR}/${ctx.change}/plan.md`,
+      line: null,
+      title: `No test exercises acceptance item ${item}`,
+      body: ctx.acceptance.items[item - 1],
+      source: 'acceptance',
+      item
+    }))
+}
+
+// ---------------------------------------------------------------- the review roles
+
 const review = {
   schema: APPLY_SCHEMAS.review,
-  check: (reply) => findingErrors(reply.findings, '$.findings'),
+  check(reply, ctx) {
+    const errors = findingErrors(reply.findings, '$.findings')
+    if (reply.role === 'review') return [...errors, ...acceptanceErrors(reply.acceptance, ctx.acceptance, ctx.worktree)]
+    if (reply.acceptance !== undefined) errors.push(`$.acceptance: a ${reply.role} reply carries no acceptance map; only a task review answers acceptance items`)
+    return errors
+  },
   compute(reply, ctx) {
-    const routed = routeFindings(reply.findings, ctx.history)
+    const routed = routeFindings([...reply.findings, ...acceptanceFindings(reply.acceptance ?? [], ctx)], ctx.history)
     return {
       subject: subjectOf(ctx.parts),
       findings: routed.findings,
       spec: reply.findings.some((f) => f.kind === 'spec') ? 'fail' : 'pass',
-      quality: reply.findings.some((f) => f.severity === 'critical' || f.severity === 'important') ? 'needs-fixes' : 'approved',
+      quality: routed.findings.some((f) => f.severity === 'critical' || f.severity === 'important') ? 'needs-fixes' : 'approved',
       open: routed.open,
       toRule: routed.toRule,
       deferred: routed.deferred,
@@ -157,6 +253,16 @@ const reReview = {
       seen.add(id)
     })
     for (const id of open) if (!seen.has(id)) errors.push(`$.previous: the open finding ${id} of ${subject} is not answered`)
+    // A test is checked wherever one is named; an addressed acceptance finding must name one.
+    const recorded = new Map(ctx.history.flatMap((r) => r.findings ?? []).map((f) => [f.id, f]))
+    reply.previous.forEach(({ id, status, test, missed = [] }, i) => {
+      if (test !== undefined) errors.push(...testErrors(test, `$.previous[${i}].test`, ctx.readTest, ctx.worktree))
+      else if (status === 'addressed' && recorded.get(id)?.source === 'acceptance') {
+        errors.push(`$.previous[${i}].test: ${id} is an acceptance finding; an addressed answer names the test that now exercises item ${recorded.get(id).item}`)
+      }
+      // A place of the class the fix left keeps its finding open.
+      if (status === 'addressed' && missed.length) errors.push(`$.previous[${i}].missed: an addressed finding has no missed place; answer not-addressed`)
+    })
     return errors
   },
   compute(reply, ctx) {
@@ -230,6 +336,52 @@ function readRuns(reply, ctx, errors) {
   return runs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
 }
 
+const place = (x) => `${x.file}${Number.isInteger(x.line) ? `:${x.line}` : ''}`
+
+// A fix's `classes` checked against its subject's open findings, the worktree, the reply's
+// commits and the files in scope (inScope, named scopeName): { errors, concerns }, a script
+// concern for each instance left. Only a fix of no consolidation answers findings with classes.
+function classFacts(reply, ctx, { commits, inScope, scopeName }) {
+  if (ctx.parts.role !== 'fix' || ctx.parts.subject === SWEEP_SUBJECT) {
+    return { errors: reply.classes === undefined ? [] : [`$.classes: ${ctx.name} fixes no open finding of a review, so its reply carries no classes`], concerns: [] }
+  }
+  const subject = subjectOf(ctx.parts)
+  // A fix before any accepted review of its subject, such as a merge resolver, answers no finding.
+  if (!ctx.history.length) {
+    return { errors: reply.classes === undefined ? [] : [`$.classes: no accepted review of ${subject} is recorded, so the reply carries no classes`], concerns: [] }
+  }
+  const open = loopState(ctx.history, ctx.rulings).open.filter((id) => CLASS_FINDING.test(id))
+  const done = reply.outcome === 'done'
+  if (reply.classes === undefined) {
+    return { errors: done && open.length ? [`$.classes: required for a done fix of ${subject}: one class for each open finding, ${open.join(', ')}`] : [], concerns: [] }
+  }
+  const errors = []
+  const seen = new Set()
+  reply.classes.forEach(({ finding }, i) => {
+    if (seen.has(finding)) errors.push(`$.classes[${i}].finding: ${finding} is answered twice`)
+    else if (!open.includes(finding)) errors.push(`$.classes[${i}].finding: ${finding} is not an open finding of ${subject}`)
+    seen.add(finding)
+  })
+  if (done) for (const id of open) if (!seen.has(id)) errors.push(`$.classes: the open finding ${id} of ${subject} has no class`)
+  // Each instance's file is read as git names it (lib/review-state.mjs repoPath). A fixed instance
+  // is in the commits when they touch its file or a test of it, so a commit may delete it; only a
+  // left one must exist.
+  const touched = commits.flatMap((c) => c.files)
+  const concerns = []
+  reply.classes.forEach(({ finding, instances }, i) => {
+    instances.forEach((x, j) => {
+      const path = `$.classes[${i}].instances[${j}]`
+      const file = repoPath(x.file)
+      if (file === null) errors.push(`${path}: ${x.file} is not a path inside the dispatch worktree`)
+      else if (x.state === 'fixed' && !touched.some((f) => f === file || isTestOf(f, file))) errors.push(`${path}: ${x.file} is fixed, but no commit of this reply touches it or a test of it`)
+      else if (x.state === 'left' && inScope(file)) errors.push(`${path}: ${x.file} is in the files in scope of ${scopeName}; an instance there is fixed, never left`)
+      else if (x.state === 'left' && !existsSync(join(ctx.worktree, file))) errors.push(`${path}: ${x.file} does not exist in ${ctx.worktree}`)
+      else if (x.state === 'left') concerns.push({ text: `an instance of ${finding}'s class stays at ${place({ ...x, file })}: ${x.reason}`, file, source: 'script' })
+    })
+  })
+  return { errors, concerns }
+}
+
 // What git and the test-run records say about an impl or fix reply: { errors, commits, runs,
 // last, counted, concerns, outOfScope }. Memoised per reply object, since check and compute both
 // read it.
@@ -271,6 +423,9 @@ function implFacts(reply, ctx) {
   const outOfScope = [...new Set(commits.flatMap((c) => c.files))].filter((file) => !exempt(file))
   const scopeName = ctx.parts.task !== undefined ? `Task ${ctx.parts.task}` : ctx.parts.group !== undefined ? `group ${ctx.parts.group}'s tasks` : 'any task of the plan'
   for (const file of outOfScope) concerns.push({ text: `changed outside the **Files:** of ${scopeName}`, file, source: 'script' })
+  const classes = classFacts(reply, ctx, { commits, inScope: (file) => covers.some((c) => c(file)), scopeName })
+  errors.push(...classes.errors)
+  concerns.push(...classes.concerns)
 
   const facts = { errors, commits, runs, last, counted, concerns, outOfScope }
   FACTS.set(reply, facts)
@@ -295,7 +450,8 @@ const impl = {
       tests: { result: last ? (passed(last) ? 'pass' : 'fail') : null, counts: counted?.counts ?? null, runs },
       concerns,
       outOfScope,
-      ...(reply.blocker ? { blocker: reply.blocker } : {})
+      ...(reply.blocker ? { blocker: reply.blocker } : {}),
+      ...(reply.classes ? { classes: reply.classes } : {})
     }
   }
 }
@@ -347,13 +503,22 @@ export function replyContext(root, change, name, { main = root } = {}) {
   if (!parts || !Object.hasOwn(ROLES, parts.role)) throw new ReplyError(`"${name}" is not the dispatch name of a reply role (${Object.keys(ROLES).join(', ')})`)
   const ctx = { root, change, name, parts }
   try {
-    if (parts.role === 'impl' || parts.role === 'fix') {
+    // A task's dispatch, and an impl or fix of any scope, reads the plan and works where it says.
+    const implOrFix = parts.role === 'impl' || parts.role === 'fix'
+    if (implOrFix || parts.role === 'review' || (parts.role === 're-review' && parts.task !== undefined)) {
       const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
       if (planText === null) throw new Error(`${CHANGES_DIR}/${change}/plan.md does not exist`)
       const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change) })
-      Object.assign(ctx, { planText, worktree: plan.worktree, scope: dispatchTasks(planText, parts) })
+      Object.assign(ctx, { planText, worktree: plan.worktree, ...(implOrFix ? { scope: dispatchTasks(planText, parts) } : {}) })
     }
-    if ([...REVIEW_ROLES, 're-review'].includes(parts.role)) {
+    // A review reads the tests it names in its worktree; any other re-review in the change worktree.
+    if (parts.role === 'review' || parts.role === 're-review') {
+      const worktree = (ctx.worktree ??= root)
+      ctx.readTest = (file) => readOr(join(worktree, file))
+      if (parts.role === 'review') ctx.acceptance = acceptanceContext(ctx.planText, parts.task, ctx.readTest)
+    }
+    // A fix of no consolidation answers its subject's open findings with classes.
+    if ([...REVIEW_ROLES, 're-review'].includes(parts.role) || (parts.role === 'fix' && parts.subject !== SWEEP_SUBJECT)) {
       // The final review's loop counts from the current apply round (lib/loop.mjs subjectSince).
       const records = readRecords(root, change)
       const since = subjectSince(records, subjectOf(parts))

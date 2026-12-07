@@ -45,6 +45,7 @@
 - Create: <!-- path --> — <!-- what goes in it -->
 - Modify: <!-- path --> — <!-- which lines, and why -->
 <!-- Each bullet starts with Create:, Modify:, Test:, Move:, Delete: or Revert:; "<Verb>: none" is a no-op. -->
+<!-- A Modify bullet names in backticks the content its step edits, for example (`parseDate`); a name the task adds goes in Interfaces. -->
 <!-- A check that needs the developer at run time is placed as the project's planning guide says, in the group that lands the path it checks — never inside an implementer task. -->
 <!-- A task narrowing a contract lists here the callers that construct the payloads it now rejects. -->
 
@@ -52,7 +53,8 @@
 
 **Level:** <!-- mechanical | integration | architecture -->
 
-**Behaviour and acceptance:** <!-- what the task delivers, and how it is known to be done — no code bodies -->
+**Behaviour and acceptance:** <!-- what the task delivers, and how it is known to be done — no code bodies; one checkable behaviour per item -->
+- <!-- a behaviour a test can check -->
 
 <!-- Before the first edit, the implementer states this task's Files, Interfaces and acceptance criteria. -->
 <!-- RED and GREEN only when the task is test-first: a behaviour change whose failing test can be written before the code. -->
