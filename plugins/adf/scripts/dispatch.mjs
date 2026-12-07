@@ -168,7 +168,7 @@ import {
 } from './lib/loop.mjs'
 import { readTaskProof, taskProof } from './lib/tdd-proof.mjs'
 import { gitIn } from './lib/workspace.mjs'
-import { c4Inputs, candidatesFile, recordVerifyReply, schemaPath } from './lib/verify-reply.mjs'
+import { c4Inputs, c4Scope, candidatesFile, recordVerifyReply, schemaPath } from './lib/verify-reply.mjs'
 import { skillCandidates } from './lib/verify.mjs'
 import { CHANGES_DIR, GUIDE_FILE, SETTINGS_FILE } from './lib/layout.mjs'
 import { getSetting } from './lib/settings.mjs'
@@ -458,11 +458,10 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     if (run === null) throw new DispatchError(`no ${join(verify, 'run.json')}: run verify.mjs run first`)
     const { base, head } = JSON.parse(run)
     fields.push(['Base', base], ['Range', base && head ? `${base}..${head}` : undefined], ['Run record', join(verify, 'run.json')])
-    const changeDir = join(root, CHANGES_DIR, change)
     if (inputs.check === 'c4') {
-      // The checks run with the developer are recorded runs: what they exercised counts.
-      const developer = join(verify, 'developer.txt')
-      fields.push(['Files in scope', [join(changeDir, 'design.md'), join(changeDir, 'specs'), join(changeDir, 'tasks.md'), join(changeDir, 'plan.md'), ...(existsSync(developer) ? [developer] : [])]])
+      // One list with the checker of `untestable.where` (lib/verify-reply.mjs c4Scope); the checks
+      // run with the developer (developer.txt) are recorded runs: what they exercised counts.
+      fields.push(['Files in scope', c4Scope(root, change)])
       // The lists the reply answers entry by entry, from the script (lib/verify-reply.mjs).
       let listed
       try {

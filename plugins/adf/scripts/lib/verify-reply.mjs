@@ -8,12 +8,16 @@
 //               each edit's position against `## Requirements` (proseEditsIn), and the REMOVED and
 //               RENAMED requirements of the deltas (lib/sweep.mjs sweepInputs). The reply's
 //               `proseEdits` and `removalAccounting` must answer each listed entry exactly once,
-//               and its `case` must be the one the change's files give.
+//               and its `case` must be the one the change's files give. An `exercised` entry
+//               nothing exercised may cite, as `untestable`, the line that records why no test
+//               can cover its path: a file of the prompt's Files in scope (c4Scope), by its path
+//               relative to <root>, and a line of it. A path something exercised cites none.
 //               fail: a finding of a FAIL_KIND, an edit at or below `## Requirements`, a removal
-//               with no Code Disposition, one the code contradicts, or one whose old path is
-//               still reachable;
+//               with no Code Disposition, one the code contradicts, one whose old path is still
+//               reachable, or a path of a new mechanism nothing exercised whose reply cites no
+//               line that records why no test can;
 //               warn: a finding of a WARN_KIND, an edit with no stated reason, a path of a new
-//               mechanism nothing exercised (`exercisedBy: null`);
+//               mechanism nothing exercised with that line cited;
 //               pass: anything else.
 //   verify c8   each candidate line of `<verify>/c8-candidates.json` (verify.mjs prompts writes it
 //               with the .txt the agent reads) is answered exactly once; a CONFIRMED item carries a
@@ -26,8 +30,8 @@
 //
 // The retry of a refused reply follows the shared rule; its count starts again with each verify
 // session, at `started` in run.json (lib/verify.mjs runChecks).
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { attemptsFile, readLog, recordReply, runSince, standing } from './attempts.mjs'
@@ -130,9 +134,18 @@ export function c4Case(root, change) {
   return null
 }
 
+// The Files in scope of the c4 prompt, absolute: the change's design.md, specs/, tasks.md and
+// plan.md, and <verify>/developer.txt when it exists, since the checks run with the developer are
+// recorded runs. An `untestable` reply cites a line of one of these files.
+export function c4Scope(root, change) {
+  const dir = changeDir(root, change)
+  const developer = join(verifyDir(root, change), 'developer.txt')
+  return [join(dir, 'design.md'), join(dir, 'specs'), join(dir, 'tasks.md'), join(dir, 'plan.md'), ...(existsSync(developer) ? [developer] : [])]
+}
+
 // What the c4 prompt names and its reply is checked against.
 export function c4Inputs(root, change) {
-  return { case: c4Case(root, change), proseEdits: proseEditsIn(root, change), removals: removalsOf(root, change) }
+  return { case: c4Case(root, change), proseEdits: proseEditsIn(root, change), removals: removalsOf(root, change), scope: c4Scope(root, change) }
 }
 
 export const candidatesFile = (root, change) => join(verifyDir(root, change), C8_CANDIDATES)
@@ -146,6 +159,34 @@ export function c8Inputs(root, change) {
 }
 
 // ---------------------------------------------------------------- check and compute
+
+// Whether `path` lies under the directory `dir`.
+const under = (dir, path) => {
+  const rel = relative(dir, path)
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
+}
+// The lines of a file; a final newline ends the last line.
+const lineCount = (text) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
+
+// The errors of the `untestable` citations of `exercised`. A path is compared relative to <root>,
+// so `./a.md` is `a.md`; it must be an existing file that is an entry of the Files in scope or lies
+// under one (specs/), and the line must be within it. `scope` is read only for a citation.
+function untestableErrors(exercised, { root, scope }) {
+  const errors = []
+  exercised.forEach((e, i) => {
+    if (!e.untestable) return
+    const path = `$.exercised[${i}].untestable`
+    if (e.exercisedBy !== null) return errors.push(`${path}: ${e.path} was exercised, so it records no reason`)
+    const { file, line } = e.untestable.where
+    const abs = resolve(root, file)
+    const rel = relative(root, abs)
+    const inScope = scope.map((entry) => relative(root, entry)).some((entry) => rel === entry || under(entry, rel))
+    if (!inScope || !attempt(() => statSync(abs).isFile())) return errors.push(`${path}.where.file: ${file} is not a file of the Files in scope`)
+    const lines = lineCount(readFileSync(abs, 'utf8'))
+    if (line > lines) errors.push(`${path}.where.line: ${file} has ${lines} line(s), not ${line}`)
+  })
+  return errors
+}
 
 // Each listed key answered exactly once: the errors, with `path` the reply's array.
 function answered(path, given, listed, describe) {
@@ -178,6 +219,7 @@ const c4 = {
     errors.push(...answered('$.proseEdits', edits, listedEdits, (k) => { const [cap, sha] = k.split(' '); return `the edit of ${cap} in ${short(sha)}` }))
     const removals = reply.removalAccounting.map((r) => `${r.op} ${r.requirement}`)
     errors.push(...answered('$.removalAccounting', removals, ctx.removals.map((r) => `${r.op} ${r.requirement}`), (k) => k))
+    errors.push(...untestableErrors(reply.exercised, ctx))
     return errors
   },
   compute(reply, ctx) {
@@ -204,7 +246,11 @@ const c4 = {
       if (!r.holds) fail.push(`the code contradicts the disposition of ${name}`)
       if (r.oldPathReachable) fail.push(`the old path of ${name} is still reachable`)
     }
-    for (const e of reply.exercised) if (e.exercisedBy === null) warn.push(`nothing exercised ${e.mechanism}: ${e.path}`)
+    for (const e of reply.exercised) {
+      if (e.exercisedBy !== null) continue
+      if (e.untestable) warn.push(`nothing exercised ${e.mechanism}: ${e.path}`)
+      else fail.push(`nothing exercised ${e.mechanism}: ${e.path}, and no file records why no test can`)
+    }
     const verdict = fail.length ? 'fail' : warn.length ? 'warn' : 'pass'
     return { check: 'c4', verdict, summary: summaryOf(fail, warn, reply.summary), fail, warn, proseEdits }
   }

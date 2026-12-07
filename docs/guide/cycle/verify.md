@@ -2,6 +2,7 @@
 - plugins/adf/skills/verify/**
 - plugins/adf/scripts/verify.mjs
 - plugins/adf/scripts/lib/verify.mjs
+- plugins/adf/scripts/lib/verify-reply.mjs
 - plugins/adf/schema/instructions/verify.md
 -->
 
@@ -43,7 +44,7 @@ A reply's test count comes from its last covering run that printed a count line,
 
 The two agents judge what a script cannot:
 
-- `verify c4` compares the design and the specs with each other and with the code. It also lists which paths of each new mechanism a test or a run exercised.
+- `verify c4` compares the design and the specs with each other and with the code. It also lists which paths of each new mechanism a test or a run exercised. It fails a path that nothing exercised, unless a line of the change's files says why no test can cover it; then it warns.
 - `verify c8` looks for stale statements in the project's own skills under `.claude/skills/`.
 
 A plugin can add checks of its own. Each check is named `ext:<plugin>:<id>`.

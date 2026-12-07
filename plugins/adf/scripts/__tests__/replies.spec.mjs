@@ -47,11 +47,11 @@ const CASES = {
       findings: [{ kind: 'doc-drift', where: [{ file: 'docs/a.md', line: 3 }, { file: 'docs/b.md', line: null }], text: 'The two pages disagree.' }],
       proseEdits: [{ capability: 'review', commit: 'abc1234', reason: null }],
       removalAccounting: [{ requirement: 'Old flag', op: 'REMOVED', disposition: null, holds: true, oldPathReachable: false }],
-      exercised: [{ mechanism: 'retry', path: 'scripts/lib/attempts.mjs', exercisedBy: null }],
+      exercised: [{ mechanism: 'retry', path: 'scripts/lib/attempts.mjs', exercisedBy: null, untestable: { reason: 'needs real hardware', where: { file: 'adf/changes/c/design.md', line: 4 } } }],
       summary: 'One drift.'
     },
-    { role: 'verify-c4', case: 'both', verdict: 'pass', findings: [{ kind: 'drift', where: [], text: 'x' }], proseEdits: [], removalAccounting: [{ requirement: 'Old flag', op: 'MODIFIED', disposition: null, holds: 'yes', oldPathReachable: false }], exercised: [], summary: 'x' },
-    ['$: verdict is not allowed', '$.findings[0].kind: must be one of', '$.findings[0].where: must hold at least 1 item', '$.removalAccounting[0].op: must be one of REMOVED, RENAMED', '$.removalAccounting[0].holds: expected boolean']
+    { role: 'verify-c4', case: 'both', verdict: 'pass', findings: [{ kind: 'drift', where: [], text: 'x' }], proseEdits: [], removalAccounting: [{ requirement: 'Old flag', op: 'MODIFIED', disposition: null, holds: 'yes', oldPathReachable: false }], exercised: [{ mechanism: 'm', path: 'p', exercisedBy: null }], summary: 'x' },
+    ['$: verdict is not allowed', '$.findings[0].kind: must be one of', '$.findings[0].where: must hold at least 1 item', '$.removalAccounting[0].op: must be one of REMOVED, RENAMED', '$.removalAccounting[0].holds: expected boolean', '$.exercised[0]: untestable is required']
   ],
   'verify-c8': [
     { role: 'verify-c8', candidates: [{ file: '.claude/skills/x/SKILL.md', line: 3, class: 'CONFIRMED', fact: 'The path moved.', why: 'The diff renamed it.', patch: PATCH }, { file: '.claude/skills/x/README.md', line: 8, class: 'none', fact: 'Unrelated.', why: 'Another term.' }], summary: 'One stale line.' },

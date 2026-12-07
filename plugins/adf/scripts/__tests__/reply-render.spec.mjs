@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { recordReply } from '../lib/attempts.mjs'
-import { fence, render, RENDERED_ROLES, roleOf } from '../lib/reply-render.mjs'
+import { c4Lines, fence, render, RENDERED_ROLES, roleOf } from '../lib/reply-render.mjs'
 import { run, UsageError } from '../reply.mjs'
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'reply.mjs')
@@ -59,6 +59,15 @@ test('an escalation, a review, the sweep and the c8 edits read as the developer 
   assert.match(c8, /\*\*CONFIRMED:\*\*\n\n- \.claude\/skills\/s\/SKILL\.md:1: it says old \(the diff made it new\)\n\n```diff\ndiff --git a\/\.claude/)
   assert.match(c8, /\*\*PLAUSIBLE:\*\*\n\nnone/)
   assert.equal(fence('a ``` b'), '````\na ``` b\n````')
+})
+
+test('c4Lines renders what exercised a path, a recorded reason, or no reason as a failure', () => {
+  const exercised = [
+    { mechanism: 'm', path: 'a', exercisedBy: 'a.spec', untestable: null },
+    { mechanism: 'm', path: 'b', exercisedBy: null, untestable: { reason: 'needs a board', where: { file: 'adf/changes/c/plan.md', line: 3 } } },
+    { mechanism: 'm', path: 'c', exercisedBy: null }
+  ]
+  assert.deepEqual(c4Lines({ ...REPLIES['verify-c4'], exercised }).exercised, ['m, a: exercised by a.spec', 'm, b: not exercised: needs a board (adf/changes/c/plan.md:3) (warning)', 'm, c: not exercised, no recorded reason (failure)'])
 })
 
 test('reply.mjs render prints the Markdown of a reply file, with its computed result when --change names its log', () => {

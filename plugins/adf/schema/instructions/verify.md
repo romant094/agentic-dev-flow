@@ -201,7 +201,9 @@ starts again with each verify session, at `started` in `run.json`.
   contradicts, a missing one, or an old path still reachable fails. This is the verifier of the
   disposition apply's sweep recorded.
 - New mechanisms: for each one the change adds, which of its paths a test or a recorded run
-  exercised and which nothing exercised. A green gate never stands in for a path that ran.
+  exercised and which nothing exercised. A green gate never stands in for a path that ran. A
+  path nothing exercised fails, unless a line of the change's files records why no test can
+  cover it; with that line it is a warning.
 
 The script lists the commits of the range that edit a capability's `spec.md`, each with the
 edit's position against `## Requirements`, and the `REMOVED` and `RENAMED` requirements of the
@@ -209,14 +211,24 @@ deltas; the reply's `proseEdits` and `removalAccounting` answer each listed entr
 and its `case` is the one the change's files give. The verdict is computed from the reply: it
 fails on an `exec-contradiction`, a `prose-edit-below-requirements`, a `disposition-contradicted`,
 a `disposition-missing` or an `old-path-reachable` finding, on an edit at or below `##
-Requirements`, and on a removal with no disposition, one the code does not hold, or one whose old
-path is still reachable; it warns on a `doc-drift`, a `prose-edit-unstated`, a
-`decision-untraced` or a `requirement-contradicts-decision` finding, on an edit with no stated
-reason, and on a path of a new mechanism nothing exercised (`exercisedBy: null`); it passes
-otherwise. The record renders the section from the reply: the case, the findings, the
-hand-edited capability prose with each edit's position and reason, and the removal accounting,
-or `N/A: no REMOVED or RENAMED requirement`; under `## Exercised and not exercised`, each entry
-of `exercised` as its mechanism, its path and what exercised it, or `not exercised (warning)`.
+Requirements`, on a removal with no disposition, one the code does not hold, or one whose old
+path is still reachable, and on a path of a new mechanism nothing exercised with no recorded
+reason (`exercisedBy: null`, `untestable: null`); it warns on a `doc-drift`, a
+`prose-edit-unstated`, a `decision-untraced` or a `requirement-contradicts-decision` finding, on
+an edit with no stated reason, and on a path nothing exercised whose reply cites the line that
+records why no test can cover it; it passes otherwise. `untestable` cites a line of a file of the
+prompt's Files in scope, by its path relative to `<root>`. A reason on an exercised path, or a
+citation outside those files or past the file's end, is a refused reply. The record renders the
+section from the reply: the case, the findings, the hand-edited capability prose with each edit's
+position and reason, and the removal accounting, or `N/A: no REMOVED or RENAMED requirement`;
+under `## Exercised and not exercised`, each entry of `exercised` as its mechanism, its path and
+what exercised it, `not exercised: <reason> (<file>:<line>) (warning)`, or
+`not exercised, no recorded reason (failure)`.
+
+A path nothing exercised with no recorded reason has four remedies: an apply round whose task
+adds the test (`plan.mjs reopen`); a check run with the developer (`verify.mjs developer`), which
+makes `verify c4` run again; the developer's reason written in `design.md`, then `verify c4`
+again; or a ruling on `c4`.
 
 **`verify c8`: stale skills.**
 

@@ -19,7 +19,7 @@ import { recordReply } from '../lib/attempts.mjs'
 import { CONTRADICTION, c4Reply, c8Reply, DRIFT, judge, judged as judgedIn } from './verify-replies.mjs'
 import { run as verifyCli } from '../verify.mjs'
 import { run as dispatchCli } from '../dispatch.mjs'
-import { checkVerifyReply, FAIL_KINDS, proseEditsIn, WARN_KINDS } from '../lib/verify-reply.mjs'
+import { c4Scope, checkVerifyReply, FAIL_KINDS, proseEditsIn, WARN_KINDS } from '../lib/verify-reply.mjs'
 import { writeSpecsBase } from '../lib/specs.mjs'
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -836,8 +836,8 @@ test('a developer section recorded after c4 makes c4 stale: the verdict re-dispa
   const { root } = host()
   runChecks(root, { change: CHANGE })
   judge(root, CHANGE, 'c8')
-  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: null }] }))
-  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS WITH WARNINGS')
+  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: null, untestable: null }] }))
+  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: FAIL')
   const section = writeDeveloper(root, { change: CHANGE, text: 'Three requests against the branch server.\nAll 200.', verdict: 'pass' })
   assert.deepEqual(section.stale, ['c4'])
   let result = computeVerdict(root, { change: CHANGE })
@@ -846,7 +846,7 @@ test('a developer section recorded after c4 makes c4 stale: the verdict re-dispa
   assert.deepEqual(result.redispatchCommands.map((c) => c.id), ['c4'])
   const { prompt } = dispatchCli(['prompt', '--change', CHANGE, '--role', 'verify', '--check', 'c4', '--root', root])
   assert.ok(prompt.includes(join(verifyDir(root, CHANGE), 'developer.txt')), 'the c4 prompt names the developer section')
-  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: 'the developer check' }] }))
+  judge(root, CHANGE, 'c4', c4Reply({ exercised: [{ mechanism: 'greet', path: 'the HTTP path', exercisedBy: 'the developer check', untestable: null }] }))
   result = computeVerdict(root, { change: CHANGE })
   assert.equal(result.line, 'Verdict: PASS')
 })
@@ -866,7 +866,10 @@ test('assemble renders the record from the sections, ends on the verdict line an
   judge(root, CHANGE, 'c8')
   judge(root, CHANGE, 'c4', c4Reply({
     findings: [DRIFT],
-    exercised: [{ mechanism: 'greet', path: 'the CLI', exercisedBy: 'a.spec' }, { mechanism: 'greet', path: 'the retry', exercisedBy: null }],
+    exercised: [
+      { mechanism: 'greet', path: 'the CLI', exercisedBy: 'a.spec', untestable: null },
+      { mechanism: 'greet', path: 'the retry', exercisedBy: null, untestable: { reason: 'needs a live board', where: { file: 'adf/changes/add-x/plan.md', line: 1 } } }
+    ],
     summary: 'one drift, with ```js x``` quoted'
   }))
   const refused = assemble(root, { change: CHANGE, commit: true })
@@ -877,7 +880,7 @@ test('assemble renders the record from the sections, ends on the verdict line an
   assert.match(text, /## Design and specs coherence\n\n\*\*Result:\*\* WARN: warns: doc-drift at design\.md:3, specs\/greeting\/spec\.md:5; nothing exercised greet: the retry\. one drift, with ```js x``` quoted\n\n\*\*Case:\*\* no-design\n\n\*\*Findings:\*\*\n\n- doc-drift at design\.md:3 and specs\/greeting\/spec\.md:5: the two disagree\n\n\*\*Hand-edited capability prose:\*\* none\n\n\*\*Removal accounting:\*\* N\/A: no REMOVED or RENAMED requirement\n\n## /)
   assert.doesNotMatch(text, /"role": "verify-c4"/, 'the reply is rendered, never pasted')
   assert.match(text, /## Stale skills\n\n\*\*Result:\*\* PASS: no stale skill\n\n\*\*CONFIRMED:\*\* none\n\n\*\*PLAUSIBLE:\*\* none\n\n\*\*Not contradicted:\*\* none\n\n\*\*Proposed edits:\*\* none/)
-  assert.match(text, /## Exercised and not exercised\n\n- greet, the CLI: exercised by a\.spec\n- greet, the retry: not exercised \(warning\)\n\n## /)
+  assert.match(text, /## Exercised and not exercised\n\n- greet, the CLI: exercised by a\.spec\n- greet, the retry: not exercised: needs a live board \(adf\/changes\/add-x\/plan\.md:1\) \(warning\)\n\n## /)
   assert.match(text, /\*\*Scope that ran:\*\* the record cited, not re-run/)
   assert.match(text, /## Checks run with the developer\n\nnone/)
   assert.match(text, /## Rulings\n\nnone/)
@@ -913,7 +916,7 @@ test('verdict --report renders failing, warnings, accepted and the next step', (
 
 // ---------------------------------------------------------------- the c4 and c8 replies
 
-const c4Ctx = (root, over = {}) => ({ root, change: CHANGE, case: 'no-design', proseEdits: [], removals: [], ...over })
+const c4Ctx = (root, over = {}) => ({ root, change: CHANGE, case: 'no-design', proseEdits: [], removals: [], scope: c4Scope(root, CHANGE), ...over })
 const c4Check = (reply, ctx) => checkVerifyReply('c4', JSON.stringify(reply), ctx)
 
 test('c4: the script computes the verdict from each finding kind and from what nothing exercised', () => {
@@ -922,14 +925,34 @@ test('c4: the script computes the verdict from each finding kind and from what n
   for (const kind of FAIL_KINDS) assert.equal(c4Check(c4Reply({ findings: [{ kind, where, text: 't' }] }), c4Ctx(root)).result.verdict, 'fail', kind)
   for (const kind of WARN_KINDS) assert.equal(c4Check(c4Reply({ findings: [{ kind, where, text: 't' }] }), c4Ctx(root)).result.verdict, 'warn', kind)
   assert.equal(FAIL_KINDS.length + WARN_KINDS.length, 9, 'every kind of the schema has a verdict')
-  const unexercised = c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: null }] }), c4Ctx(root)).result
-  assert.deepEqual([unexercised.verdict, unexercised.warn], ['warn', ['nothing exercised m: p']])
-  assert.equal(c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: 'x.spec' }] }), c4Ctx(root)).result.verdict, 'pass')
+  const unexercised = c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: null, untestable: null }] }), c4Ctx(root)).result
+  assert.deepEqual([unexercised.verdict, unexercised.fail], ['fail', ['nothing exercised m: p, and no file records why no test can']])
+  assert.equal(c4Check(c4Reply({ exercised: [{ mechanism: 'm', path: 'p', exercisedBy: 'x.spec', untestable: null }] }), c4Ctx(root)).result.verdict, 'pass')
   const both = c4Check(c4Reply({ findings: [DRIFT, CONTRADICTION] }), c4Ctx(root)).result
   assert.deepEqual([both.verdict, both.fail, both.warn], ['fail', ['exec-contradiction at src/a.mjs:1'], ['doc-drift at design.md:3, specs/greeting/spec.md:5']])
   assert.deepEqual(c4Check(c4Reply({ findings: [{ ...DRIFT, where: [DRIFT.where[0]] }] }), c4Ctx(root)).errors, ['$.findings[0].where: a doc-drift names both sides, a file and a line on each'])
   assert.deepEqual(c4Check(c4Reply({ case: 'both' }), c4Ctx(root)).errors, ['$.case: the change\'s files give "no-design", not "both"'])
   assert.deepEqual(c4Check({ ...c4Reply(), verdict: 'pass' }, c4Ctx(root)).errors, ['$: verdict is not allowed'], 'the reply states no verdict')
+})
+
+test('c4: a path nothing exercised fails, unless a file in scope records why no test can; a citation outside them or past the file\'s end is refused', () => {
+  const { root } = host()
+  commit(root, { [changeFile('specs/greeting/notes.md')]: 'a\nb' })
+  const entry = (untestable, exercisedBy = null) => ({ mechanism: 'm', path: 'p', exercisedBy, untestable })
+  const cite = (file, line) => entry({ reason: 'needs real hardware', where: { file, line } })
+  const check = (e) => c4Check(c4Reply({ exercised: [e] }), c4Ctx(root))
+  const cited = check(cite(changeFile('plan.md'), 1))
+  assert.deepEqual([cited.errors, cited.result.verdict, cited.result.warn, cited.result.fail], [[], 'warn', ['nothing exercised m: p'], []])
+  assert.deepEqual(check(cite(`./${changeFile('tasks.md')}`, 1)).errors, [], 'a path is compared relative to <root>')
+  assert.deepEqual(check(cite(changeFile('specs/greeting/notes.md'), 2)).errors, [], 'a final line with no newline is a line')
+  assert.deepEqual(check(cite(changeFile('specs/greeting/notes.md'), 3)).errors, ['$.exercised[0].untestable.where.line: adf/changes/add-x/specs/greeting/notes.md has 2 line(s), not 3'])
+  assert.deepEqual(check(cite(changeFile('proposal.md'), 1)).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/proposal.md is not a file of the Files in scope'])
+  assert.deepEqual(check(cite(changeFile('design.md'), 1)).errors, ['$.exercised[0].untestable.where.file: adf/changes/add-x/design.md is not a file of the Files in scope'], 'a listed file that is absent')
+  const developer = `.superpowers/sdd/${CHANGE}/verify/developer.txt`
+  assert.deepEqual(check(cite(developer, 1)).errors, [`$.exercised[0].untestable.where.file: ${developer} is not a file of the Files in scope`], 'no developer section yet')
+  writeDeveloper(root, { change: CHANGE, text: 'The board was not at hand.', verdict: 'warn' })
+  assert.deepEqual(check(cite(developer, 1)).errors, [])
+  assert.deepEqual(check(entry({ reason: 'r', where: { file: changeFile('plan.md'), line: 1 } }, 'x.spec')).errors, ['$.exercised[0].untestable: p was exercised, so it records no reason'])
 })
 
 test('c4: each REMOVED or RENAMED requirement the script lists is answered once, and its accounting decides', () => {

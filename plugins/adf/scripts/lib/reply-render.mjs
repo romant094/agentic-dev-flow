@@ -115,6 +115,14 @@ function ingestLines(reply) {
 
 // ---------------------------------------------------------------- verify
 
+// What one `exercised` entry records: what exercised its path, the cited reason no test can (a
+// warning), or no reason (a failure). A reply written before `untestable` reads as no reason.
+const exercisedText = (e) => {
+  if (e.exercisedBy !== null) return `exercised by ${e.exercisedBy}`
+  if (!e.untestable) return 'not exercised, no recorded reason (failure)'
+  return `not exercised: ${e.untestable.reason} (${at(e.untestable.where.file, e.untestable.where.line)}) (warning)`
+}
+
 // The lists the c4 section renders: { findings, proseEdits, removalAccounting, exercised }.
 // `result.proseEdits` (the script's) carries each edit's position against `## Requirements`.
 export function c4Lines(reply, result) {
@@ -129,7 +137,7 @@ export function c4Lines(reply, result) {
     removalAccounting: reply.removalAccounting.map(
       (r) => `${r.op} ${r.requirement}: ${r.disposition ?? 'no Code Disposition'}; ${r.holds ? 'the code holds it' : 'the code contradicts it'}; the old path is ${r.oldPathReachable ? 'still reachable' : 'unreachable'}`
     ),
-    exercised: reply.exercised.map((e) => `${e.mechanism}, ${e.path}: ${e.exercisedBy === null ? 'not exercised (warning)' : `exercised by ${e.exercisedBy}`}`)
+    exercised: reply.exercised.map((e) => `${e.mechanism}, ${e.path}: ${exercisedText(e)}`)
   }
 }
 

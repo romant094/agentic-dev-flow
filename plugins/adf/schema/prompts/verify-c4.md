@@ -16,13 +16,18 @@
   contradicts, a missing one, or an old path still reachable fails. This is the verifier of the
   disposition apply's sweep recorded.
 - New mechanisms: for each one the change adds, which of its paths a test or a recorded run
-  exercised and which nothing exercised. A green gate never stands in for a path that ran.
+  exercised and which nothing exercised. A green gate never stands in for a path that ran. A
+  path nothing exercised fails, unless a line of the change's files records why no test can
+  cover it; with that line it is a warning.
 <!-- /verbatim -->
 The reply carries each issue as a finding of its kind, with a file and a line for each place it
 names. `proseEdits` answers each entry of the Prose edits field once, with the reason the change
 gives, or null when it gives none. `removalAccounting` answers each entry of the Removed or renamed
 field once, by its operation and name: the disposition, null when there is none, whether the code
 holds it, and whether the old path is still reachable. `exercised` gives one entry per path of a
-new mechanism, with what exercised it, or null when nothing did. When the files in scope name
-`developer.txt`, the checks run with the developer it records are recorded runs: a path one of
-them exercised names that check.
+new mechanism, with what exercised it, or null when nothing did. Each entry gives `untestable`,
+null for a path something exercised. For a path nothing exercised, it gives the reason no test can
+cover it and the `where` of the line that records it (a file of the Files in scope, by its path
+relative to `<root>`, and a line number). It gives null when no file records one. "By reading" is
+no reason. When the files in scope name `developer.txt`, the checks run with the developer it
+records are recorded runs: a path one of them exercised names that check.
