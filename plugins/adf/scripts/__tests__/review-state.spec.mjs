@@ -228,8 +228,9 @@ test('a fix commit touches the finding file, its tests or both; another source f
   const change = setup({ files: { 'src/a.ts': 'a1\na2\n', 'src/b.ts': 'b1\n' } })
   reviewed(change, finding('F1', 'HIGH', { line: 1, title: 'line 1 has no test' }), finding('F2', 'HIGH'), finding('F3', 'HIGH', { line: 1 }))
   // A missing test is fixed by a commit that touches only the tests of the named file.
-  const tested = fix(change, 1, 'F1', { 'src/__tests__/a.spec.ts': 'test a1\n', 'tests/test_a.py': 'test a1\n' })
-  assert.deepEqual([tested.out.ok, tested.out.files, tested.out.tests], [true, ['src/__tests__/a.spec.ts', 'tests/test_a.py'], ['src/__tests__/a.spec.ts', 'tests/test_a.py']])
+  const tested = fix(change, 1, 'F1', { 'src/__tests__/a.spec.ts': 'test a1\n', 'src/a.variant.spec.ts': 'test a1 variant\n', 'tests/test_a.py': 'test a1\n' })
+  const testPaths = ['src/__tests__/a.spec.ts', 'src/a.variant.spec.ts', 'tests/test_a.py']
+  assert.deepEqual([tested.out.ok, tested.out.files, tested.out.tests], [true, testPaths, testPaths])
   // Another source file, alone or beside the named one, is refused; the finding keeps its one retry.
   const source = fix(change, 1, 'F2', { 'src/a.ts': 'a1\na2 fixed\n', 'src/b.ts': 'b1 too\n' })
   assert.deepEqual([source.out.ok, source.out.retry, source.out.next, source.out.name], [false, true, 'retry', 'ai-fix F2 r1'])
@@ -256,6 +257,12 @@ test('a test of a file is a test file named after it', () => {
   assert.equal(isTestOf('src/b.test.ts', 'src/a.ts'), false)
   assert.equal(isTestOf('src/a.ts', 'src/a.ts'), false)
   assert.equal(isTestOf('src/a-helper.ts', 'src/a.ts'), false)
+  for (const [test, file] of [['src/Name.variant.spec.tsx', 'src/Name.tsx'], ['src/Name.a.b-c.test.ts', 'src/Name.ts'], ['src/a.service.spec.ts', 'src/a.ts'], ['app/[id].spec.tsx', 'app/[id].tsx'], ['app/[id].variant.spec.tsx', 'app/[id].tsx'], ['src/a+b.spec.ts', 'src/a+b.ts']]) {
+    assert.equal(isTestOf(test, file), true, test)
+  }
+  for (const [test, file] of [['src/a-b.spec.ts', 'src/a.ts'], ['src/Name.variant.tsx', 'src/Name.tsx'], ['app/x.spec.tsx', 'app/[x].tsx'], ['src/aab.spec.ts', 'src/a+b.ts']]) {
+    assert.equal(isTestOf(test, file), false, test)
+  }
 })
 
 test('a false-positive claim the developer rejects is listed again as a fix, with the argument and the decision; --also is kept', () => {
