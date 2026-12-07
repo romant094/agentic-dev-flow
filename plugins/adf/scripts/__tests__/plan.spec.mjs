@@ -25,6 +25,7 @@ import {
   schedule,
   sweepDeletes,
   testFirst,
+  acceptanceItems,
   unplannedFiles,
   writeGraph
 } from '../lib/plan.mjs'
@@ -38,7 +39,7 @@ function task(n, item, { files = [`- Modify: \`src/t${n}.ts\` — the change`], 
   if (!omit.includes('files')) out.push('**Files:**', ...files, '')
   if (!omit.includes('interfaces')) out.push('**Interfaces:**', ...(consumes ? [`- Consumes: ${consumes}`] : ['none']), '')
   if (!omit.includes('level')) out.push(`**Level:** ${level}`, '')
-  if (!omit.includes('behaviour')) out.push('**Behaviour and acceptance:** it works.', '')
+  if (!omit.includes('behaviour')) out.push('**Behaviour and acceptance:**', '- it works.', '')
   if (red) out.push('- [ ] **Step 1: RED** — a test', '- [ ] **Step 2: GREEN** — the code')
   if (refactor) out.push('- [ ] **Step 3: REFACTOR** — tidy')
   if (commit) out.push('- [ ] **Step 4: Commit** — `feat: x`')
@@ -515,6 +516,28 @@ test('plan.mjs added --commit commits plan.md alone with the fixed message; noth
 // ---------------------------------------------------------------- an apply round
 
 // A fix task writing src/t1.ts, which group A (Tasks 1, 2) wrote and merged before the round.
+test('acceptanceItems reads bullets, a numbered list or one item of prose, past comments and to the next label', () => {
+  const L = '**Behaviour and acceptance:**'
+  const t = (text) => ({ text })
+  assert.deepEqual(acceptanceItems(t(`${L} The parser:\n- reads a date\n  in ISO form\n* refuses an empty line\n\n- [ ] **Step 1: RED** — x`)), { items: ['reads a date in ISO form', 'refuses an empty line'], listed: true })
+  assert.deepEqual(acceptanceItems(t(`${L}\n1. one\n2. two\n\n**Level:** x`)).items, ['one', 'two'])
+  assert.deepEqual(acceptanceItems(t(`${L} <!-- guide -->\n- one <!-- note -->\n<!-- more -->\n### Task 2`)), { items: ['one'], listed: true })
+  assert.deepEqual(acceptanceItems(t(`${L} it works,\nand it is fast.\n---`)), { items: ['it works, and it is fast.'], listed: false })
+  assert.deepEqual(acceptanceItems(t(`${L} it reads a - b and\n  - nested\nreturns 1. once`)), { items: ['it reads a - b and - nested returns 1. once'], listed: false })
+  assert.deepEqual(acceptanceItems(t('### Task 1\n\n**Level:** x')), { items: [], listed: false })
+  assert.deepEqual(acceptanceItems(t(`${L} <!-- only a comment -->\n\n**Level:** x`)), { items: [], listed: false })
+})
+
+test('plan-lint warns acceptance-list on an open task whose acceptance is not a list, never on a done task', () => {
+  const prose = (n, item) => task(n, item).replace('**Behaviour and acceptance:**\n- it works.', '**Behaviour and acceptance:** it works.')
+  const text = plan([task(1, '1.1'), prose(2, '1.2'), prose(3, '2.1')])
+  const tasksText = '## 1. One\n\n- [ ] 1.1 first\n- [ ] 1.2 second\n\n## 2. Two\n\n- [x] 2.1 third\n'
+  const { tasks, findings } = lintPlanText({ planText: text, tasksText })
+  const got = findings.filter((f) => f.kind === 'acceptance-list')
+  assert.deepEqual(got.map((f) => [f.task, f.line, f.severity]), [[2, tasks[1].fields.behaviour, 'warning']])
+  assert.match(got[0].message, /^Task 2's \*\*Behaviour and acceptance:\*\* is not a list; write one checkable behaviour per item/)
+})
+
 const FIX_BODY = [
   '**Files:**',
   '- Modify: `src/t1.ts` — the fix',
@@ -594,6 +617,8 @@ test('plan.mjs reopen: refused without a committed FAIL; then writes both files,
   const base = gitOut(change, 'rev-parse', 'HEAD')
   const out = await reopen()
   assert.equal(out.code, 0, out.result.error)
+  assert.equal(out.result.warnings.length, 1)
+  assert.match(out.result.warnings[0], /^acceptance-list: Task 4's \*\*Behaviour and acceptance:\*\* is not a list/)
   assert.deepEqual(
     [out.result.round, out.result.opened, out.result.task, out.result.item, out.result.group, out.result.frozen, out.result.checks, out.result.base],
     [1, true, 4, '3.1', 'C', ['A', 'B'], ['tree', 'ext:db:schema'], base]

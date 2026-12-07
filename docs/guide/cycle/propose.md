@@ -53,6 +53,8 @@ It writes these files under `adf/changes/<name>/`:
 
 Each artifact has gates. The command fixes the findings of a gate in the artifact before it goes on.
 
+The plan writes the acceptance of each task as a list, one checkable behaviour per item. The review of the task answers each item with a test. `plan-lint` warns on an open task whose acceptance is not a list.
+
 The commit holds the change directory and nothing else. Its message is `docs(adf): propose <name>`. The commit refuses while an artifact is not done, while a gate fails, or while anything else is staged.
 
 After the commit, the command opens a merge request through the forge plugin. Without a forge plugin, it pushes nothing and the report says that no merge request exists. When the forge refuses, the artifacts stay committed. The Draft shows the links of the scope: one line for each taken or partial item, built from `scope.json` by a script. You do not write them. A change with no scope has no links in its Draft. A forge provider written for a contract below 1.10 shows no links in the Draft.

@@ -52,7 +52,8 @@
 
 **Level:** <!-- mechanical | integration | architecture -->
 
-**Behaviour and acceptance:** <!-- what the task delivers, and how it is known to be done — no code bodies -->
+**Behaviour and acceptance:** <!-- what the task delivers, and how it is known to be done — no code bodies; one checkable behaviour per item -->
+- <!-- a behaviour a test can check -->
 
 <!-- Before the first edit, the implementer states this task's Files, Interfaces and acceptance criteria. -->
 <!-- RED and GREEN only when the task is test-first: a behaviour change whose failing test can be written before the code. -->

@@ -176,6 +176,31 @@ export function parsePlan(text) {
 // The test-first tasks: those that carry both a RED and a GREEN step.
 export const testFirst = (tasks) => tasks.filter((t) => t.red && t.green).map((t) => t.number)
 
+// The acceptance items of a task: its **Behaviour and acceptance:** field, from the label line
+// to the next label, heading, rule or step. A line that starts with a bullet or a number at
+// column 0 opens an item; an indented line continues it; the text before the first item is a
+// lead-in. A field with no such line is one item of prose, `listed` false.
+const FIELD_END = /^(?:\*\*|#|---|\s*- \[[ xX]\])/
+const ITEM_START = /^(?:[-*]|\d+\.)\s+\S/
+export function acceptanceItems(task) {
+  const lines = stripComments(String(task?.text ?? '')).split('\n')
+  const start = lines.findIndex((l) => LABELS.behaviour.test(l))
+  if (start < 0) return { items: [], listed: false }
+  let end = start + 1
+  while (end < lines.length && !FIELD_END.test(lines[end])) end++
+  const lead = lines[start].replace(LABELS.behaviour, '')
+  const field = lines.slice(start + 1, end).filter((l) => l.trim())
+  const squash = (s) => s.replace(/\s+/g, ' ').trim()
+  const items = []
+  for (const line of field) {
+    if (ITEM_START.test(line)) items.push(line.replace(/^(?:[-*]|\d+\.)\s+/, ''))
+    else if (items.length) items[items.length - 1] += ` ${line}`
+  }
+  if (items.length) return { items: items.map(squash), listed: true }
+  const whole = squash([lead, ...field].join(' '))
+  return { items: whole ? [whole] : [], listed: false }
+}
+
 // ---------------------------------------------------------------- needs
 
 const NEEDS_LINE = /^\*\*Needs:\*\*(.*)$/
@@ -410,6 +435,8 @@ export function lintPlanText({ planText, tasksText, designText = null, packages 
       if (!t.fields[name]) say('error', 'missing-field', here, `Task ${t.number} has no **${label}:**`, { ...x, field: label })
     if (t.fields.level && !LEVELS.includes(t.level))
       say('error', 'level', at(planFile, t.fields.level), `Task ${t.number} level "${t.level}" is not one of ${LEVELS.join(', ')}`, x)
+    if (t.fields.behaviour && !acceptanceItems(t).listed && !items.some((i) => i.id === t.implements && i.done))
+      say('warning', 'acceptance-list', at(planFile, t.fields.behaviour), `Task ${t.number}'s **Behaviour and acceptance:** is not a list; write one checkable behaviour per item, each line starting with "- "`, x)
     if (!t.commit) say('error', 'no-commit-step', here, `Task ${t.number} has no Commit step`, x)
     if (t.red !== t.green) say('error', 'red-green', here, `Task ${t.number} has ${t.red ? 'RED without GREEN' : 'GREEN without RED'}`, x)
     if (t.refactor) say('error', 'refactor-step', at(planFile, t.refactor), `Task ${t.number} has a REFACTOR step; no task gets one`, x)

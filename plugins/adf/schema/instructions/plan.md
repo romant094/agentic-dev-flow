@@ -39,7 +39,7 @@ against the unchanged code, and every implementer and reviewer reads it again.
 Write one `### Task N` per `tasks.md` checkbox, in the same order, each opening with its
 back-reference, for example `> Implements tasks.md 3.4.` Every task carries Files, Interfaces,
 Level, behaviour and acceptance, and a commit step; the gate checks the order, the
-back-references and the fields. Whether a task is test-first is yours: a behaviour change whose
+back-references and the fields. Write **Behaviour and acceptance** as a list, one checkable behaviour per item, each line starting with `- `: the task review answers each item with the test that exercises it, and `plan-lint` warns (`acceptance-list`) on an open task whose field is not a list. Whether a task is test-first is yours: a behaviour change whose
 failing test can be written before the code carries RED and GREEN steps; a task that is not, such
 as a rename, a configuration edit or a documentation change, does not get a ceremonial RED step,
 and no task gets a REFACTOR step. A task's text MUST direct the implementer to state that task's
