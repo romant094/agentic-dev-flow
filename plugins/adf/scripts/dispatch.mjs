@@ -95,7 +95,8 @@
 //       checkSpecMergeReply against the capability's conflicts,
 //       ingest.mjs checkIngestFile against the ingest input; lib/verify-reply.mjs for `verify c4`
 //       and `verify c8`, which on a valid reply also writes the section verify.mjs verdict reads
-//       (and, for c8, verify/c8.diff), returned as `section`; their retries count from the verify
+//       (and its joined patches: verify/c8.diff for c8, verify/c4.diff for c4), returned as
+//       `section`; their retries count from the verify
 //       session's start. A valid `sweep p1` or `sweep p2` reply's dispositions are written as
 //       `debt` records in the same call, once per requirement over both passes (lib/sweep.mjs
 //       recordDispositions), listed as `debt`: each id, or why it was skipped

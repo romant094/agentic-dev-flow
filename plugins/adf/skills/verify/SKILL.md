@@ -45,17 +45,22 @@ names is passed as the name; otherwise the active change answers in step 1.
    Record each reply with `dispatch.mjs reply`, which writes its section; retry a refused reply
    once, as the instruction states.
 
-5. **Resolve stale skills.** Show each CONFIRMED finding's proposed edit to the developer and
-   ask. On an approval, run `verify.mjs skill-edit`, with `--diff-file` for an approved part,
-   then step 4 again for `verify c8`; on a decline, record a ruling.
+5. **Apply the doc edits, then resolve stale skills.** When the recorded `verify c4` result
+   lists `fix` items, run `verify.mjs doc-edit --message "<type(scope): description>"`: it
+   commits them and runs the checks again, and the suite when the record went stale; wait for it
+   as in step 3. Ask nothing, since the review reads the commit; a decline is the developer's,
+   recorded as a ruling on `doc-edit`. Then show each CONFIRMED finding's proposed edit of a
+   stale skill to the developer and ask. On an approval, run `verify.mjs skill-edit`, with
+   `--diff-file` for an approved part, then step 4 again for `verify c8`; on a decline, record a
+   ruling.
 
 6. **Run the checks that need the developer,** if the plan assigns any to verify, and record
    each with `verify.mjs developer`. Recording one removes the `c4` section, so step 7 asks for
    `verify c4` again, which then reads the developer's checks.
 
 7. **Compute the verdict.** `verify.mjs verdict --report`. On `refusals`, run the commands its
-   `redispatchCommands`, `rulingCommands` and `rerunCommand` name, as the instruction states,
-   and compute again. Record a ruling only on the developer's explicit words and reason.
+   `redispatchCommands`, `rulingCommands`, `rerunCommand` and `docEditCommand` name, as the
+   instruction states, and compute again. Record a ruling only on the developer's explicit words and reason.
 
 8. **Assemble and commit the record.** `verify.mjs assemble --commit`. Push nothing.
 

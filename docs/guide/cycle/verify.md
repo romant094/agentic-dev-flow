@@ -20,10 +20,11 @@ Run it after `/adf:apply`. The preflight refuses when the change root that it re
 
 1. Run the mechanical checks with `verify.mjs run --suite`.
 2. Dispatch two read-only agents in one response: `verify c4` and `verify c8`.
-3. Show each proposed skill edit and ask for approval.
-4. Run the checks that need you, when the plan assigns any.
-5. Compute the verdict with a script.
-6. Assemble and commit the record.
+3. Apply the doc edits of `verify c4` with `verify.mjs doc-edit`.
+4. Show each proposed skill edit and ask for approval.
+5. Run the checks that need you, when the plan assigns any.
+6. Compute the verdict with a script.
+7. Assemble and commit the record.
 
 The mechanical checks:
 
@@ -44,13 +45,14 @@ A reply's test count comes from its last covering run that printed a count line,
 
 The two agents judge what a script cannot:
 
-- `verify c4` compares the design and the specs with each other and with the code. It also lists which paths of each new mechanism a test or a run exercised. It fails a path that nothing exercised, unless a line of the change's files says why no test can cover it; then it warns.
+- `verify c4` compares the design and the specs with each other and with the code. It also lists which paths of each new mechanism a test or a run exercised. It fails a path that nothing exercised, unless a line of the change's files says why no test can cover it; then it warns. A doc drift it can fix comes with a patch, and the command applies it.
 - `verify c8` looks for stale statements in the project's own skills under `.claude/skills/`.
 
 A plugin can add checks of its own. Each check is named `ext:<plugin>:<id>`.
 
 ## What it asks
 
+- Nothing for a doc edit: the review reads its commit. To decline the edits, give a reason; the command records it as a ruling on `doc-edit`.
 - Whether to apply each CONFIRMED edit of a stale skill. No skill file changes without your explicit approval. A decline needs a reason and is recorded as a ruling on `c8`.
 - The result of a check that needs you, such as a live environment or real hardware. You agree the verdict with the command.
 - A ruling, when you accept a failing or not-run check. A ruling needs your own words and a reason. The checks `tree` and `worktrees` cannot be accepted.
@@ -71,6 +73,7 @@ A script computes the verdict: `PASS`, `PASS WITH WARNINGS` or `FAIL`. A failing
 | `adf/changes/<name>/verify.md` | The record. Its last line is the verdict. |
 | `.superpowers/sdd/<name>/verify/` | The raw output and the sections of each check. |
 | `.claude/skills/` | An approved skill edit, in a commit of its own. The checks run again, and the suite when the edit made the test record stale. |
+| The files of a doc edit | A doc edit of `verify c4`, in a commit of its own. |
 
 The commit of the record holds `verify.md` and nothing else. Its message is `docs(adf): verify <name>`. The command pushes nothing and removes no worktree.
 
@@ -78,7 +81,7 @@ The commit of the record holds `verify.md` and nothing else. Its message is `doc
 
 Run `/adf:verify` again, as often as needed. Each run produces every section again and overwrites `verify.md`.
 
-A run in the same session and at the same HEAD keeps the sections. A run in another session, or at a HEAD that moved, clears them first. Commits that touch only the change directory, or files that the review filter excludes, do not move the HEAD for this rule.
+A run in the same session and at the same HEAD keeps the sections. A run in another session, or at a HEAD that moved, clears them first. Commits that touch only the change directory, or files that the review filter excludes, do not move the HEAD for this rule. A doc-edit commit keeps the sections too.
 
 When the verdict refuses, the result names the calls that fix it. Run them, then compute the verdict again.
 

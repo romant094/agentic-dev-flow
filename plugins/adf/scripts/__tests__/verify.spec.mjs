@@ -10,7 +10,7 @@ import { setBranches } from '../lib/branches.mjs'
 import { globToRegExp } from '../lib/changes.mjs'
 import { addGroup, baseCheckPath } from '../lib/groups.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
-import { appendRecord, buildRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted, buildRecord, readRecords } from '../lib/ledger.mjs'
 import { initRegistry, readRegistry, validateRegistry, writeRegistry } from '../lib/registry.mjs'
 import { assemble, changedTerms, computeVerdict, countsIn, deltaState, pathMatcher, plannedPaths, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from '../lib/verify.mjs'
 import { create } from '../lib/workspace.mjs'
@@ -403,6 +403,16 @@ test('out-of-plan exempts an approved skill edit only for its files under .claud
   assert.equal(check.summary, '1 file(s) outside every task: other.txt')
   assert.match(readFileSync(join(root, check.output), 'utf8'), /other\.txt \(an approved skill edit touched a file outside \.claude\/skills\/\)/)
   assert.throws(() => runChecks(root, { change: CHANGE, skillEdits: ['0000000'] }), /--skill-edit 0000000 is not a commit/)
+})
+
+test('out-of-plan exempts the files of a recorded doc-edit commit, and only those', () => {
+  const { root } = host()
+  const sha = commit(root, { 'docs/a.txt': 'a\n', 'src/z.mjs': 'z\n' })
+  assert.equal(runIn(root)['out-of-plan'].summary, '2 file(s) outside every task: docs/a.txt, src/z.mjs')
+  appendScripted(root, CHANGE, 'doc-edit', { sha, reply: 'r.json', files: 'docs/a.txt' }, { env: {} })
+  const check = runIn(root)['out-of-plan']
+  assert.equal(check.summary, '1 file(s) outside every task: src/z.mjs')
+  assert.match(readFileSync(join(root, check.output), 'utf8'), /^range .*; doc-edit commits: 1$/m)
 })
 
 test('out-of-plan exempts the settings in the commit suite.mjs set makes, and only there', () => {
@@ -893,7 +903,7 @@ test('assemble renders the record from the sections, ends on the verdict line an
   const text = readFileSync(join(root, refused.file), 'utf8')
   assert.equal(text.trimEnd().split('\n').at(-1), 'Verdict: PASS WITH WARNINGS')
   assert.match(text, /^# Verification Report\n\n\*\*Change:\*\* `add-x`/)
-  assert.match(text, /## Design and specs coherence\n\n\*\*Result:\*\* WARN: warns: doc-drift at design\.md:3, specs\/greeting\/spec\.md:5; nothing exercised greet: the retry\. one drift, with ```js x``` quoted\n\n\*\*Case:\*\* no-design\n\n\*\*Findings:\*\*\n\n- doc-drift at design\.md:3 and specs\/greeting\/spec\.md:5: the two disagree\n\n\*\*Hand-edited capability prose:\*\* none\n\n\*\*Removal accounting:\*\* N\/A: no REMOVED or RENAMED requirement\n\n## /)
+  assert.match(text, /## Design and specs coherence\n\n\*\*Result:\*\* WARN: warns: doc-drift at design\.md:3, specs\/greeting\/spec\.md:5; nothing exercised greet: the retry\. one drift, with ```js x``` quoted\n\n\*\*Case:\*\* no-design\n\n\*\*Findings:\*\*\n\n- doc-drift at design\.md:3 and specs\/greeting\/spec\.md:5: the two disagree\n\n\*\*Hand-edited capability prose:\*\* none\n\n\*\*Removal accounting:\*\* N\/A: no REMOVED or RENAMED requirement\n\n\*\*Doc edits:\*\* none\n\n## /)
   assert.doesNotMatch(text, /"role": "verify-c4"/, 'the reply is rendered, never pasted')
   assert.match(text, /## Stale skills\n\n\*\*Result:\*\* PASS: no stale skill\n\n\*\*CONFIRMED:\*\* none\n\n\*\*PLAUSIBLE:\*\* none\n\n\*\*Not contradicted:\*\* none\n\n\*\*Proposed edits:\*\* none/)
   assert.match(text, /## Exercised and not exercised\n\n- greet, the CLI: exercised by a\.spec\n- greet, the retry: not exercised: needs a live board \(adf\/changes\/add-x\/plan\.md:1\) \(warning\)\n\n## /)
@@ -1117,6 +1127,67 @@ test('c4: an accepted reply joins its doc patches into c4.diff, and a reply with
   assert.equal(readFileSync(join(root, recorded.result.diff), 'utf8'), patch)
   assert.equal(judge(root, CHANGE, 'c4', c4Reply()).result.diff, null)
   assert.equal(existsSync(join(root, recorded.result.diff)), false, 'no doc patch: no c4.diff')
+})
+
+const WAITING = "c4 has 1 doc edit(s) to apply: run verify.mjs doc-edit, or record the developer's decline as a ruling on doc-edit"
+
+test('verdict: a waiting doc edit refuses until doc-edit commits it or the developer declines it', () => {
+  const { root, drift } = docHost()
+  runChecks(root, { change: CHANGE, env: {} })
+  judge(root, CHANGE, 'c8')
+  judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }))
+  let result = computeVerdict(root, { change: CHANGE })
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.refusals, [WAITING])
+  assert.equal(result.docEditCommand, `node "${SCRIPTS}/verify.mjs" doc-edit --message "<type(scope): description>" --change ${CHANGE} --root "${root}"`)
+  assert.equal(result.declineCommand, `node "${SCRIPTS}/ledger.mjs" ruling --check doc-edit --reason "<the developer's reason, in their words>" --change ${CHANGE} --root "${root}"`)
+  assert.match(renderReport(result, { change: CHANGE }), /Doc edits to apply: node "[^"]+verify\.mjs" doc-edit/)
+
+  const { record: ruling } = appendRecord(root, CHANGE, 'ruling', { check: 'doc-edit', reason: 'the spec is the side to fix' }, { env: {} })
+  result = computeVerdict(root, { change: CHANGE })
+  assert.equal(result.line, 'Verdict: PASS WITH WARNINGS')
+  const c4 = result.checks.find((c) => c.id === 'c4')
+  assert.deepEqual([c4.verdict, c4.display], ['warn', 'WARN'])
+  assert.ok(c4.summary.endsWith('; doc edits declined by the developer: the spec is the side to fix'), c4.summary)
+  const record = readFileSync(join(root, assemble(root, { change: CHANGE }).file), 'utf8')
+  assert.match(record, /\*\*Doc edits:\*\* declined by the developer: the spec is the side to fix \(ruling-1\)/)
+
+  judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }), { now: new Date(Date.parse(ruling.at) + 1000).toISOString() })
+  assert.deepEqual(computeVerdict(root, { change: CHANGE }).refusals, [WAITING], 'a decline before a newer reply does not cover it')
+})
+
+test('doc-edit commits the c4 patches alone, records them, keeps the session and runs the suite on a stale record', () => {
+  const { root, drift } = docHost()
+  runChecks(root, { change: CHANGE, env: {} })
+  judge(root, CHANGE, 'c8')
+  judge(root, CHANGE, 'c4', c4Reply({ findings: [drift] }))
+  const edit = () => verifyCli(['doc-edit', '--change', CHANGE, '--root', root, '--message', 'docs(adf): say twice'], { env: {} })
+  write(root, 'stray.txt', 'x\n')
+  assert.throws(edit, /the tree already holds changes \(stray\.txt\)/)
+  rmSync(join(root, 'stray.txt'))
+  const out = edit()
+  assert.deepEqual(out.files, ['lib/a.mjs'])
+  assert.equal(readFileSync(join(root, 'lib/a.mjs'), 'utf8'), '// greets twice\nexport const a = 1\n')
+  assert.equal(git(root, 'log', '-1', '--format=%s'), 'docs(adf): say twice')
+  assert.equal(out.record, 'doc-edit-1')
+  const docEdits = () => readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit')
+  assert.deepEqual(docEdits().map((r) => [r.sha, r.reply, r.files]), [[out.commit, `.superpowers/sdd/${CHANGE}/replies/verify-c4.json`, 'lib/a.mjs']])
+  assert.equal(out.run.cleared, null)
+  assert.equal(existsSync(join(verifyDir(root, CHANGE), 'c4.json')), true, 'the doc-edit commit keeps the session')
+  assert.equal(byId(out.run)['test-record'].verdict, 'fail', 'the edit made the record stale')
+  assert.equal(out.run.suite.status, 'pass')
+  assert.equal(out.run.ok, true)
+  assert.throws(edit, /the doc edits no longer apply, and nothing was changed/)
+  assert.equal(docEdits().length, 1)
+
+  assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS')
+  const assembled = assemble(root, { change: CHANGE, commit: true })
+  assert.match(readFileSync(join(root, assembled.file), 'utf8'), new RegExp(`\\*\\*Doc edits:\\*\\*\\n\\n- \`${out.commit}\`: lib/a\\.mjs`))
+  assert.equal(git(root, 'status', '--porcelain'), '', 'the record commit keeps the tree clean')
+
+  writeDeveloper(root, { change: CHANGE, text: 'The greeting was read aloud.', verdict: 'pass' })
+  assert.equal(existsSync(join(verifyDir(root, CHANGE), 'c4.diff')), true)
+  assert.throws(edit, /the c4 section lists no doc edit to apply/)
 })
 
 test('a verify reply goes through dispatch.mjs reply: one retry, then stop; a new session starts the count again', () => {
