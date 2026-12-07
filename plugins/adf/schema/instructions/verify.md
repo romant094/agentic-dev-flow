@@ -239,20 +239,28 @@ makes `verify c4` run again; the developer's reason written in `design.md` and c
 **A doc drift that `verify c4` can fix is fixed by script, before the record.**
 
 A `doc-drift` finding may carry `patch`, the fix of its stale side: a unified diff that `git
-apply` accepts in `<root>`, whose paths are files the finding's `where` names. The reply is
-refused when a finding of another kind carries a patch, when a patch edits a file its `where`
-does not name, when it edits a file under `adf/` or `.claude/skills/` other than the change's own
-`design.md` (the specs are archive's, the records the scripts', the skills `verify c8`'s), and when
-`git apply --check` refuses it, alone or joined with the others. A drift with a patch is a doc
-edit, not a warning. Apply the doc edits in one call, and ask no approval: the review reads the
-commit.
+apply` accepts in `<root>`, whose paths are files the finding's `where` names. A doc edit changes
+the text of committed files and nothing else. The reply is refused when a finding of another kind
+carries a patch, when its finding gives a `where` file by an absolute path, when a patch edits a
+file its `where` does not name, a path whose first segment starts with a dot (agent, hook,
+permission and CI configuration: `.claude/`, `.github/`, a root dotfile), a file under `adf/`
+other than the change's own `design.md` (the specs are archive's, the records the scripts'), or a
+path that is no tracked file by its exact name; when it edits a binary file, or creates, deletes,
+renames, copies or changes the mode of a file; and when `git apply --check` refuses it, alone or
+joined with the others. A drift with a patch is a doc edit, not a warning. Apply the doc edits in
+one call, and ask no approval: the review reads the commit.
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/verify.mjs" doc-edit --change <change> --message "<type(scope): description>" --root <root>
 ```
 
-It refuses, changing nothing, a `c4` section that lists no doc edit, a tree that already holds a
-change, and a `<verify>c4.diff` that no longer applies. Then it applies `<verify>c4.diff` with
+It refuses, changing nothing: a `c4` section that lists no doc edit, or that is not the section of
+the last accepted `verify c4` reply of the session; a reply a `doc-edit` record already names
+(`already committed in <sha>`); a `<verify>c4.diff` that is missing or is not that reply's patches
+joined; a path the rules above refuse, checked again; a tree that already holds a change; and a
+`<verify>c4.diff` that no longer applies. A commit that fails (a host hook, the format command)
+leaves nothing committed: the script reverses the patch, and its error names the state of the
+tree. Then it applies `<verify>c4.diff` with
 `git apply`, all patches or none, commits their files alone, writes the ledger's `doc-edit` record
 (the commit, the `c4` reply and the files), and runs the checks again, and the whole suite when
 the edit made the record stale: wait for it as for `verify.mjs run --suite`. The commit keeps the

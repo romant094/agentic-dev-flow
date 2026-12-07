@@ -30,7 +30,7 @@ import { checkSpecsBase, extractRequirementsSection, MESSAGES, parseDeltaSpec, v
 import { countsOf, lastCounted, NO_COUNT_LINE, readTestRecord, SET_MESSAGE } from './suite.mjs'
 import { defaultHome } from './runtime.mjs'
 import { gitIn } from './workspace.mjs'
-import { CHANGES_DIR, COMMIT_SCOPE, SETTINGS_FILE, SPECS_DIR } from './layout.mjs'
+import { CHANGES_DIR, COMMIT_SCOPE, ROOT, SETTINGS_FILE, SPECS_DIR } from './layout.mjs'
 import { isSetMessage } from './settings.mjs'
 
 export const CHECKS = {
@@ -1024,17 +1024,56 @@ export function patchOf(text) {
 
 export const gitApply = (root, args, patch) => execFileSync('git', ['apply', ...args, '-'], { cwd: root, input: patch, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
 
-// The paths a patch touches, both ends of a rename, from `git apply --numstat -z`.
-export function patchPaths(root, patch) {
+// The files of a patch from `git apply --numstat -z`: [{ paths, binary }], `paths` both ends of a
+// rename, `binary` true when git counts `-` lines for it.
+function patchFiles(root, patch) {
   const parts = gitApply(root, ['--numstat', '-z'], patch).split('\0')
-  const paths = []
+  const files = []
   for (let i = 0; i < parts.length; i++) {
     if (!parts[i]) continue
-    const [, , path] = parts[i].split('\t')
-    if (path) paths.push(path)
-    else paths.push(parts[++i], parts[++i])
+    const [added, deleted, path] = parts[i].split('\t')
+    files.push({ paths: (path ? [path] : [parts[++i], parts[++i]]).filter(Boolean), binary: added === '-' && deleted === '-' })
   }
-  return paths.filter(Boolean)
+  return files
+}
+
+// The paths a patch touches, both ends of a rename, from `git apply --numstat -z`.
+export const patchPaths = (root, patch) => patchFiles(root, patch).flatMap((f) => f.paths)
+
+// A patch as git apply takes it: a final newline added when missing.
+export const patchText = (patch) => (patch.endsWith('\n') ? patch : `${patch}\n`)
+
+// The doc-drift patches of a c4 reply, joined in finding order: the text of `<verify>/c4.diff`.
+export const c4Patches = (reply) => reply.findings.filter((f) => f.patch !== undefined).map((f) => patchText(f.patch)).join('')
+
+// The guard of a doc edit, shared by the c4 reply checker (lib/verify-reply.mjs) and docEdit:
+// { paths, errors }, the paths the patch edits relative to <root> and what refuses them. A doc
+// edit changes the text of committed files and nothing else:
+// - each path is a tracked file by its exact name: git's pathspec matches case by case, so `ADF/x`
+//   never stands for `adf/x` on a file system that ignores case, and a new file is not tracked;
+// - no path's first segment starts with a dot: agent, hook, permission and CI configuration
+//   (`.claude/`, `.github/`, `.husky/`, a root dotfile) take no doc edit;
+// - under adf/ only the change's own design.md: the specs are archive's, the records the scripts';
+// - no file is binary, and `git apply --summary` prints nothing: no creation, deletion, rename,
+//   copy or mode change.
+// Throws when git apply cannot read the patch.
+export function docPatchGuard(root, change, patch) {
+  const files = patchFiles(root, patch)
+  const paths = [...new Set(files.flatMap((f) => f.paths).map((p) => relative(root, resolve(root, p)).split('\\').join('/')))]
+  const dotted = (p) => p.split('/')[0].startsWith('.')
+  const asked = paths.filter((p) => !dotted(p))
+  const tracked = new Set(asked.length ? rawGit(root, '--literal-pathspecs', 'ls-files', '-z', '--', ...asked).split('\0') : [])
+  const design = `${changePrefix(change)}design.md`
+  const errors = []
+  for (const p of paths) {
+    if (dotted(p)) errors.push(`it edits ${p}, whose first segment starts with a dot: a doc edit never touches agent, hook, permission or CI configuration`)
+    else if (p.startsWith(`${ROOT}/`) && p !== design) errors.push(`it edits ${p}, under ${ROOT}/: of ${ROOT}/ only the change's design.md takes a doc edit`)
+    else if (!tracked.has(p)) errors.push(`it edits ${p}, which is no tracked file by that exact name: a doc edit changes the text of a committed file`)
+  }
+  for (const f of files) if (f.binary) errors.push(`it edits ${f.paths.join(', ')} as a binary file: a doc edit changes text`)
+  const summary = gitApply(root, ['--summary'], patch).split('\n').map((l) => l.trim()).filter(Boolean)
+  if (summary.length) errors.push(`it does more than edit text (git apply --summary: ${summary.join('; ')}): a doc edit creates, deletes, renames, copies and changes the mode of no file`)
+  return { paths, errors }
 }
 
 // Whether a patch applies cleanly in <root>, changing nothing: null when it does, else git's reason.
@@ -1099,29 +1138,73 @@ export function skillEdit(rootArg, { change, message, diff: diffArg = null, trac
 // their files alone with the orchestrator's message, writes the ledger's scripted `doc-edit`
 // record (the sha, the c4 reply the section names, the committed files) and runs the checks
 // again; the CLI runs the suite after it on a stale record. No approval is asked: the edit is doc
-// text or a comment, and review round 1 reads the commit. Refused, writing nothing, when the c4
-// section lists no doc edit, when c4.diff is missing, when the tree already holds a change (the
-// commit would take it too), and when the diff no longer applies.
+// text or a comment, and review round 1 reads the commit. The section, the reply and c4.diff lie
+// in a directory any agent can write, so none is trusted. Refused, writing nothing: when the c4
+// section lists no doc edit or is not the section of the last accepted c4 reply of the session;
+// when a doc-edit record already names that reply; when c4.diff is missing or is not that reply's
+// patches joined; when the guard (docPatchGuard) refuses a path; when the tree already holds a
+// change (the commit would take it too); and when the diff no longer applies. When the commit
+// fails, nothing is committed and the patch is reversed; the error names the state.
 export function docEdit(rootArg, { change, message, tracks = 'tasks.md', env = process.env, now }) {
   const root = resolve(rootArg)
   if (!existsSync(changeDir(root, change))) throw new Error(`no change "${change}" in ${root}/${CHANGES_DIR}`)
   if (typeof message !== 'string' || !CONVENTIONAL.test(message)) throw new Error('the message must be a Conventional Commit: type(scope): description')
   const dir = verifyDir(root, change)
+  const run = attempt(() => JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')))
+  if (!run) throw new Error(`no ${relOutput(change, 'run.json')}; run verify.mjs run first`)
   const section = attempt(() => JSON.parse(readFileSync(join(dir, 'c4.json'), 'utf8')))
   if (!(section?.result?.fix?.length > 0)) throw new Error('the c4 section lists no doc edit to apply')
+  const unbacked = unbackedSection(root, change, 'c4', section, run.started ?? run.at ?? null)
+  if (unbacked) throw new Error(`the c4 section is not backed by the accepted reply: ${unbacked}`)
+  const done = docEditsOf(readRecords(root, change)).find((d) => resolve(root, d.reply) === resolve(root, section.reply))
+  if (done) throw new Error(`the doc edits of ${section.reply} are already committed in ${done.sha.slice(0, 7)}`)
+  const reply = attempt(() => JSON.parse(readFileSync(resolve(root, section.reply), 'utf8')))
+  if (!Array.isArray(reply?.findings)) throw new Error(`the c4 reply ${section.reply} cannot be read; dispatch verify c4 again`)
   const diffFile = join(dir, C4_DIFF)
   if (!existsSync(diffFile)) throw new Error(`no ${relOutput(change, C4_DIFF)}: record the verify c4 reply with dispatch.mjs reply, which writes it`)
+  const diff = readFileSync(diffFile, 'utf8')
+  if (diff === '' || diff !== c4Patches(reply)) throw new Error(`${relOutput(change, C4_DIFF)} is not the joined patches of the c4 reply ${section.reply}; record the reply again with dispatch.mjs reply, which writes it`)
+  let guard
+  try {
+    guard = docPatchGuard(root, change, diff)
+  } catch (error) {
+    throw new Error(`git apply cannot read ${relOutput(change, C4_DIFF)}, and nothing was changed: ${String(error.stderr || error.message).trim()}`)
+  }
+  if (guard.errors.length > 0) throw new Error(`the doc edits are refused, and nothing was changed: ${guard.errors.join('; ')}`)
   const dirty = changedPaths(root)
   if (dirty.length > 0) throw new Error(`the tree already holds changes (${dirty.join(', ')}); commit or remove them before applying the doc edits`)
-  const diff = readFileSync(diffFile, 'utf8')
   const failed = applyCheck(root, diff)
   if (failed) throw new Error(`the doc edits no longer apply, and nothing was changed: ${failed}`)
-  const paths = patchPaths(root, diff)
+  const head = rawGit(root, 'rev-parse', 'HEAD').trim()
   gitApply(root, [], diff)
-  const committed = commitPaths(root, { only: paths, message })
-  const { record } = appendScripted(root, change, 'doc-edit', { sha: committed.commit, reply: section.reply, files: committed.files.join(',') }, { env, ...(now ? { now } : {}) })
-  const run = runChecks(root, { change, tracks, env, ...(now ? { now } : {}) })
-  return { ok: true, commit: committed.commit, files: committed.files, record: record.id, diff: relOutput(change, C4_DIFF), run }
+  let committed
+  try {
+    committed = commitPaths(root, { only: guard.paths, message })
+  } catch (error) {
+    const moved = attempt(() => rawGit(root, 'rev-parse', 'HEAD').trim()) !== head
+    if (moved) throw new Error(`HEAD moved from ${head.slice(0, 7)} during the doc-edit commit, but the commit step failed: ${error.message}; no doc-edit record was written: check the commit before verify runs again`)
+    throw new Error(`the doc edits were not committed, and ${reverseDocEdit(root, diff, guard.paths)}. The commit failed: ${error.message}`)
+  }
+  let record
+  try {
+    record = appendScripted(root, change, 'doc-edit', { sha: committed.commit, reply: section.reply, files: committed.files.join(',') }, { env, ...(now ? { now } : {}) }).record
+  } catch (error) {
+    throw new Error(`the doc edits are committed in ${committed.commit.slice(0, 7)}, but the ledger's doc-edit record was not written: ${error.message}; until it is, out-of-plan names the commit's files`)
+  }
+  const result = runChecks(root, { change, tracks, env, ...(now ? { now } : {}) })
+  return { ok: true, commit: committed.commit, files: committed.files, record: record.id, diff: relOutput(change, C4_DIFF), run: result }
+}
+
+// Takes back a doc edit that nothing committed: unstages its paths and reverses its patch. The
+// state, for the error: the tree as it was, or the files that still hold the edit.
+function reverseDocEdit(root, diff, paths) {
+  try {
+    rawGit(root, '--literal-pathspecs', 'restore', '--staged', '--', ...paths)
+    gitApply(root, ['-R'], diff)
+    return 'the patch was reversed: the tree is as it was'
+  } catch (error) {
+    return `the patch could not be reversed (${String(error.stderr || error.message).trim()}): ${paths.join(', ')} still hold the doc edits; restore them before verify runs again`
+  }
 }
 
 // ---------------------------------------------------------------- the record

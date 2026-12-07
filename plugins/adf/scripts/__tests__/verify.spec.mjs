@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,7 @@ import { addGroup, baseCheckPath } from '../lib/groups.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
 import { appendRecord, appendScripted, buildRecord, readRecords } from '../lib/ledger.mjs'
 import { initRegistry, readRegistry, validateRegistry, writeRegistry } from '../lib/registry.mjs'
-import { assemble, changedTerms, computeVerdict, countsIn, deltaState, pathMatcher, plannedPaths, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from '../lib/verify.mjs'
+import { assemble, changedTerms, computeVerdict, countsIn, deltaState, docEdit, pathMatcher, plannedPaths, renderReport, runChecks, skillCandidates, skillEdit, verifyDir, writeDeveloper } from '../lib/verify.mjs'
 import { create } from '../lib/workspace.mjs'
 import { runCovering, writeCommand } from '../lib/suite.mjs'
 import { attemptsFile, recordReply } from '../lib/attempts.mjs'
@@ -1108,7 +1108,7 @@ test('c4: a doc-drift patch edits only files of its finding, outside adf/ and .c
   const check = (...findings) => c4Check(c4Reply({ findings }), c4Ctx(root))
   assert.deepEqual(check({ ...CONTRADICTION, patch }).errors, ['$.findings[0].patch: only a doc-drift finding carries a patch'])
   assert.deepEqual(check({ ...drift, where: [{ file: 'docs/a.md', line: 1 }, side] }).errors, ["$.findings[0].patch: it edits lib/a.mjs, a file the finding's where does not name"])
-  assert.match(check({ ...drift, where: [{ file: 'adf/changes/other/design.md', line: 3 }, side], patch: other }).errors.join('\n'), /it edits adf\/changes\/other\/design\.md, under adf\/ or \.claude\/skills\//)
+  assert.match(check({ ...drift, where: [{ file: 'adf/changes/other/design.md', line: 3 }, side], patch: other }).errors.join('\n'), /it edits adf\/changes\/other\/design\.md, under adf\/: of adf\/ only the change's design\.md takes a doc edit/)
   assert.deepEqual(check({ ...drift, where: [{ file: changeFile('design.md'), line: 3 }, side], patch: own }).errors, [], "the change's own design.md takes a doc edit")
   assert.deepEqual(check({ ...drift, where: [{ file: './lib/a.mjs', line: 1 }, side] }).errors, [], 'a path is compared relative to <root>')
   assert.match(check({ ...drift, patch: patch.replace('once', 'thrice') }).errors[0], /^\$\.findings\[0\]\.patch: git apply --check refuses it in /)
@@ -1117,6 +1117,37 @@ test('c4: a doc-drift patch edits only files of its finding, outside adf/ and .c
   assert.deepEqual([fixed.verdict, fixed.fix, fixed.warn], ['pass', ['doc-drift at lib/a.mjs:1, adf/changes/add-x/specs/greeting/spec.md:2'], []])
   assert.match(fixed.summary, /^doc edits: doc-drift at lib\/a\.mjs:1/)
   assert.equal(check(DRIFT).result.verdict, 'warn', 'a drift with no patch still warns')
+})
+
+test('c4: a doc patch edits only the text of tracked files by their exact names, never a dot path, and its finding names no absolute where', () => {
+  const { root, patch, drift } = docHost()
+  const config = ['.claude/settings.json', '.github/workflows/x.yml', '.husky/pre-commit', '.claude/skills/greet/SKILL.md', '.editorconfig']
+  commit(root, { ...Object.fromEntries(config.map((f) => [f, 'once\n'])), 'docs/old.md': 'old\n', 'docs/b.bin': '\0\x01' }, 'config')
+  const side = drift.where[1]
+  const errors = (finding) => c4Check(c4Reply({ findings: [finding] }), c4Ctx(root)).errors
+  const on = (file, filePatch) => ({ ...drift, where: [{ file, line: 1 }, side], patch: filePatch })
+  for (const file of config) {
+    assert.deepEqual(errors(on(file, editPatch(root, file, 'twice\n'))), [`$.findings[0].patch: it edits ${file}, whose first segment starts with a dot: a doc edit never touches agent, hook, permission or CI configuration`])
+  }
+  // On a file system that ignores case, git apply --check passes ADF/ and edits adf/.
+  const upper = editPatch(root, 'adf/specs/greeting/spec.md', MAIN.replace('the system greets them', 'the system greets each of them')).replaceAll('adf/specs/', 'ADF/specs/')
+  assert.deepEqual(errors(on('ADF/specs/greeting/spec.md', upper)), ['$.findings[0].patch: it edits ADF/specs/greeting/spec.md, which is no tracked file by that exact name: a doc edit changes the text of a committed file'])
+  const created = 'diff --git a/docs/new.md b/docs/new.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1 @@\n+new\n'
+  assert.deepEqual(errors(on('docs/new.md', created)), [
+    '$.findings[0].patch: it edits docs/new.md, which is no tracked file by that exact name: a doc edit changes the text of a committed file',
+    '$.findings[0].patch: it does more than edit text (git apply --summary: create mode 100644 docs/new.md): a doc edit creates, deletes, renames, copies and changes the mode of no file'
+  ])
+  const deleted = 'diff --git a/docs/old.md b/docs/old.md\ndeleted file mode 100644\n--- a/docs/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n'
+  assert.match(errors(on('docs/old.md', deleted)).join('\n'), /git apply --summary: delete mode 100644 docs\/old\.md/)
+  const mode = 'diff --git a/docs/old.md b/docs/old.md\nold mode 100644\nnew mode 100755\n'
+  assert.match(errors(on('docs/old.md', mode)).join('\n'), /git apply --summary: mode change 100644 => 100755 docs\/old\.md/)
+  write(root, 'docs/b.bin', '\0\x02')
+  const binary = execFileSync('git', ['diff', '--binary', '--', 'docs/b.bin'], { cwd: root, encoding: 'utf8' })
+  git(root, 'checkout', '--', 'docs/b.bin')
+  assert.deepEqual(errors(on('docs/b.bin', binary)), ['$.findings[0].patch: it edits docs/b.bin as a binary file: a doc edit changes text'])
+  assert.match(errors({ ...drift, patch: 'diff --git a/lib/a.mjs b/lib/a.mjs\n' })[0], /^\$\.findings\[0\]\.patch: git apply cannot read it: /)
+  assert.deepEqual(errors({ ...drift, where: [{ file: join(root, 'lib/a.mjs'), line: 1 }, side] }), ['$.findings[0].where[0].file: an absolute path is refused; give it relative to the root, as lib/a.mjs'])
+  assert.deepEqual(errors(on('lib/a.mjs', patch)), [], 'a text edit of a tracked file passes')
 })
 
 test('c4: an accepted reply joins its doc patches into c4.diff, and a reply with none removes it', () => {
@@ -1178,7 +1209,7 @@ test('doc-edit commits the c4 patches alone, records them, keeps the session and
   assert.equal(byId(out.run)['test-record'].verdict, 'fail', 'the edit made the record stale')
   assert.equal(out.run.suite.status, 'pass')
   assert.equal(out.run.ok, true)
-  assert.throws(edit, /the doc edits no longer apply, and nothing was changed/)
+  assert.throws(edit, new RegExp(`the doc edits of \\.superpowers/sdd/${CHANGE}/replies/verify-c4\\.json are already committed in ${out.commit.slice(0, 7)}`))
   assert.equal(docEdits().length, 1)
 
   assert.equal(computeVerdict(root, { change: CHANGE }).line, 'Verdict: PASS')
@@ -1189,6 +1220,70 @@ test('doc-edit commits the c4 patches alone, records them, keeps the session and
   writeDeveloper(root, { change: CHANGE, text: 'The greeting was read aloud.', verdict: 'pass' })
   assert.equal(existsSync(join(verifyDir(root, CHANGE), 'c4.diff')), true)
   assert.throws(edit, /the c4 section lists no doc edit to apply/)
+})
+
+// A host whose c4 reply carries `drift`, recorded after the run and the c8 reply.
+function docJudged() {
+  const docs = docHost()
+  runChecks(docs.root, { change: CHANGE, env: {} })
+  judge(docs.root, CHANGE, 'c8')
+  judge(docs.root, CHANGE, 'c4', c4Reply({ findings: [docs.drift] }))
+  return docs
+}
+
+test('doc-edit refuses, writing nothing, a message, section, reply or c4.diff the accepted c4 reply does not back, and a patch the guard refuses', () => {
+  const { root, drift } = docJudged()
+  const dir = verifyDir(root, CHANGE)
+  const edit = (message = 'docs(adf): say twice') => docEdit(root, { change: CHANGE, message, env: {} })
+  const nothingWritten = () => {
+    assert.equal(git(root, 'status', '--porcelain'), '')
+    assert.equal(readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit').length, 0)
+  }
+  assert.throws(() => edit('say twice'), /the message must be a Conventional Commit/)
+  const diffFile = join(dir, 'c4.diff')
+  const diff = readFileSync(diffFile, 'utf8')
+  rmSync(diffFile)
+  assert.throws(edit, new RegExp(`no \\.superpowers/sdd/${CHANGE}/verify/c4\\.diff: record the verify c4 reply with dispatch\\.mjs reply`))
+  commit(root, { '.claude/settings.json': '{}\n' }, 'settings')
+  const settings = editPatch(root, '.claude/settings.json', '{ "permissions": { "allow": ["Bash"] } }\n')
+  writeFileSync(diffFile, settings)
+  assert.throws(edit, new RegExp(`c4\\.diff is not the joined patches of the c4 reply \\.superpowers/sdd/${CHANGE}/replies/verify-c4\\.json`))
+  writeFileSync(diffFile, diff)
+  const sectionFile = join(dir, 'c4.json')
+  const section = JSON.parse(readFileSync(sectionFile, 'utf8'))
+  writeFileSync(sectionFile, JSON.stringify({ ...section, reply: `.superpowers/sdd/${CHANGE}/replies/other.json` }))
+  assert.throws(edit, /the c4 section is not backed by the accepted reply: it is not the section of the last accepted verify c4 reply/)
+  const { reply, ...noReply } = section
+  writeFileSync(sectionFile, JSON.stringify(noReply))
+  assert.throws(edit, /the c4 section is not backed by the accepted reply: it is not the section of the last accepted verify c4 reply/)
+  writeFileSync(sectionFile, JSON.stringify(section))
+  // A reply and a c4.diff both rewritten on disk: the guard runs again.
+  const replyFile = join(root, reply)
+  const replyText = readFileSync(replyFile, 'utf8')
+  writeFileSync(replyFile, JSON.stringify(c4Reply({ findings: [{ ...drift, where: [{ file: '.claude/settings.json', line: 1 }, drift.where[1]], patch: settings }] })))
+  writeFileSync(diffFile, settings)
+  assert.throws(edit, /the doc edits are refused, and nothing was changed: it edits \.claude\/settings\.json, whose first segment starts with a dot/)
+  writeFileSync(replyFile, replyText)
+  writeFileSync(diffFile, diff)
+  commit(root, { 'lib/a.mjs': '// greets often\nexport const a = 1\n' }, 'often')
+  assert.throws(edit, /the doc edits no longer apply, and nothing was changed/)
+  nothingWritten()
+  commit(root, { 'lib/a.mjs': '// greets once\nexport const a = 1\n' }, 'once again')
+  assert.equal(edit().ok, true)
+})
+
+test('doc-edit takes its patch back when the commit fails, and names that state', () => {
+  const { root } = docJudged()
+  const hook = join(git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks', 'commit-msg')
+  mkdirSync(dirname(hook), { recursive: true })
+  writeFileSync(hook, "#!/bin/sh\necho 'refused by the host'\nexit 1\n")
+  chmodSync(hook, 0o755)
+  const head = git(root, 'rev-parse', 'HEAD')
+  assert.throws(() => docEdit(root, { change: CHANGE, message: 'docs(adf): say twice', env: {} }), /^Error: the doc edits were not committed, and the patch was reversed: the tree is as it was\. The commit failed: git failed to make the commit \(refused by the host\)/)
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head)
+  assert.equal(git(root, 'status', '--porcelain'), '')
+  assert.equal(readFileSync(join(root, 'lib/a.mjs'), 'utf8'), '// greets once\nexport const a = 1\n')
+  assert.equal(readRecords(root, CHANGE).filter((r) => r.kind === 'doc-edit').length, 0)
 })
 
 test('a verify reply goes through dispatch.mjs reply: one retry, then stop; a new session starts the count again', () => {

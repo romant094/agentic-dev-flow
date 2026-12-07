@@ -26,9 +26,11 @@ The reply carries each issue as a finding of its kind, with a file and a line fo
 names. A `doc-drift` finding carries `patch` only when you can write the fix of its stale side: a
 unified diff that `git apply` accepts in `<root>`, with `diff --git a/<path> b/<path>` headers
 whose paths are relative to `<root>`, each a file the finding's `where` names the same way; context
-lines copied exactly; nothing after the last hunk; the edits of one file in one patch. No patch
-edits a file under `adf/` or `.claude/skills/`, except the change's own `design.md`. A drift you
-cannot fix that way carries none.
+lines copied exactly; nothing after the last hunk; the edits of one file in one patch. A patch
+changes only the text of committed files: it creates, deletes, renames and changes the mode of no
+file. No patch edits a path whose first segment starts with a dot (`.claude/`, `.github/`, a root
+dotfile), or a file under `adf/` except the change's own `design.md`. A drift you cannot fix that
+way carries none.
 
 `proseEdits` answers each entry of the Prose edits field once, with the reason the change gives, or
 null when it gives none. `removalAccounting` answers each entry of the Removed or renamed field

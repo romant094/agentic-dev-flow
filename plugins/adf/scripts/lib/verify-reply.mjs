@@ -13,8 +13,9 @@
 //               can cover its path: a committed file of the prompt's Files in scope (c4Scope), by
 //               its path relative to <root>, and a line of it. A path something exercised cites
 //               none. A `doc-drift` finding may carry `patch`, the fix of its stale side: it edits
-//               only files its `where` names (each path relative to <root>), none under adf/ or
-//               .claude/skills/ but the change's own design.md, and passes `git apply --check` in
+//               only the text of files its `where` names (each path relative to <root>), each a
+//               tracked file by its exact name, no dot path, none under adf/ but the change's own
+//               design.md (lib/verify.mjs docPatchGuard), and passes `git apply --check` in
 //               <root>, alone and joined with the others; no other kind carries a patch.
 //               fail: a finding of a FAIL_KIND, an edit at or below `## Requirements`, a removal
 //               with no Code Disposition, one the code contradicts, one whose old path is still
@@ -46,9 +47,9 @@ import { changeDir } from './changes.mjs'
 import { DispatchError, parseName, VERIFY_CHECKS } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { sweepInputs } from './sweep.mjs'
-import { applyCheck, C4_DIFF, C8_CANDIDATES, C8_DIFF, patchPaths, resolveBase, SKILLS_DIR, verifyDir } from './verify.mjs'
+import { applyCheck, C4_DIFF, c4Patches, C8_CANDIDATES, C8_DIFF, docPatchGuard, patchPaths, patchText, resolveBase, SKILLS_DIR, verifyDir } from './verify.mjs'
 import { gitIn } from './workspace.mjs'
-import { changePath, ROOT, SPECS_DIR } from './layout.mjs'
+import { SPECS_DIR } from './layout.mjs'
 
 export const SCHEMA_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'schema')
 export const TITLES = { c4: 'Design and specs coherence', c8: 'Stale skills' }
@@ -203,30 +204,30 @@ function untestableErrors(exercised, { root, scope = [] }) {
   return errors
 }
 
-// A patch as git apply takes it: a final newline added when missing.
-const patchText = (patch) => (patch.endsWith('\n') ? patch : `${patch}\n`)
-
-// The errors of one finding's patch, `path` its place in the reply. Only a doc-drift carries one.
-// Each path it edits is compared in its normal form relative to <root>, as the finding's `where`
-// files are (`./lib/a.mjs` is `lib/a.mjs`), and must be one of them. The specs are archive's, the
-// records under adf/ the scripts', the skills c8's: of those only the change's own design.md takes
-// a doc edit. The patch must apply in <root> as it stands.
-function patchErrors(finding, path, { root, change }) {
+// The errors of one finding's patch, `at` the finding's place in the reply. Only a doc-drift
+// carries one. The record renders the finding's `where`, so each file of it is given relative to
+// <root>: an absolute one would put a host path in the record. Each path the patch edits is
+// compared in its normal form relative to <root>, as the `where` files are (`./lib/a.mjs` is
+// `lib/a.mjs`), and must be one of them. The guard verify.mjs doc-edit runs again
+// (lib/verify.mjs docPatchGuard) refuses what a doc edit never touches: a dot path, a file under
+// adf/ but the change's own design.md, a file not tracked by that exact name, a binary file, and a
+// creation, deletion, rename, copy or mode change. The patch must apply in <root> as it stands.
+function patchErrors(finding, at, { root, change }) {
+  const path = `${at}.patch`
   if (finding.kind !== 'doc-drift') return [`${path}: only a doc-drift finding carries a patch`]
+  const absolute = finding.where.flatMap((w, j) => (isAbsolute(w.file) ? [`${at}.where[${j}].file: an absolute path is refused; give it relative to the root, as ${rel(root, w.file)}`] : []))
+  if (absolute.length) return absolute
   const patch = patchText(finding.patch)
-  let paths
+  let guard
   try {
-    paths = patchPaths(root, patch).map((p) => rel(root, resolve(root, p)))
+    guard = docPatchGuard(root, change, patch)
   } catch (error) {
     return [`${path}: git apply cannot read it: ${String(error.stderr || error.message).trim()}`]
   }
   const named = finding.where.map((w) => rel(root, resolve(root, w.file)))
-  const design = changePath(change, 'design.md')
   const errors = [
-    ...paths.filter((p) => !named.includes(p)).map((p) => `${path}: it edits ${p}, a file the finding's where does not name`),
-    ...paths
-      .filter((p) => (p.startsWith(`${ROOT}/`) || p.startsWith(SKILLS_DIR)) && p !== design)
-      .map((p) => `${path}: it edits ${p}, under ${ROOT}/ or ${SKILLS_DIR}; of those only the change's design.md takes a doc edit`)
+    ...guard.paths.filter((p) => !named.includes(p)).map((p) => `${path}: it edits ${p}, a file the finding's where does not name`),
+    ...guard.errors.map((e) => `${path}: ${e}`)
   ]
   if (errors.length) return errors
   const failed = applyCheck(root, patch)
@@ -255,7 +256,7 @@ const c4 = {
     reply.findings.forEach((f, i) => {
       if (f.kind === 'doc-drift' && f.where.length < 2) errors.push(`$.findings[${i}].where: a doc-drift names both sides, a file and a line on each`)
       if (f.patch === undefined) return
-      const refused = patchErrors(f, `$.findings[${i}].patch`, ctx)
+      const refused = patchErrors(f, `$.findings[${i}]`, ctx)
       errors.push(...refused)
       if (refused.length === 0) patches.push(patchText(f.patch))
     })
@@ -420,13 +421,13 @@ export function recordVerifyReply(rootArg, change, { name, file, resume = true, 
   const result = checked.valid ? checked.result : undefined
   const dir = verifyDir(root, change)
   const diff = join(dir, check === 'c8' ? C8_DIFF : C4_DIFF)
-  const patched = !checked.valid ? [] : check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED') : checked.reply.findings.filter((f) => f.patch !== undefined)
-  const patches = patched.map((item) => patchText(item.patch))
-  if (checked.valid) result.diff = patches.length ? rel(root, diff) : null
+  // c4Patches gives the text verify.mjs doc-edit compares c4.diff with.
+  const joined = !checked.valid ? '' : check === 'c8' ? checked.reply.candidates.filter((c) => c.class === 'CONFIRMED').map((c) => patchText(c.patch)).join('') : c4Patches(checked.reply)
+  if (checked.valid) result.diff = joined ? rel(root, diff) : null
   const recorded = recordReply(root, change, { name, file: path, errors: checked.errors, result, prose: checked.prose, resume, since, now })
   if (!checked.valid) return recorded
   mkdirSync(dir, { recursive: true })
-  if (patches.length) writeFileSync(diff, patches.join(''))
+  if (joined) writeFileSync(diff, joined)
   else rmSync(diff, { force: true })
   const section = { id: check, title: TITLES[check], verdict: result.verdict, summary: result.summary, output: rel(root, path), reply: rel(root, path), result }
   const sectionFile = join(dir, `${check}.json`)

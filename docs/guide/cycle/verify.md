@@ -73,7 +73,7 @@ A script computes the verdict: `PASS`, `PASS WITH WARNINGS` or `FAIL`. A failing
 | `adf/changes/<name>/verify.md` | The record. Its last line is the verdict. |
 | `.superpowers/sdd/<name>/verify/` | The raw output and the sections of each check. |
 | `.claude/skills/` | An approved skill edit, in a commit of its own. The checks run again, and the suite when the edit made the test record stale. |
-| The files of a doc edit | A doc edit of `verify c4`, in a commit of its own. |
+| The files of a doc edit | A doc edit of `verify c4`, in a commit of its own. It changes only the text of tracked files: never a path that starts with a dot, such as `.claude/` or `.github/`, and under `adf/` only the change's `design.md`. When the commit fails, the command takes the edit back. |
 
 The commit of the record holds `verify.md` and nothing else. Its message is `docs(adf): verify <name>`. The command pushes nothing and removes no worktree.
 

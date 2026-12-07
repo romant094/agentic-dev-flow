@@ -44,9 +44,13 @@
 //   verify.mjs doc-edit --change <name> --message "<type(scope): description>" [--root <dir>]
 //       apply verify/c4.diff, the doc-drift patches of the accepted verify c4 reply, all or none,
 //       with `git apply`; commit their files alone; write the ledger's doc-edit record (the sha, the
-//       c4 reply, the files). Refused, writing nothing, when the c4 section lists no doc edit (or
-//       c4.diff is missing), when the tree already holds a change, and when the diff no longer
-//       applies. Then run again, and on a stale test record the suite, as run --suite does. The
+//       c4 reply, the files). Refused, writing nothing, when the c4 section lists no doc edit or
+//       is not the section of the last accepted verify c4 reply, when a doc-edit record already
+//       names that reply, when c4.diff is missing or is not that reply's patches joined, when the
+//       guard refuses a path (a dot path, adf/ but the change's design.md, a file not tracked by
+//       that exact name, more than a text edit), when the tree already holds a change, and when
+//       the diff no longer applies; a failed commit reverses the patch, and the error names the
+//       state. Then run again, and on a stale test record the suite, as run --suite does. The
 //       commit keeps the verify session, and out-of-plan exempts its files. No approval is asked
 //   verify.mjs skill-candidates --change <name> [--root <dir>]
 //       the lines of each host .claude/skills/*/SKILL.md and README.md that name a path,
