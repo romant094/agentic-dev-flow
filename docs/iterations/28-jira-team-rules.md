@@ -250,6 +250,8 @@ A new skill `/adf-jira:versions` and script `versions.mjs`:
 - Apply reads the version before an update and skips the row as drifted when its name or
   `released` differs from `expect`. A create whose name exists now is done with a note.
 - The gate is `apply-plan.mjs`: render, `--confirm`, allowlist, digest, profile age.
+- The skill reads `conventions.md` only for rules it records about versions (names, dates).
+  It does not read `local.md`. Agreed by the developer (2026-12-07).
 
 ## Approaches (the designer's calls)
 
