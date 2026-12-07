@@ -88,7 +88,8 @@ export function addGroup(changeRoot, { change, group }, { core } = {}) {
 // `chore(adf): group <n> of <change> has no commits`, made without a hook, and the merge takes
 // it as second parent. A rerun of group-merge heals a one-parent merge an earlier version made:
 // its tip is then behind HEAD, and the merge made is a two-parent one. The result says
-// `empty: true`, and the empty range needs no merge review. A branch that moved and is in the
+// `empty: true` (the group contributed nothing, see contributedNothing), and the empty range needs no
+// merge review. A branch that moved and is in the
 // change branch without a merge commit (a fast-forward by hand) is still refused.
 export function mergeGroup(changeRoot, { change, group }) {
   const { git, branch, groupBranch } = names(changeRoot, change, group)
@@ -117,7 +118,8 @@ export function mergeGroup(changeRoot, { change, group }) {
     return { merged: false, into: branch, branch: groupBranch, conflicts }
   }
   const mergeCommit = git('rev-parse', 'HEAD')
-  return { merged: true, already: false, into: branch, branch: groupBranch, commit: mergeCommit, mergeCommit, firstParent: git('rev-parse', 'HEAD^1'), conflicts: [], prepare: prepareMerged(changeRoot) }
+  const firstParent = git('rev-parse', 'HEAD^1')
+  return { merged: true, already: false, into: branch, branch: groupBranch, commit: mergeCommit, mergeCommit, firstParent, conflicts: [], ...(contributedNothing(git, firstParent, tip) ? { empty: true } : {}), prepare: prepareMerged(changeRoot) }
 }
 
 // The merge brought the group's inputs into the change worktree: the recipe's steps whose inputs
@@ -135,15 +137,23 @@ function markEmpty(git, groupBranch, group, change, tip) {
   return made
 }
 
+// The group contributed nothing: the tip's tree is the tree of its merge base with the first
+// parent. A conflict resolved by dropping every file of the group is not empty: the tip differs.
+function contributedNothing(git, firstParent, tip) {
+  const base = attempt(git, 'merge-base', firstParent, tip)
+  const baseTree = base && attempt(git, 'rev-parse', `${base}^{tree}`)
+  const tipTree = attempt(git, 'rev-parse', `${tip}^{tree}`)
+  return Boolean(baseTree && tipTree && baseTree === tipTree)
+}
+
 // The merge commit on the change branch whose second parent is the group branch's tip; `empty`
-// when the merge changed no file (its tree is its first parent's tree).
+// when the group contributed nothing.
 function mergeOf(git, tip) {
   const rows = (attempt(git, 'log', '--merges', '--format=%H %P', 'HEAD') ?? '').split('\n').filter(Boolean)
   for (const row of rows) {
     const [mergeCommit, firstParent, ...others] = row.split(' ')
     if (!others.includes(tip)) continue
-    const empty = attempt(git, 'rev-parse', `${mergeCommit}^{tree}`) === attempt(git, 'rev-parse', `${firstParent}^{tree}`)
-    return { mergeCommit, firstParent, ...(empty ? { empty: true } : {}) }
+    return { mergeCommit, firstParent, ...(contributedNothing(git, firstParent, tip) ? { empty: true } : {}) }
   }
   return null
 }

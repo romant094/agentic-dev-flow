@@ -155,6 +155,32 @@ test('a conflicting merge lists the files and stays in progress for the resolver
   assert.equal(existsSync(join(change, '.git')) && git(change, 'rev-parse', '-q', '--verify', 'MERGE_HEAD') !== '', true)
 })
 
+test('a conflict resolved by dropping all of the group is not empty, on the merge and on a rerun', () => {
+  const { change } = host()
+  const one = addGroup(change, { change: 'add-x', group: 1 })
+  const two = addGroup(change, { change: 'add-x', group: 2 })
+  commitIn(one.root, 'a.txt', 'one\n')
+  commitIn(two.root, 'a.txt', 'two\n')
+  mergeGroup(change, { change: 'add-x', group: 1 })
+  assert.equal(mergeGroup(change, { change: 'add-x', group: 2 }).merged, false)
+  git(change, 'checkout', '--ours', 'a.txt')
+  git(change, 'add', 'a.txt')
+  git(change, 'commit', '-q', '--no-edit')
+  assert.equal(git(change, 'rev-parse', 'HEAD^{tree}'), git(change, 'rev-parse', 'HEAD^1^{tree}'))
+  const again = mergeGroup(change, { change: 'add-x', group: 2 })
+  assert.deepEqual([again.merged, again.already, again.empty], [true, true, undefined])
+})
+
+test('a rerun after the empty commit was made but not merged reports the merge as empty', () => {
+  const { change } = host()
+  addGroup(change, { change: 'add-x', group: 1 })
+  const tip = git(change, 'rev-parse', 'HEAD')
+  const e = git(change, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'chore(adf): group 1 of add-x has no commits')
+  git(change, 'update-ref', 'refs/heads/feat/add-x--group-1', e, tip)
+  const merged = mergeGroup(change, { change: 'add-x', group: 1 })
+  assert.deepEqual([merged.merged, merged.already, merged.empty], [true, false, true])
+})
+
 test('the guard passes a dispatch that wrote only in its target, and names any other checkout it touched', () => {
   const { root, change } = host()
   const group = addGroup(change, { change: 'add-x', group: 1 })
