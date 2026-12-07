@@ -279,3 +279,87 @@ The designer's calls; the developer was not available.
    the `## Result` section of this record.
 
 Every step ends with `npm test` green.
+
+## Result
+
+Built on the branch `fix/31-verify-signal`. Nothing is released.
+
+### What each defect became
+
+- **#73, part 1, `deltas`.** `needs sync` passes, and its summary still names the capabilities.
+  A verify warning opens no work: it is for the developer to read. Commit `1020f89`.
+- **#73, part 2, the test count.** A reply's count comes from its last covering run that printed
+  a count line (`lastCounted`). A run with no count line after it adds no concern and no warning;
+  a reply none of whose runs printed one gets both. A done reply whose last counted run failed, or
+  ran no test, is refused. Commits `2ac4d4b`, and `2666b1c` for the tests with two counted runs.
+- **#30, a path nothing exercised.** `verify c4` fails it, unless the reply cites a committed
+  line of the change's files that records why no test can cover it; then it warns. The plan
+  instruction asks a step checked by reading to state that reason on its line. Commits `d3636d5`,
+  `39ae3a8`.
+- **#50 and #73, part 3, the doc drift.** A `doc-drift` whose stale side the c4 agent can fix
+  carries a patch. The script checks it and joins the patches into `c4.diff`; `verify.mjs
+  doc-edit` applies and commits them before the record, with no approval, and the verdict waits
+  for it or for the developer's decline. `adf-english-check` 0.9.0 checks the files and the lines
+  of `c4.diff`. The final fix wave hardened the command: it trusts no file on disk, the guard
+  takes only text edits of tracked files, a failed commit reverses the patch, and the record names
+  the doc edits of the session. Commits `f2e13a6`, `98f75dd`, `fbe1c37`, `38623c7`, `2666b1c`.
+- **The skill edit, found while checking.** `verify.mjs skill-edit` runs the suite on a stale
+  record, as `doc-edit` does. Commit `4647026`.
+
+### Checks run
+
+`npm test` runs the unit tests, `check-lessons`, `check-release` and `check-guide`. All pass, with
+the 5 expected skips, after each step and after the final fix wave. The diff against `main` holds no
+host path and no usage project name.
+
+### Decided during the build
+
+The plan's rulings that changed or settled the design's text:
+
+- Ruling 2: the verify spec tests the third count case as the record comparison, since a failed
+  counted run refuses the reply before verify reads it.
+- Ruling 3: one concern text, `NO_COUNT_LINE` in `lib/suite.mjs`, for the reply, verify and the
+  parity tool.
+- Ruling 4: a failed counted run before the last run refuses with its file; a total of 0 refuses;
+  `result.tests.result` reads the last run, `result.tests.counts` the counted run.
+- Ruling 5: the Files in scope have one source, `c4Scope`, for the prompt and the checker.
+- Ruling 6: every path is compared relative to `<root>`, so `./lib/a.mjs` is `lib/a.mjs`.
+- Ruling 7: the record's texts carry no literal backticks.
+- Ruling 8: the c4 summary names the doc edits after `warns:`, since a pass would hide them.
+- Ruling 9: the doc edit answers the c4 section's `reply` file; the record joins its files with `,`.
+- Ruling 10: a decline counts when it is the latest ruling on `doc-edit` and not older than the last
+  accepted c4 reply; then c4 reads `warn`.
+- Ruling 11: the refusal names `docEditCommand` and `declineCommand`.
+- Ruling 12: `onlyOutsideReview` takes the doc-edit shas as `keep`, so a doc-edit commit keeps the
+  session.
+- Ruling 13: the suite after an edit runs in the CLI (`afterEdit`), not in the lib.
+- Ruling 15: the apply instruction no longer sends a `PASS WITH WARNINGS` to the review's fix loop.
+- Ruling 16: the template gets the label `**Doc edits:**`, not a heading.
+- Ruling 17: the parity class `needs-sync-warn` becomes `needs-sync-pass`.
+
+Rulings 1, 14 and 18 changed nothing in the design: no drift at HEAD, the order of the tasks, and
+the guide's `sources:`.
+
+Rulings made during the build:
+
+- R1 (Task 3): an `untestable` citation of a change file with uncommitted changes is refused, and
+  so is an absolute `where.file`. The remedy commits the reason, runs `verify.mjs run` and
+  dispatches `verify c4` again.
+- The final review: a doc patch edits no path whose first segment starts with a dot (`.claude/`,
+  `.github/`, `.husky/`, a root dotfile). A doc edit never touches agent, hook, permission or CI
+  configuration. The `adf/` rule stays: only the change's own `design.md`.
+- The final review: each path of a doc patch is a tracked file by its exact name (`git ls-files`,
+  case by case), and the patch makes no creation, deletion, rename, copy, mode change or binary
+  edit. A patched finding gives no absolute `where`. `doc-edit` checks the section against the last
+  accepted c4 reply, refuses a reply a `doc-edit` record names, and requires `c4.diff` to equal the
+  reply's patches joined; the guard runs again before the write.
+
+Deferred:
+
+- Long lines after inserted sentences: `verify.md:44,48` and `apply.md:578`.
+- The `+++` target regex appears twice in `english.mjs`.
+- The `implRun` stamp of `verify.spec.mjs` takes its seconds from the run index alone: a tenth run
+  gives no valid time.
+- No test covers the suite run of `skill-edit --diff-file`.
+- `docEditsOf` splits `files` on `,`, so a path with a comma breaks.
+- `skill-edit` without `--diff-file` applies `c8.diff`, which the English check does not scan.
