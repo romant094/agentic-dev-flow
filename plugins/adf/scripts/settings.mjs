@@ -15,19 +15,26 @@
 //       of the file before anything is written; the file is created when absent:
 //       { file, key, value }. --commit then commits the file alone through lib/commit.mjs with
 //       the message setMessage(<key>): { ..., commit }
+//   settings.mjs models [--set '<map>'] [--root <dir>]
+//       the level models of the runtime that runs the script: { file, runtime, models, recorded },
+//       `recorded` true when levelModels has a member for that runtime. --set records the map,
+//       JSON such as '{"mechanical":"<model>"}' or '{}' for the runtime's choice, and keeps the
+//       other runtime's map
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { commitPaths } from './lib/commit.mjs'
 import { isMain } from './lib/main.mjs'
-import { getSetting, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsSchema } from './lib/settings.mjs'
+import { detectRuntime } from './lib/runtime.mjs'
+import { getSetting, KEYS, readSettings, recordLevelModels, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsSchema } from './lib/settings.mjs'
 
-export const USAGE = 'usage: settings.mjs show [--root <dir>] | settings.mjs get --key <key> [--root <dir>] | settings.mjs set --key <key> --value <json> [--root <dir>] [--commit]'
+export const USAGE = 'usage: settings.mjs show [--root <dir>] | settings.mjs get --key <key> [--root <dir>] | settings.mjs set --key <key> --value <json> [--root <dir>] [--commit] | settings.mjs models [--set <map>] [--root <dir>]'
 export { setMessage }
 
 export class UsageError extends Error {}
 
-const VALUED = ['--root', '--key', '--value']
+const VALUED = ['--root', '--key', '--value', '--set']
 const FLAGS = ['--commit']
-const ALLOWED = { show: [], get: ['key'], set: ['key', 'value', 'commit'] }
+const ALLOWED = { show: [], get: ['key'], set: ['key', 'value', 'commit'], models: ['set'] }
 
 function parse(argv) {
   const values = {}
@@ -58,7 +65,7 @@ const keyOf = (values) => {
   return values.key
 }
 
-export function run(argv, { cwd = process.cwd() } = {}) {
+export function run(argv, { cwd = process.cwd(), env = process.env, runtime = detectRuntime({ env, scriptPath: fileURLToPath(import.meta.url) }) } = {}) {
   const { values, rest } = parse(argv)
   const [sub, ...extra] = rest
   if (extra.length > 0 || !Object.hasOwn(ALLOWED, sub)) throw new UsageError(USAGE)
@@ -74,6 +81,19 @@ export function run(argv, { cwd = process.cwd() } = {}) {
     case 'get': {
       const key = keyOf(values)
       return { file, key, value: getSetting(root, key), description: settingsSchema().properties[key].description }
+    }
+    case 'models': {
+      if (values.set !== undefined) {
+        let map
+        try {
+          map = JSON.parse(values.set)
+        } catch {
+          throw new UsageError(`--set must be JSON, such as '{"mechanical":"<model>"}' or '{}'; got ${values.set}`)
+        }
+        recordLevelModels(root, runtime, map)
+      }
+      const own = readSettings(root).levelModels[runtime]
+      return { file, runtime, models: own ?? {}, recorded: own !== undefined }
     }
     case 'set': {
       const key = keyOf(values)

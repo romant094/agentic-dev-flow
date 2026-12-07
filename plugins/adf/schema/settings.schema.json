@@ -63,6 +63,27 @@
       "description": "Optional. The one command that formats files in the project's own style, with {files} where the paths go, for example `npx biome format --write {files}`. Before each commit the flow's scripts make, they run it from the project root on the paths that commit takes, each path quoted, then stage and commit them. A command that exits non-zero refuses the commit with its output. Null commits the files as the flow wrote them. /adf:init proposes a command and records the one the developer confirms.",
       "type": ["string", "null"],
       "minLength": 1
+    },
+    "levelModels": {
+      "description": "The model each capability level runs on, for each runtime. A member per runtime, `claude-code` or `codex`, maps a level (`mechanical`, `integration`, `architecture`) to a model, for example {\"codex\": {\"mechanical\": \"<model>\"}}; a runtime or a level with no entry runs on the runtime's choice. The dispatch scripts print the level's model next to its agent, and the orchestrator passes it to the runtime's dispatch tool: in Claude Code the Agent tool's `model`, which takes a model alias, not a full model id or `inherit`; in Codex `spawn_agent`'s `model`. /adf:init asks for the map of its runtime and records it with settings.mjs models.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claude-code": { "$ref": "#/$defs/levelMap" },
+        "codex": { "$ref": "#/$defs/levelMap" }
+      }
     }
+  },
+  "$defs": {
+    "levelMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mechanical": { "$ref": "#/$defs/model" },
+        "integration": { "$ref": "#/$defs/model" },
+        "architecture": { "$ref": "#/$defs/model" }
+      }
+    },
+    "model": { "type": "string", "minLength": 1, "pattern": "^\\S+$" }
   }
 }

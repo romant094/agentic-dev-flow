@@ -73,6 +73,7 @@ In a project that archived changes before the flow, `/adf:init` writes a window 
 | `worktreeCopies` | list of paths | The untracked files that each worktree copies from the main checkout. |
 | `worktreePreparation` | list of `{ command, inputs }` | The commands that rebuild what git ignores in a new worktree, with the input paths that make them run again. |
 | `formatCommand` | command or null | The command that formats files, with `{files}`. It runs before each commit of the flow. |
+| `levelModels` | map | The model of each capability level, for each runtime. A level with no entry runs on the runtime's choice. |
 
 The plan and verify agents read the settings with the planning guide.
 
@@ -82,9 +83,10 @@ Nobody edits the file by hand. `settings.mjs` reads and records each value, and 
 node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" show
 node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" get --key formatCommand
 node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key formatCommand --value '"npx biome format --write {files}"' [--commit]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" models [--set '<map>']
 ```
 
-`get` also gives the instructions of the key from the schema. `set` takes the value as JSON. With `--commit`, it commits the settings alone.
+`get` also gives the instructions of the key from the schema. `set` takes the value as JSON. With `--commit`, it commits the settings alone. `models` reads and records the map of the runtime that runs it, and keeps the map of the other runtime.
 
 ## What `/adf:update` does with them
 

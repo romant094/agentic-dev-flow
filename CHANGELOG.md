@@ -10,6 +10,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Added
 
+- `levelModels` in `adf/settings.json`: the model of each capability level, for each runtime. `settings.mjs models` reads and records the map of the runtime that runs it, and `/adf:init` asks for it. A level with no entry runs on the runtime's choice, as before.
 - `adf-jira` 0.7.0: the profile records the issue link types and, per issue type, the create-screen fields and the allowed priorities. `/adf-jira:setup` asks for the debt epic, the priority rule at creation and its justification line, the assignee of a new issue, the link type names and the consolidation resolution, and records them in `conventions.md`.
 - `adf-jira` 0.7.0: a default link table, `references/links.md`, for `task`, `epic`, `bulk`, `comment` and `sync-debt`. A relation is always a Jira link, never a key in a comment.
 - `adf-jira` 0.7.0: `/adf-jira:versions` creates, renames, dates and releases project versions, the unresolved issues moved, behind the two-phase plan gate.

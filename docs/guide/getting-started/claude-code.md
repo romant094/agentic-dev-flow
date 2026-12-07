@@ -78,7 +78,8 @@ Restart Claude Code in the project. The skills load at the restart.
 - the untracked files that every worktree copies from the main checkout, for example the env file;
 - the format command that every commit of the flow runs;
 - the command that runs the tests of the changed files, which a quick task uses;
-- whether archive keeps a metrics record of each change (yes by default). See [Metrics](../concepts/metrics.md).
+- whether archive keeps a metrics record of each change (yes by default). See [Metrics](../concepts/metrics.md);
+- which model each capability level runs on in this runtime, or the runtime's choice. See [Capability levels](../concepts/capability-levels.md).
 
 `/adf:init` writes these files:
 

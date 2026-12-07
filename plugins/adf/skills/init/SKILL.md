@@ -120,7 +120,7 @@ missing and changes nothing that exists.
    empty, change nothing for the copies.
 
    If `trustHooks` is true, tell the developer: "Open /hooks once and trust the ADF hooks; Codex
-   does not run a hook it has not trusted." Show it again in step 11.
+   does not run a hook it has not trusted." Show it again in step 12.
 
 7. Read the format command and its instructions:
 
@@ -188,7 +188,26 @@ missing and changes nothing that exists.
 
     If `recorded` is true, change nothing.
 
-11. Show the `report` of step 1 as it is, with the `report` of step 2 when it ran in place of its
+11. Read the level models of this runtime:
+
+    ```bash
+    node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" models
+    ```
+
+    If `recorded` is false, ask the developer, in one question, which model each capability
+    level (`mechanical`, `integration`, `architecture`) runs on in this runtime, or none for the
+    runtime's choice. Say in one sentence: a cheaper model at `mechanical` saves tokens, while
+    every implementation diff is still reviewed at `integration` or above. In Claude Code, a
+    model is an alias that the Agent tool takes. Record the answer:
+
+    ```bash
+    node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" models --set '<map>'
+    ```
+
+    The map is `'{}'` for the runtime's choice on every level. If `recorded` is true, change
+    nothing.
+
+12. Show the `report` of step 1 as it is, with the `report` of step 2 when it ran in place of its
    branch policy line, one line `Debt store: <root>`, with `(root index created)` when step 4
    created it, and, when step 4 set the root, `Debt check: ok` or the count and every
    `file:line message` of its `errors`. On debt errors, tell the developer the flow refuses to
@@ -199,7 +218,8 @@ missing and changes nothing that exists.
    `Worktree copies: none`, and one line `Format command: <command>` or
    `Format command: none`, and one line `Affected tests command: <command>` or
    `Affected tests command: none`, and one line `Metrics record: on` or `Metrics record: off`
-   from the `enabled` of step 10. Then the `report` of step 9 as it is. When `trustHooks` was true in step 6, the
+   from the `enabled` of step 10, and one line `Level models: <map>` or
+   `Level models: the runtime's choice` (an empty `models`) from step 11. Then the `report` of step 9 as it is. When `trustHooks` was true in step 6, the
    hook-trust message of step 6. The report includes the
    tracker's check and its notes when a plugin
    provides the tracker; act on a note, for example
@@ -208,7 +228,7 @@ missing and changes nothing that exists.
 
 Do not commit: the developer commits the registry, `.claude/settings.json`, `.gitignore`, the
 flow's settings `adf/settings.json` with its whole-suite command, worktree copies, worktree
-preparation, format command and affected tests command, the planning guide `adf/guide.md`,
+preparation, format command, affected tests command and level models, the planning guide `adf/guide.md`,
 the review prompt, the window seed and the debt tree's root index.
 
 End with this note to the developer: commit the setup and merge it into the integration branch

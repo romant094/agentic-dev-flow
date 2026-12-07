@@ -7,6 +7,7 @@
 //                 is not JSON or fails the schema throws, naming the file and each error
 //   getSetting    one key's value
 //   setSetting    writes one key, checked first; the other keys stay as they are
+//   recordLevelModels  sets levelModels for one runtime and keeps the other runtime's map
 //   renderSettings  the text the plan and verify agents read: each key, its value and the first
 //                 sentence of its description
 //
@@ -35,7 +36,8 @@ export const DEFAULTS = Object.freeze({
   testFirstShares: null,
   worktreeCopies: [],
   worktreePreparation: [],
-  formatCommand: null
+  formatCommand: null,
+  levelModels: {}
 })
 export const KEYS = Object.keys(DEFAULTS)
 // What /adf:init writes into a new project: every key, the test-first proof on with no share.
@@ -59,6 +61,9 @@ export function settingsErrors(value) {
   for (const [i, step] of (value.worktreePreparation ?? []).entries()) {
     if (/[\r\n]/.test(step.command)) errors.push(`$.worktreePreparation[${i}].command: must be one line`)
     for (const path of step.inputs) if (!inside(path)) errors.push(`$.worktreePreparation[${i}].inputs: "${path}" is not a path inside the project`)
+  }
+  for (const [level, model] of Object.entries(value.levelModels?.['claude-code'] ?? {})) {
+    if (model === 'inherit') errors.push(`$.levelModels.claude-code.${level}: Claude Code's Agent tool takes a model alias, not inherit; leave the level out for the runtime's choice`)
   }
   return errors
 }
@@ -110,6 +115,9 @@ export function setSetting(root, key, value) {
   return { ...result, key, value: result.settings[key] }
 }
 
+// Records one runtime's level map; the other runtime's map stays.
+export const recordLevelModels = (root, runtime, map) => setSetting(root, 'levelModels', { ...readSettings(root).levelModels, [runtime]: map })
+
 const firstSentence = (text) => /^.*?\.(?=\s|$)/.exec(text)?.[0] ?? text
 
 // The settings as the plan and verify agents read them, with the file they come from.
@@ -118,7 +126,8 @@ export function renderSettings(settings) {
   const lines = [`# Project settings (${SETTINGS_FILE})`, '']
   for (const key of KEYS) {
     const value = settings[key]
-    const shown = value === null || (Array.isArray(value) && value.length === 0) ? (value === null ? 'not set' : 'none') : JSON.stringify(value)
+    const empty = Array.isArray(value) ? value.length === 0 : value !== null && typeof value === 'object' && Object.keys(value).length === 0
+    const shown = value === null || empty ? (value === null ? 'not set' : 'none') : JSON.stringify(value)
     lines.push(`- \`${key}\`: ${shown}. ${firstSentence(properties[key].description)}`)
   }
   return `${lines.join('\n')}\n`
