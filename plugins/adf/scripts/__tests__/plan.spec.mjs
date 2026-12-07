@@ -11,6 +11,7 @@ import {
   addDuringApply,
   addRoundTask,
   computeGraph,
+  defectClassOf,
   dispatchTasks,
   frozenGroups,
   graphFindings,
@@ -548,6 +549,9 @@ const FIX_BODY = [
   '',
   '**Behaviour and acceptance:** the failing check passes.',
   '',
+  '**Defect class:** the tree check reads a stale path.',
+  '- `src/t1.ts:3`',
+  '',
   '- [ ] **Step 1: RED** — a test',
   '- [ ] **Step 2: GREEN** — the code',
   '- [ ] **Step 3: Commit** — `fix: x`'
@@ -584,12 +588,28 @@ test('addRoundTask appends the item, the task and the graph row; a second task j
   assert.equal(parseGraph(first.planText).groups.at(-1).line, parseGraph(plan()).groups.at(-1).line + 1)
   assert.ok(first.planText.includes('| C | 4 | `src/t1.ts` | 1 |'))
   assert.deepEqual(errors(lintPlanText({ planText: first.planText, tasksText: first.tasksText, frozen: ['A', 'B'] }).findings), [])
-  const second = addRoundTask({ planText: first.planText, tasksText: first.tasksText, title: 'and the docs', body: FIX_BODY.replace('src/t1.ts', 'src/t2.ts'), round: 1, item: 3, group: 'C' })
+  const second = addRoundTask({ planText: first.planText, tasksText: first.tasksText, title: 'and the docs', body: FIX_BODY.replaceAll('src/t1.ts', 'src/t2.ts'), round: 1, item: 3, group: 'C' })
   assert.deepEqual([second.task, second.item, second.group], [5, '3.2', 'C'])
   assert.ok(second.planText.includes('| C | 4, 5 | `src/t1.ts`, `src/t2.ts` | 1 |'))
   assert.deepEqual(errors(lintPlanText({ planText: second.planText, tasksText: second.tasksText, frozen: ['A', 'B'] }).findings), [])
   assert.throws(() => addRoundTask({ planText: plan(), tasksText: DONE, title: 't', body: `### Task 9: x\n${FIX_BODY}`, round: 1 }), /"###" heading/)
   assert.throws(() => addRoundTask({ planText: plan(), tasksText: DONE, title: 'two\nlines', body: FIX_BODY, round: 1 }), /one non-empty line/)
+})
+
+test('addRoundTask refuses a task with no Defect class, no class sentence, no instance, a malformed item or an instance outside its Files', () => {
+  const add = (body) => () => addRoundTask({ planText: plan(), tasksText: DONE, title: 't', body, round: 1 })
+  const label = '**Defect class:** the tree check reads a stale path.\n'
+  assert.throws(add(FIX_BODY.replace(label + '- `src/t1.ts:3`\n', '')), /^Error: the task file has no \*\*Defect class:\*\* field: one sentence of the class/)
+  assert.throws(add(FIX_BODY.replace('**Defect class:** the tree', '**Defect class:**').replace(' check reads a stale path.', '')), /^Error: \*\*Defect class:\*\* states no class: write the rule/)
+  assert.throws(add(FIX_BODY.replace('- `src/t1.ts:3`\n', '')), /^Error: \*\*Defect class:\*\* lists no instance: add one item per instance/)
+  assert.throws(add(FIX_BODY.replace('- `src/t1.ts:3`', '- see the code')), /^Error: \*\*Defect class:\*\* item "- see the code" is not a backticked `path:line`/)
+  assert.throws(add(FIX_BODY.replace('src/t1.ts:3`', 'src/t1.ts:3`\n- `src/other.ts:4`')), /^Error: the instance `src\/other\.ts:4` is outside the task's \*\*Files:\*\*; add its file there/)
+  assert.deepEqual(defectClassOf(FIX_BODY), { text: 'the tree check reads a stale path.', instances: [{ path: 'src/t1.ts', line: 3 }], bad: [] })
+  assert.equal(defectClassOf('**Files:**\n- Modify: `a.ts`'), null)
+  const text = plan([task(1, '1.1').replace('**Level:**', '**Defect class:** a class.\n- `src/t1.ts:1`\n\n**Level:**'), task(2, '1.2'), task(3, '2.1')])
+  assert.deepEqual(errors(lintPlanText({ planText: text, tasksText: TASKS }).findings), [])
+  assert.equal(lintPlanText({ planText: text, tasksText: TASKS }).findings.some((f) => /defect/i.test(f.kind)), false)
+  assert.deepEqual(errors(lintPlanText({ planText: text, tasksText: TASKS }).findings), [])
 })
 
 test('plan.mjs reopen: refused without a committed FAIL; then writes both files, commits them and records the round', async () => {

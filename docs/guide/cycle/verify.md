@@ -59,7 +59,7 @@ A script computes the verdict: `PASS`, `PASS WITH WARNINGS` or `FAIL`. A failing
 | Verdict | Next step |
 |---|---|
 | `PASS` or `PASS WITH WARNINGS` | `/adf:review` |
-| `FAIL` | Fix what the failing checks name, then run `/adf:verify` again. A code fix goes through an apply round: see [/adf:apply](apply.md). |
+| `FAIL` | Fix what the failing checks name, then run `/adf:verify` again. A code fix goes through an apply round: see [/adf:apply](apply.md). The fix task of the round names the defect class and each of its places. |
 
 ## What it writes and commits
 

@@ -30,7 +30,9 @@
 //   plan.mjs reopen --change <name> --title <text> --task-file <file> [--root <dir>]
 //       Opens an apply round after a verify FAIL, or adds a task to the round open for that same
 //       FAIL record: appends the fix task (the file holds its text below the back-reference:
-//       Files, Interfaces, Level, Behaviour and acceptance, the steps) to tasks.md under the
+//       Files, Interfaces, Level, Behaviour and acceptance, `**Defect class:**` (one sentence of
+//       the class, then one backticked `path:line` item per instance, each in the task's Files),
+//       the steps) to tasks.md under the
 //       round's own group and to plan.md with its back-reference, puts it in the round's own
 //       Execution Graph row (wave 1), commits both files ("docs(adf): open apply round <r>
 //       of <change>") and writes an `apply-round` ledger record. { ok, round, opened, task,

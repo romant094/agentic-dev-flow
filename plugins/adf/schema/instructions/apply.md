@@ -567,7 +567,10 @@ or `# ADF DUP config/base.yaml:4 -- kept per environment`.
 **An apply round after a verify FAIL.** Round 0 is the apply above. When verify's record says
 `Verdict: FAIL` and the code must change, preflight refuses apply with every task ticked and names
 the round. Write the fix task's text below its back-reference (Files, Interfaces, Level,
-Behaviour and acceptance, the steps, test-first where the plan format asks) into a file, then:
+Behaviour and acceptance, the steps, test-first where the plan format asks) into a file. The text
+carries `**Defect class:**`: one sentence of the rule the failing check found broken, then one item
+per instance, each a backticked `path:line` that the task's Files cover. `reopen` refuses a task
+without the field, without an instance or with an instance outside its Files. Then:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/plan.mjs" reopen --change <change> --title "<the fix>" --task-file <file> --root <root>

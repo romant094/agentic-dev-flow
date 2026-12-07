@@ -103,7 +103,8 @@ const LABELS = {
   files: /^\*\*Files:\*\*/,
   interfaces: /^\*\*Interfaces:\*\*/,
   level: /^\*\*Level:\*\*/,
-  behaviour: /^\*\*Behaviou?r and acceptance:?\*\*/
+  behaviour: /^\*\*Behaviou?r and acceptance:?\*\*/,
+  defectClass: /^\*\*Defect class:\*\*/
 }
 const STEP = /^\s*-\s*\[[ xX]\]\s*\*\*Step\s+\d+\s*:\s*([^*]*)\*\*/
 
@@ -199,6 +200,26 @@ export function acceptanceItems(task) {
   if (items.length) return { items: items.map(squash), listed: true }
   const whole = squash([lead, ...field].join(' '))
   return { items: whole ? [whole] : [], listed: false }
+}
+
+// The **Defect class:** field of a fix task: the label line's text is the class; each `- ` item
+// is an instance when it is a backticked `path:line`, else it goes to `bad`. The field ends as
+// the acceptance field does. Null without the label.
+const INSTANCE = /^[-*]\s+`([^`]+?):(\d+)`/
+export function defectClassOf(taskText) {
+  const lines = stripComments(String(taskText ?? '')).split('\n')
+  const start = lines.findIndex((l) => LABELS.defectClass.test(l))
+  if (start < 0) return null
+  let end = start + 1
+  while (end < lines.length && !FIELD_END.test(lines[end])) end++
+  const out = { text: lines[start].replace(LABELS.defectClass, '').trim(), instances: [], bad: [] }
+  for (const line of lines.slice(start + 1, end).map((l) => l.trim())) {
+    if (!/^[-*]\s/.test(line)) continue
+    const m = INSTANCE.exec(line)
+    if (m) out.instances.push({ path: m[1], line: Number(m[2]) })
+    else out.bad.push(line)
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- needs
@@ -913,6 +934,14 @@ export function addRoundTask({ planText, tasksText, title, body, round, item = n
   if (typeof title !== 'string' || !title.trim() || title.includes('\n')) throw new Error('--title must be one non-empty line')
   if (!String(body ?? '').trim()) throw new Error('the task file is empty')
   if (/^###\s|^>\s*Implements\s/m.test(body)) throw new Error('the task file holds a "###" heading or an "> Implements" line; give only the text below them, the script writes both')
+  const defect = defectClassOf(body)
+  if (!defect) throw new Error('the task file has no **Defect class:** field: one sentence of the class, then one item per instance, each a backticked `path:line`')
+  if (!defect.text) throw new Error('**Defect class:** states no class: write the rule the defect breaks after the label')
+  if (!defect.instances.length && !defect.bad.length) throw new Error('**Defect class:** lists no instance: add one item per instance, each a backticked `path:line`')
+  if (defect.bad.length) throw new Error(`**Defect class:** item "${defect.bad[0]}" is not a backticked \`path:line\``)
+  const covers = plannedPaths(`### Task 1: x\n${body}`).paths.map(pathMatcher)
+  const outside = defect.instances.find((i) => !covers.some((c) => c(i.path)))
+  if (outside) throw new Error(`the instance \`${outside.path}:${outside.line}\` is outside the task's **Files:**; add its file there`)
   const items = parseTaskItems(tasksText)
   const n = item ?? Math.max(0, ...items.map((i) => i.group)) + 1
   const own = items.filter((i) => i.group === n)

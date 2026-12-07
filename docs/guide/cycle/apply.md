@@ -80,7 +80,7 @@ Run `/adf:apply` again. A script reads the state again from the Execution Graph 
 
 After a `FAIL` from `/adf:verify` that needs a code change, open an apply round:
 
-1. Write the text of the fix task into a file.
+1. Write the text of the fix task into a file. The task text carries a `**Defect class:**` field: one sentence of the class, then one item per place, each a backticked `path:line` that the task's Files cover.
 2. Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/plan.mjs" reopen --change <name> --title "<the fix>" --task-file <file>`.
 3. Run `/adf:apply`.
 4. Run `/adf:verify` again.
