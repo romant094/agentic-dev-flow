@@ -53,8 +53,10 @@ export function fakeJira({ token = 'token-value', account = 'dev.login', issues 
     if (method === 'POST' && pathname === '/rest/api/2/search') {
       const text = (/text ~ "((?:[^"\\]|\\.)*)"/.exec(body.jql)?.[1] ?? '').replace(/\\(.)/g, '$1')
       const types = /issuetype in \(([^)]*)\)/.exec(body.jql)?.[1].match(/"[^"]*"/g)?.map((t) => t.slice(1, -1))
-      const found = Object.keys(store).filter((k) => store[k].fields.summary.toLowerCase().includes(text.toLowerCase()) && !DONE.has(store[k].fields.status) && (!types || types.includes(store[k].fields.issuetype.name)))
-      return json({ startAt: 0, maxResults: body.maxResults, total: found.length, issues: found.slice(0, body.maxResults).map((key) => ({ key, fields: {} })) })
+      const parent = /parent = ([A-Z][A-Z0-9]*-\d+)/.exec(body.jql)?.[1]
+      const found = Object.keys(store).filter((k) => store[k].fields.summary.toLowerCase().includes(text.toLowerCase()) && !DONE.has(store[k].fields.status) && (!types || types.includes(store[k].fields.issuetype.name)) && (!parent || store[k].fields.parent?.key === parent))
+      const page = found.slice(body.startAt ?? 0, (body.startAt ?? 0) + body.maxResults)
+      return json({ startAt: body.startAt ?? 0, maxResults: body.maxResults, total: found.length, issues: page.map((key) => ({ key, fields: view(key).fields })) })
     }
     const m = /^\/rest\/api\/2\/issue\/([A-Z][A-Z0-9]*-\d+)(?:\/(comment|transitions))?$/.exec(pathname)
     if (!m) throw new Error(`fake Jira: unexpected ${method} ${pathname}`)
