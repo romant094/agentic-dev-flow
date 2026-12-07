@@ -282,3 +282,19 @@ describe('renderPlan for comment plans', () => {
     assert.ok(!text.includes('x'.repeat(101)))
   })
 })
+
+describe('renderPlan version rows', () => {
+  it('renders a version create and a version update with their fields', () => {
+    const plan = {
+      ...base,
+      operation: 'version',
+      rows: [
+        { key: '1.3.0', project: 'PROJ', summary: 'create', steps: [{ version: { action: 'create', fields: { name: '1.3.0', project: 'PROJ', releaseDate: '2027-08-17' } } }], state: 'pending' },
+        { key: '1.2', project: 'PROJ', summary: 'rename', expect: { name: '1.2', released: false }, steps: [{ version: { action: 'update', id: '102', fields: { name: '1.2.0', released: true } } }], state: 'pending' }
+      ]
+    }
+    const text = renderPlan({ plan, planPath: 'p.json', title: 't' })
+    assert.match(text, /1 × version create 1\.3\.0 in PROJ\n\s+releaseDate: 2027-08-17/)
+    assert.match(text, /1 × version update 1\.2 in PROJ\n\s+name: 1\.2\.0\n\s+released: true/)
+  })
+})

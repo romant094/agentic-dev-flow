@@ -15,10 +15,12 @@ const graph = {
 export const WORKFLOW = graph
 const DONE = new Set(['Resolved', 'Closed'])
 
-export function fakeJira({ token = 'token-value', account = 'dev.login', issues = {}, comments = {} } = {}) {
+export function fakeJira({ token = 'token-value', account = 'dev.login', issues = {}, comments = {}, versions = {} } = {}) {
   const calls = []
   const store = structuredClone(issues)
   const posted = structuredClone(comments)
+  const projectVersions = structuredClone(versions)
+  let nextVersionId = 10000
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const empty = () => new Response(null, { status: 204 })
 
@@ -75,6 +77,26 @@ export function fakeJira({ token = 'token-value', account = 'dev.login', issues 
       store[outward].fields.issuelinks = [...(store[outward].fields.issuelinks ?? []), { type: { name: body.type.name }, inwardIssue: { key: inward } }]
       return new Response(null, { status: 201 })
     }
+    // Versions: a project's list, a create (unreleased, numbered), and one version by id.
+    const listed = /^\/rest\/api\/2\/project\/([A-Z][A-Z0-9]*)\/versions$/.exec(pathname)
+    if (method === 'GET' && listed) return json(projectVersions[listed[1]] ?? [])
+    if (method === 'POST' && pathname === '/rest/api/2/version') {
+      const id = String(nextVersionId++)
+      const version = { id, released: false, archived: false, self: `https://jira.example.com/rest/api/2/version/${id}`, ...body }
+      delete version.project
+      projectVersions[body.project] = [...(projectVersions[body.project] ?? []), version]
+      return json(version, 201)
+    }
+    const one = /^\/rest\/api\/2\/version\/(\d+)$/.exec(pathname)
+    if (one) {
+      const version = Object.values(projectVersions).flat().find((v) => v.id === one[1])
+      if (!version) return json({ errorMessages: ['Version Does Not Exist'] }, 404)
+      if (method === 'GET') return json(version)
+      if (method === 'PUT') {
+        Object.assign(version, body)
+        return json(version)
+      }
+    }
     const m = /^\/rest\/api\/2\/issue\/([A-Z][A-Z0-9]*-\d+)(?:\/(comment|transitions))?$/.exec(pathname)
     if (!m) throw new Error(`fake Jira: unexpected ${method} ${pathname}`)
     const [, key, sub] = m
@@ -108,7 +130,7 @@ export function fakeJira({ token = 'token-value', account = 'dev.login', issues 
   }
 
   const writes = () => calls.filter((c) => c.method !== 'GET' && c.path !== '/rest/api/2/search')
-  return { fetch, calls, writes, store, comments: posted }
+  return { fetch, calls, writes, store, comments: posted, versions: projectVersions }
 }
 
 // `offers` (`assignee` or `none`) narrows the transitions Jira offers; `screens` gives a

@@ -177,7 +177,7 @@ describe('savePlan and loadPlan', () => {
   it('keeps each skill\'s plans in a directory of its own', () => {
     assert.deepEqual(
       PLAN_SKILLS.map((skill) => plansDir('/repo', skill)),
-      ['bulk', 'comment', 'epic', 'setup', 'sync-debt', 'task', 'worklog'].map((skill) => join('/repo', '.adf', 'jira', skill))
+      ['bulk', 'comment', 'epic', 'setup', 'sync-debt', 'task', 'versions', 'worklog'].map((skill) => join('/repo', '.adf', 'jira', skill))
     )
     assert.throws(() => plansDir('/repo', 'bulk/../x'), /Unknown skill: bulk\/\.\.\/x/)
   })

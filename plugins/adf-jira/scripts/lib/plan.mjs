@@ -11,7 +11,7 @@ export const NEW_KEY = '(new)'
 export const STATES = ['pending', 'done', 'failed', 'skipped-drift']
 export const PLANS_ROOT = join('.adf', 'jira')
 // The skills that write a plan; each has its own directory under PLANS_ROOT.
-export const PLAN_SKILLS = ['bulk', 'comment', 'epic', 'setup', 'sync-debt', 'task', 'worklog']
+export const PLAN_SKILLS = ['bulk', 'comment', 'epic', 'setup', 'sync-debt', 'task', 'versions', 'worklog']
 
 // The directory of one skill's plans, in the project (the main checkout).
 export function plansDir(projectDir, skill) {

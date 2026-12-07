@@ -48,6 +48,8 @@ function groupRows(rows) {
 }
 
 function describeShape(row) {
+  const version = row.steps.find((s) => s.version !== undefined)?.version
+  if (version !== undefined) return `version ${version.action} ${row.key} in ${row.project}`
   const create = row.steps.find((s) => s.create !== undefined)?.create
   if (create !== undefined) {
     const type = renderValue(create.fields.issuetype)
@@ -77,6 +79,13 @@ function describeShape(row) {
 function describeFields(row) {
   const out = []
   for (const step of row.steps) {
+    if (step.version !== undefined) {
+      for (const [key, value] of Object.entries(step.version.fields)) {
+        if (key === 'project' || (key === 'name' && step.version.action === 'create')) continue
+        out.push(`${key}: ${renderValue(value)}`)
+      }
+      continue
+    }
     if (step.worklog?.comment !== undefined) {
       out.push(truncate(step.worklog.comment, COMMENT_LIMIT))
     }

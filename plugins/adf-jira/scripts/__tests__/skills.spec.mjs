@@ -43,6 +43,15 @@ describe('skill texts', () => {
     assert.match(text, /`local\.md` wins/)
   })
 
+  it('versions runs the scripts, renders before confirming, and reads conventions.md but not local.md', () => {
+    const text = skillText('versions')
+    for (const word of ['profile.mjs" --skill versions', 'versions.mjs" list', 'versions.mjs" plan', 'apply-plan.mjs', '--confirm', '`conventions.md`']) {
+      assert.ok(text.includes(word), word)
+    }
+    assert.match(text, /Do not read `local\.md`/)
+    assert.match(text, /Delete, archive or merge a version/)
+  })
+
   it('setup states the layer order under its layer table', () => {
     const text = skillText('setup')
     const afterTable = text.slice(text.indexOf('| Personal preferences |'))

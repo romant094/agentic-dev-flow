@@ -640,3 +640,60 @@ describe('applyPlan with a description guard', () => {
     assert.equal(plan.rows[2].note, 'the description is already up to date; nothing was sent')
   })
 })
+
+describe('applyPlan version steps', () => {
+  const plan = (row) => ({ version: 1, operation: 'version', purpose: 'versions', allowlist: ['PROJ'], discoveredAt: '2026-09-09T13:06:36.000+03:00', rows: [row] })
+  const update = (extra = {}) => ({ key: '1.2', project: 'PROJ', summary: 's', expect: { name: '1.2', released: false }, steps: [{ version: { action: 'update', id: '102', fields: { name: '1.2.0' } } }], state: 'pending', ...extra })
+  const create = () => ({ key: '1.3.0', project: 'PROJ', summary: 's', steps: [{ version: { action: 'create', fields: { name: '1.3.0', project: 'PROJ' } } }], state: 'pending' })
+  function client({ version, versions = [] }) {
+    const sent = []
+    return {
+      sent,
+      client: {
+        get: async (path) => (path.endsWith('/versions') ? versions : version),
+        post: async (path, body) => sent.push({ method: 'POST', path, body }),
+        put: async (path, body) => sent.push({ method: 'PUT', path, body })
+      }
+    }
+  }
+
+  it('skips a version update as drifted when its name or released differ from expect', async () => {
+    for (const version of [{ id: '102', name: '1.2-renamed', released: false }, { id: '102', name: '1.2', released: true }]) {
+      const c = client({ version })
+      const p = plan(update())
+      const outcome = await applyPlan({ plan: p, client: c.client, persist: noop })
+      assert.equal(outcome.skippedDrift, 1)
+      assert.equal(p.rows[0].state, 'skipped-drift')
+      assert.match(p.rows[0].error, /Expected version "1\.2"/)
+      assert.deepEqual(c.sent, [])
+    }
+  })
+
+  it('sends a version update as a PUT when the version matches expect', async () => {
+    const c = client({ version: { id: '102', name: '1.2', released: false } })
+    const p = plan(update())
+    const outcome = await applyPlan({ plan: p, client: c.client, persist: noop })
+    assert.equal(outcome.applied, 1)
+    assert.deepEqual(c.sent, [{ method: 'PUT', path: '/rest/api/2/version/102', body: { name: '1.2.0' } }])
+  })
+
+  it('a create of a name that exists now is done with a note', async () => {
+    const c = client({ versions: [{ id: '5', name: '1.3.0' }] })
+    const p = plan(create())
+    await applyPlan({ plan: p, client: c.client, persist: noop })
+    assert.equal(p.rows[0].state, 'done')
+    assert.equal(p.rows[0].note, 'the version already exists; nothing was sent')
+    assert.deepEqual(c.sent, [])
+  })
+
+  it('a create of a new name is a POST', async () => {
+    const c = client({ versions: [] })
+    await applyPlan({ plan: plan(create()), client: c.client, persist: noop })
+    assert.deepEqual(c.sent, [{ method: 'POST', path: '/rest/api/2/version', body: { name: '1.3.0', project: 'PROJ' } }])
+  })
+
+  it('admits a version plan through the operation guard', async () => {
+    const c = client({ version: { id: '102', name: '1.2', released: false } })
+    assert.ok(await applyPlan({ plan: plan(update()), client: c.client, persist: noop }))
+  })
+})

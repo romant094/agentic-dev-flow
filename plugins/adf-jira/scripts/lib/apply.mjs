@@ -11,6 +11,8 @@
 // issue. A link step reads `(new)` as that key, and posts no link when the issue already holds
 // one of the same type to the same other issue. A `descriptionBlock` step rewrites only the part
 // of the description the script owns (see mergeBlock) and sends nothing when it would not change.
+// A version row with `expect` reads the version first and is skipped as drifted when its name or
+// `released` differs; a version create is done with a note when the name exists already.
 // A transition step marked `check` (a hand-off's) runs only when Jira offers it to the current
 // user now and its screen requires no field the step does not fill; else the row fails with a
 // reason that names the transition and the status, and nothing more is sent for it.
@@ -18,7 +20,7 @@ import { NEW_KEY } from './plan.mjs'
 import { resolvePlaceholders } from './placeholders.mjs'
 import { readAllComments } from './readers.mjs'
 
-const SUPPORTED_OPERATIONS = ['transition', 'edit', 'worklog', 'create', 'comment', 'link']
+const SUPPORTED_OPERATIONS = ['transition', 'edit', 'worklog', 'create', 'comment', 'link', 'version']
 
 // `values` resolves the plan's login placeholders inside this process; the plan keeps them.
 export async function applyPlan({ plan, client, persist, maxConsecutiveFailures = 3, values = {} }) {
@@ -43,6 +45,17 @@ export async function applyPlan({ plan, client, persist, maxConsecutiveFailures 
     }
 
     try {
+      if (row.expect !== undefined) {
+        const id = row.steps.find((s) => s.version?.action === 'update')?.version.id
+        const version = await client.get(`/rest/api/2/version/${id}`)
+        if (version?.name !== row.expect.name || (version?.released === true) !== row.expect.released) {
+          row.state = 'skipped-drift'
+          row.error = `Expected version "${row.expect.name}" (released: ${row.expect.released}) but found "${version?.name ?? 'unknown'}" (released: ${version?.released === true}); left untouched.`
+          outcome.skippedDrift += 1
+          persist(plan)
+          continue
+        }
+      }
       if (row.from !== undefined || row.body !== undefined) {
         const issue = await currentIssue(client, row.key, row.body !== undefined)
         const current = issue.fields.status?.name
@@ -177,6 +190,20 @@ async function runStep(client, row, step) {
     await client.put(`/rest/api/2/issue/${key}`, { fields: { description: merged.description } })
     return
   }
+  if (step.version !== undefined) {
+    const { action, id, fields } = step.version
+    if (action === 'create') {
+      const existing = await client.get(`/rest/api/2/project/${encodeURIComponent(fields.project)}/versions`)
+      if ((existing ?? []).some((v) => v.name === fields.name)) {
+        row.note = 'the version already exists; nothing was sent'
+        return
+      }
+      await client.post('/rest/api/2/version', fields)
+    } else {
+      await client.put(`/rest/api/2/version/${id}`, fields)
+    }
+    return
+  }
   if (step.create !== undefined) {
     if (row.createdKey !== undefined) return
     const created = await client.post('/rest/api/2/issue', { fields: step.create.fields })
@@ -248,7 +275,7 @@ async function runStep(client, row, step) {
     })
     return
   }
-  throw new Error(`Step for ${row.key} has no create, worklog, comment, transitionId, fields, link or descriptionBlock.`)
+  throw new Error(`Step for ${row.key} has no create, worklog, comment, transitionId, fields, link, version or descriptionBlock.`)
 }
 
 // What Jira offers the calling user on the issue now, for one transition step: whether the
