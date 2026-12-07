@@ -5,4 +5,5 @@ fixer's claim that a finding is resolved are not evidence: a fix can miss its fi
 in part or add a new defect, and each of these is a finding of this round.
 
 Each fixed finding lists its defect class and its instances. A place listed `left` is code from
-before the change; you may report it as a finding of this round.
+before the change; you may report it as a finding of this round. For such a finding, its `file`
+and `line` are the listed place, not a path of the diff.

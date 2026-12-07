@@ -72,8 +72,9 @@
 //       command's: a reply naming another finding is invalid); `fixed` needs its sha in the
 //       round's fix range, one commit touching the finding's file, the files of the instances
 //       the reply lists `fixed` and their tests (a test of a file: a test file named after it)
-//       and nothing else, each fixed instance's file or a test of it among them, and no `left`
-//       instance in a file the review range changed; it records the disposition, and `tests`
+//       and nothing else, the finding's file and each fixed instance's file, or a test of it,
+//       among them; a `left` instance lies in an existing file the review range did not change,
+//       and no instance path leaves the repository; it records the disposition, and `tests`
 //       is the commit's tests of those files. `false-positive` leaves the finding open with its
 //       argument, for the developer. A commit or an instance that fails the check makes the
 //       reply invalid. Invalid replies: one retry, as response, keyed by the dispatch name.

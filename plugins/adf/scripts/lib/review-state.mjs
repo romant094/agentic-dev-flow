@@ -32,7 +32,7 @@
 // after this run's start, so a ruling of an earlier run never decides a finding of this one.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, posix, resolve } from 'node:path'
 import { attemptsFile, parseEvents, readLog, recordReply, standing } from './attempts.mjs'
 import { commitPaths } from './commit.mjs'
 import { MAX_ATTEMPTS, parseName } from './dispatch.mjs'
@@ -413,13 +413,14 @@ export function fixTarget(root, change, { round: k, finding: id }) {
 // A fixer's reply to the fix of `finding` (the dispatch `ai-fix F<n> r<k>`, named by the command,
 // never by the reply): a reply naming another finding is invalid. `fixed` closes the finding
 // when its commit lies in round k's fix range and touches the finding's file, the files of the
-// instances the reply lists `fixed` and their tests, and no other file; the commit touches each
-// fixed instance's file or a test of it, and an instance listed `left` lies in a file the review
-// range did not change, code from before the change. A commit or an instance that fails the
-// check makes the reply invalid, so it uses the finding's one retry like any other invalid
-// reply. `false-positive` leaves it open with its argument, for the developer. Every
-// refusal carries `next`: `retry` (dispatch the fixer again) or `stop` (no fixer is dispatched
-// for this finding; `stopped` when the stage stopped).
+// instances the reply lists `fixed` and their tests, and no other file; the commit touches the
+// finding's file and each fixed instance's file, or a test of it, and an instance listed `left`
+// lies in an existing file the review range did not change, code from before the change. An
+// instance's path is read as git names it (`./`, `//` dropped) and never leaves the repository.
+// A commit or an instance that fails the check makes the reply invalid, so it uses the finding's
+// one retry like any other invalid reply. `false-positive` leaves it open with its argument, for
+// the developer. Every refusal carries `next`: `retry` (dispatch the fixer again) or `stop` (no
+// fixer is dispatched for this finding; `stopped` when the stage stopped).
 export function recordFix(root, change, options) {
   try {
     return fixReplyChecked(root, change, options)
@@ -427,6 +428,14 @@ export function recordFix(root, change, options) {
     if (error instanceof Refusal && error.extra?.next === undefined) error.extra = { ...error.extra, retry: false, next: 'stop' }
     throw error
   }
+}
+
+// An instance's file as git names it, relative to the repository root: `./` and `//` dropped;
+// null for an absolute path or one that leaves the root.
+function repoPath(file) {
+  if (isAbsolute(file)) return null
+  const path = posix.normalize(file)
+  return path === '..' || path.startsWith('../') ? null : path
 }
 
 // What is wrong with `sha` as the fix of `f` in round `r`, whose reply lists `instances`:
@@ -443,18 +452,26 @@ function fixCommitErrors(root, state, r, f, sha0, instances) {
   if (git('rev-list', '--parents', '-n', '1', sha).split(' ').length > 2) return no(`${sha.slice(0, 7)} is a merge commit; a fix is one commit of its own`)
   const files = git('diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', sha).split('\0').filter(Boolean)
   if (files.length === 0) return no(`${sha.slice(0, 7)} touches no file; a fix commit touches ${f.file}, the file ${f.id} names, or its tests`)
-  // The files the fix may change: its finding's and those of the instances it lists fixed.
-  const owned = [f.file, ...instances.filter((x) => x.state === 'fixed').map((x) => x.file)]
+  // The files the fix may change: its finding's and those of the instances it lists fixed, each
+  // instance's file read as git names it.
+  const paths = instances.map((x) => repoPath(x.file))
+  const owned = [f.file, ...instances.flatMap((x, i) => (x.state === 'fixed' && paths[i] !== null ? [paths[i]] : []))]
   const covers = (file) => files.some((x) => x === file || isTestOf(x, file))
   const others = files.filter((x) => !owned.some((o) => x === o || isTestOf(x, o)))
   if (others.length > 0) return no(`${sha.slice(0, 7)} touches ${others.join(', ')}, which is neither ${f.file}, nor the file of a fixed instance, nor a test of either; a fix commit touches its finding's file, the files of its fixed instances and their tests only`)
-  // A left instance is code from before the change: in no file the review range changed.
+  // The finding's own place is fixed in the commit: its file, or a test of it for a missing test.
+  if (!covers(f.file)) return no(`${sha.slice(0, 7)} touches neither ${f.file}, the file ${f.id} names, nor a test of it; a fix commit fixes its finding's own place`)
+  // A left instance is code from before the change: an existing file the review range did not
+  // change.
   const range = state.start.range
   const changed = new Set(git('diff', '--name-only', '-z', '--no-renames', range.base, range.head).split('\0').filter(Boolean))
   const errors = []
   instances.forEach((x, i) => {
-    if (x.state === 'fixed' && !covers(x.file)) errors.push(`$.instances[${i}]: ${x.file} is a fixed instance, but ${sha.slice(0, 7)} touches neither it nor a test of it`)
-    else if (x.state === 'left' && changed.has(x.file)) errors.push(`$.instances[${i}]: ${x.file} is changed by the review range ${range.spec}; an instance there is fixed, never left`)
+    const at = `$.instances[${i}]: ${x.file}`
+    if (paths[i] === null) errors.push(`${at} is not a path inside the repository`)
+    else if (x.state === 'fixed' && !covers(paths[i])) errors.push(`${at} is a fixed instance, but ${sha.slice(0, 7)} touches neither it nor a test of it`)
+    else if (x.state === 'left' && changed.has(paths[i])) errors.push(`${at} is changed by the review range ${range.spec}; an instance there is fixed, never left`)
+    else if (x.state === 'left' && !existsSync(join(root, paths[i]))) errors.push(`${at} does not exist in ${root}`)
   })
   if (errors.length > 0) return { errors }
   const reused = Object.entries(state.dispositions).find(([, x]) => x.as === 'fixed' && x.sha === sha)

@@ -939,6 +939,8 @@ test('the reviewer prompt names its one input and its JSON reply, and from round
   const second = call(root, 'prompt', '--role', 'ai-review', '--round', '2', '--slice', '1').prompt
   assert.ok(second.includes('- Slice: 1'))
   assert.match(second, /A previous round's verdict, a fix commit's message and a\s+fixer's claim/)
+  // A place a fix left is outside the diff: a finding on it names that place.
+  assert.match(second, /A place listed `left` is code from\s+before the change[\s\S]*its `file`\s+and `line` are the listed place, not a path of the diff/)
   assert.throws(() => call(root, 'prompt', '--role', 'ai-review', '--round', '1', '--base', 'a', '--head', 'b'), /do not belong to ai-review/)
   assert.throws(() => call(root, 'prompt', '--role', 'ai-review', '--round', '1', '--findings', 'x'), /unknown flag --findings/)
 })

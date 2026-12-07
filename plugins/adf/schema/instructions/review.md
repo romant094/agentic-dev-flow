@@ -172,9 +172,10 @@ are `review-range`, `review-slices`, `review-suite`, `review-round-<k>` on a che
    dispatch name `ai-fix F<n> r<k>`, never by the reply's content, and a reply naming another
    finding is invalid. `fixed` is checked against the round's fix range, the finding's file and
    the instances the reply lists: the commit touches that file, the files of the instances the
-   reply lists `fixed`, their tests (test files named after them), and nothing else; each
-   `fixed` instance's file or a test of it is in the commit. A `left` instance is allowed only
-   in a file the review range did not change. A valid `fixed` reply closes the finding. A commit
+   reply lists `fixed`, their tests (test files named after them), and nothing else; the
+   finding's file and each `fixed` instance's file, or a test of it, are in the commit. A
+   `left` instance is allowed only in an existing file the review range did not change. A valid
+   `fixed` reply closes the finding. A commit
    or an instance that fails the check makes the reply invalid, and an invalid reply follows
    step 7's retry rule. Every refusal says `next`: `retry` or `stop`. Then run `fixplan` again;
    the fixes are done when `next` is null.
