@@ -11,6 +11,7 @@ import {
   addDuringApply,
   addRoundTask,
   computeGraph,
+  dispatchTasks,
   frozenGroups,
   graphFindings,
   lintPlanText,
@@ -322,6 +323,15 @@ test('schedule: one wave-1 group is the single-group case; a defective graph is 
 })
 
 // ---------------------------------------------------------------- added during apply
+
+test('dispatchTasks: a task dispatch names its task, a group dispatch the tasks of its group, any other dispatch every task', () => {
+  const text = plan()
+  assert.deepEqual(dispatchTasks(text, { task: 2 }), [2])
+  assert.deepEqual(dispatchTasks(text, { group: 'A' }), [1, 2])
+  assert.deepEqual(dispatchTasks(text, { group: 'Z' }), [], 'an unknown group names no task')
+  assert.deepEqual(dispatchTasks(plan(undefined, ''), { group: 'A' }), [], 'a plan with no graph has no group')
+  assert.deepEqual(dispatchTasks(text, {}), [1, 2, 3])
+})
 
 test('unplanned files get the owner whose files the touching commits changed most', () => {
   const text = plan()

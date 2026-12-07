@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setBranches } from '../lib/branches.mjs'
 import { addBaseCheck, addGroup, baseCheckPath, groupState, listGroups, mergeGroup, removeBaseCheck, removeGroup } from '../lib/groups.mjs'
-import { compare, snapshot } from '../lib/guard.mjs'
+import { compare, roundPaths, snapshot } from '../lib/guard.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
 import { initRegistry } from '../lib/registry.mjs'
 import { findChanges } from '../lib/resolve.mjs'
@@ -184,7 +184,7 @@ test('a rerun after the empty commit was made but not merged reports the merge a
 test('the guard passes a dispatch that wrote only in its target, and names any other checkout it touched', () => {
   const { root, change } = host()
   const group = addGroup(change, { change: 'add-x', group: 1 })
-  const watched = snapshot(change, { change: 'add-x', targets: [group.root] }).watched.sort()
+  const watched = snapshot(change, { change: 'add-x', targets: [group.root], paths: [] }).watched.sort()
   assert.deepEqual(watched, [change, root].sort())
   commitIn(group.root, 'g.txt', 'g\n')
   assert.deepEqual(compare(change, { change: 'add-x' }), { ok: true, targets: [group.root], changed: [], foreign: [] })
@@ -194,6 +194,7 @@ test('the guard passes a dispatch that wrote only in its target, and names any o
   assert.deepEqual(after.changed.map((c) => c.root), [root])
   assert.throws(() => compare(change, { change: 'other' }), /no snapshot/)
   assert.throws(() => snapshot(change, { change: 'add-x', targets: [] }), /dispatch targets/)
+  assert.throws(() => snapshot(change, { change: 'add-x', targets: [group.root] }), /paths of the round/)
 })
 
 // Another change, add-b, in its own worktree with its records directory, and a worktree of no
@@ -281,7 +282,7 @@ test('a move in another worktree on a path of the round fails, and the report na
   assert.deepEqual(touched(compare(change, { change: 'add-x' })), [[other, ['src/a.ts']]])
 })
 
-test('a removed worktree that is not this change\'s is foreign; a snapshot with no paths or no branch fails every move', () => {
+test('a removed worktree that is not this change\'s is foreign, an unreadable one fails; a snapshot with no paths, no branch or an old status fails every move', () => {
   const { root, change } = host()
   const { stray } = neighbours(root)
   const round = () => snapshot(change, { change: 'add-x', targets: [change], paths: ['src/a.ts'] })
@@ -306,6 +307,48 @@ test('a removed worktree that is not this change\'s is foreign; a snapshot with 
   rewrite((saved) => delete saved.watched[loose].branch)
   commitIn(loose, 'z2.txt', 'z\n')
   assert.deepEqual(compare(change, { change: 'add-x' }).changed.map((c) => c.root), [loose])
+  // A status recorded in the form of an earlier version fails, even when nothing moved.
+  writeFileSync(join(loose, 'wip.txt'), 'w\n')
+  round()
+  rewrite((saved) => (saved.watched[loose].status = '?? wip.txt'))
+  assert.deepEqual(compare(change, { change: 'add-x' }).changed.map((c) => c.root), [loose])
+  // A worktree that git cannot read, still on disk, fails: it is not gone.
+  round()
+  writeFileSync(join(loose, '.git'), 'gitdir: /nonexistent\n')
+  const unread = compare(change, { change: 'add-x' })
+  assert.deepEqual([unread.ok, unread.changed.map((c) => c.root), unread.foreign], [false, [loose], []])
+})
+
+test('a worktree on a detached HEAD follows the rule of the other worktrees', () => {
+  const { root, change } = host()
+  const { stray } = neighbours(root)
+  mkdirSync(join(stray, 'src'), { recursive: true })
+  git(stray, 'checkout', '-q', '--detach')
+  const round = () => snapshot(change, { change: 'add-x', targets: [change], paths: ['src/a.ts'] })
+  round()
+  assert.equal(JSON.parse(readFileSync(join(change, '.superpowers/sdd/add-x/guard.json'), 'utf8')).watched[stray].branch, null)
+  commitIn(stray, 'b.txt', 'b\n')
+  const free = compare(change, { change: 'add-x' })
+  assert.deepEqual([free.ok, free.foreign.map((f) => f.root)], [true, [stray]])
+  round()
+  commitIn(stray, 'src/a.ts', 'a\n')
+  assert.deepEqual(compare(change, { change: 'add-x' }).changed.map((c) => [c.root, c.touched]), [[stray, ['src/a.ts']]])
+})
+
+// Git quotes a path with characters outside ASCII; the guard reads the path as it is.
+test('a move on a path of the round that git quotes fails: a commit, an untracked file, a rename', () => {
+  const { root, change } = host()
+  const { other, stray } = neighbours(root)
+  for (const dir of [other, stray]) mkdirSync(join(dir, 'src'), { recursive: true })
+  const round = () => snapshot(change, { change: 'add-x', targets: [change], paths: ['src/é.ts'] })
+  const touched = (result) => byRoot(result.changed.map((c) => [c.root, c.touched]))
+  round()
+  commitIn(other, 'src/é.ts', 'e\n')
+  writeFileSync(join(stray, 'src/é.ts'), 'x\n')
+  assert.deepEqual(touched(compare(change, { change: 'add-x' })), byRoot([[other, ['src/é.ts']], [stray, ['src/é.ts']]]))
+  round()
+  git(other, 'mv', 'src/é.ts', 'src/ü.ts')
+  assert.deepEqual(touched(compare(change, { change: 'add-x' })), [[other, ['src/é.ts']]])
 })
 
 test('a worktree with no readable change is listed as unresolved, never dropped', () => {
@@ -320,7 +363,7 @@ test('a failed git read stops the group scripts and is reported by the guard', (
   assert.throws(() => addGroup(change, { change: 'add-x', group: 1 }), /no current branch/)
   git(change, 'checkout', '-q', 'feat/add-x')
   const group = addGroup(change, { change: 'add-x', group: 1 })
-  snapshot(change, { change: 'add-x', targets: [change] })
+  snapshot(change, { change: 'add-x', targets: [change], paths: [] })
   execFileSync('git', ['-C', change, 'worktree', 'remove', '--force', group.root])
   const after = compare(change, { change: 'add-x' })
   assert.equal(after.ok, false)
@@ -413,7 +456,6 @@ test('a dirty base check is never force-removed', () => {
 test('guard.mjs snapshot computes its targets from the round\'s dispatch names', async () => {
   const { host: planHost } = await import('./git-host.mjs')
   const { run } = await import('../guard.mjs')
-  const { roundPaths } = await import('../lib/guard.mjs')
   const task = (n) => [`### Task ${n}: t${n}`, '', `> Implements \`tasks.md\` 1.${n}.`, '', '**Files:**', `- Modify: \`src/t${n}.ts\``, '', '**Level:** integration', ''].join('\n')
   const graph = '## Execution Graph\n\n| Group | Tasks | Files | Wave |\n|---|---|---|---|\n| A | 1 | x | 1 |\n| B | 2 | x | 1 |\n\n---\n'
   const { root, change } = planHost({ 'plan.md': `# Plan\n\n${graph}\n${task(1)}\n${task(2)}` })

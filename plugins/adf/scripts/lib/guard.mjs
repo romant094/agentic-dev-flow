@@ -1,26 +1,29 @@
-// Proves a dispatch wrote only where it was sent. Before a round every checkout of the
-// repository but the dispatch targets is recorded (HEAD, branch and `git status`); after it each
-// recorded checkout that moved is judged by where it is. A subagent that ran `git checkout` in
-// the main checkout, or committed in a sibling's worktree, is caught at the round that did it.
+// Proves a dispatch wrote only where it was sent. Before a round every checkout of the repository
+// but the dispatch targets is recorded (HEAD, branch and `git status`); after it each recorded
+// checkout that moved is judged by where it is. A subagent that ran `git checkout` in the main
+// checkout, or committed in another worktree of this change, is caught at the round that did it.
 // Ignored files (the ledger, reply files) do not count.
 //
 // The rule for a moved checkout:
 // - the main checkout fails, except a fast-forward of a protected branch (its reflog since the
 //   snapshot holds only fast-forwards) with the status unchanged, such as a `git pull`;
-// - this change's own worktrees fail on any move: a checkout, not the main one, that holds this
+// - a worktree of this change fails on any move: a checkout, not the main one, that holds this
 //   change's directory (the change worktree and its group worktrees);
 // - every other worktree (another change's, a worktree of no change, the base check) is
 //   `foreign`, reported and not failed (#27, #43, #67): a commit, an uncommitted edit, a branch
 //   switch, a rewind or its removal. It fails only when the move touches a path of the round,
-//   and the report names those paths (`touched`).
+//   and the report names those paths (`touched`). A worktree still on disk that git cannot read
+//   fails: only a removed worktree is gone.
 //
 // The paths of a move are the files the new commits changed (`git diff --name-only` from the
 // snapshot's HEAD to the new HEAD; an unreadable diff fails the move) and the paths of the `git
-// status` lines in one record and not in the other. A rename gives both of its paths. The paths of
-// the round are computed once, at snapshot (`roundPaths`): the Files entries of the tasks that the
-// round's dispatches name, read as verify reads them (lib/plan.mjs taskMatchers) and matched with
-// `pathMatcher`. A task dispatch names its task, a group dispatch the tasks of its group, and a
-// dispatch with no task and no group every task of the plan (lib/plan.mjs dispatchTasks).
+// status` entries in one record and not in the other. A rename gives both of its paths. Git reads
+// both with `-z` and `core.quotePath=false`, so a path with characters that git quotes is compared
+// as it is. The paths of the round are computed once, at snapshot (`roundPaths`): the Files entries
+// of the tasks that the round's dispatches name, read as verify reads them (lib/plan.mjs
+// taskMatchers) and matched with `pathMatcher`. A task dispatch names its task, a group dispatch
+// the tasks of its group, and a dispatch with no task and no group every task of the plan
+// (lib/plan.mjs dispatchTasks).
 //
 // The records proof: in the worktree of another active change, new commits on the branch it had
 // at the snapshot are `foreign` even on a path of the round when that change's own records
@@ -29,7 +32,8 @@
 // commits: an uncommitted edit of a path of the round still fails.
 //
 // A snapshot an earlier version wrote fails as before: with no `paths`, every move fails; with no
-// branch recorded for a checkout, every move of that checkout fails.
+// branch recorded for a checkout, or with its status in the quoted form of `git status
+// --porcelain`, every move of that checkout fails.
 //
 // Accepted costs: a parallel change that edits a file of the round in the same round stops it,
 // and a stray write of our dispatch to a path that no task of the round names passes as
@@ -52,6 +56,8 @@ import { gitIn } from './workspace.mjs'
 import { checkouts } from './resolve.mjs'
 
 const real = (path) => realpathSync(path)
+const GONE = 'the checkout is gone'
+const UNREADABLE = 'git cannot read the checkout'
 
 function state(root) {
   const git = gitIn(root)
@@ -61,8 +67,14 @@ function state(root) {
   } catch {
     // a detached HEAD or an old git: no branch
   }
-  return { head: git('rev-parse', 'HEAD'), branch, status: git('status', '--porcelain', '--untracked-files=all') }
+  // Each entry ends in NUL and its paths are written as they are: git quotes no path.
+  const status = git('-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all')
+  return { head: git('rev-parse', 'HEAD'), branch, status }
 }
+
+// A status in the form `state` reads is empty or ends in NUL. An earlier version recorded the
+// quoted `--porcelain` lines, which no compare can read the same way.
+const readable = (status) => typeof status === 'string' && (status === '' || status.endsWith('\0'))
 
 // What a checkout other than the main one holds: { own: true } when it holds this change's
 // directory, { changes } when it holds other active changes, {} when it holds none.
@@ -127,32 +139,49 @@ function recordsName(root, git, before, after) {
   return commits.length > 0 && commits.every((sha) => text.includes(sha))
 }
 
-// The paths of the `git status --porcelain` lines in one status and not in the other; a rename
-// gives both of its paths.
+// The entries of a status: { entry, paths }. A rename or a copy is followed by its source path,
+// so it gives both of its paths.
+function statusEntries(status) {
+  const parts = status.split('\0')
+  const out = []
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i]
+    if (entry.length < 4) continue
+    if (/[RC]/.test(entry.slice(0, 2))) {
+      const source = parts[++i] ?? ''
+      out.push({ entry: `${entry}\0${source}`, paths: [entry.slice(3), source] })
+    } else out.push({ entry, paths: [entry.slice(3)] })
+  }
+  return out
+}
+
+// The paths of the status entries in one status and not in the other.
 function statusPaths(before, after) {
-  const lines = (text) => text.split('\n').filter(Boolean)
-  const was = new Set(lines(before))
-  const now = new Set(lines(after))
-  const differ = [...lines(before).filter((l) => !now.has(l)), ...lines(after).filter((l) => !was.has(l))]
-  return differ.flatMap((l) => l.slice(3).split(' -> ')).map((p) => p.replace(/^"(.*)"$/, '$1'))
+  const was = statusEntries(before)
+  const now = statusEntries(after)
+  const missing = (list) => {
+    const keys = new Set(list.map((e) => e.entry))
+    return (e) => !keys.has(e.entry)
+  }
+  return [...was.filter(missing(now)), ...now.filter(missing(was))].flatMap((e) => e.paths)
 }
 
 // The verdict on a recorded checkout that moved: { reason } when the move is foreign,
 // { touched } when it touched paths of the round, {} when it fails otherwise.
 function verdict(root, before, after, paths) {
-  if (!Array.isArray(paths) || !('branch' in before)) return {}
+  if (!Array.isArray(paths) || !('branch' in before) || !readable(before.status)) return {}
   if (before.main) {
     const reason = mainReason(root, before, after)
     return reason ? { reason } : {}
   }
   if (before.own) return {}
   const where = before.changes?.length ? `the worktree of another change (${before.changes.join(', ')})` : 'a worktree of no change'
-  if (after.head === null) return { reason: `${where} is gone` }
+  if (after.head === null) return after.status === GONE ? { reason: `${where} is gone` } : {}
   const git = gitIn(root)
   const named = recordsName(root, git, before, after)
   let committed = []
   if (after.head !== before.head && !named) {
-    committed = attempt(() => git('diff', '--name-only', '--no-renames', before.head, after.head))?.split('\n').filter(Boolean)
+    committed = attempt(() => git('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '-z', before.head, after.head))?.split('\0').filter(Boolean)
     if (!committed) return {}
   }
   const covers = paths.map(pathMatcher)
@@ -201,8 +230,9 @@ export function roundPaths(root, change, names) {
   return [...new Set(tasks.flatMap((t) => plannedPaths(t.text).paths))].sort()
 }
 
-export function snapshot(root, { change, targets, dispatches, paths = [] }) {
+export function snapshot(root, { change, targets, dispatches, paths }) {
   if (!Array.isArray(targets) || targets.length === 0) throw new Error('name the dispatch targets (--dispatch)')
+  if (!Array.isArray(paths)) throw new Error('name the paths of the round (roundPaths)')
   const skip = new Set(targets.map(real))
   const watched = {}
   for (const c of [...checkouts(root), ...groupCheckouts(root)]) {
@@ -230,7 +260,7 @@ export function compare(root, { change }) {
     try {
       after = state(path)
     } catch {
-      after = { head: null, status: 'the checkout is gone' }
+      after = { head: null, status: existsSync(path) ? UNREADABLE : GONE }
     }
     // A branch switch on one commit is a move too, where the snapshot recorded the branch.
     const sameBranch = !('branch' in before) || after.branch === before.branch
