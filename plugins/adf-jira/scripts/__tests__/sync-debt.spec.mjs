@@ -731,6 +731,23 @@ describe('lib/debt-description.mjs blockMarkers', () => {
     assert.throws(() => blockMarkers(t('{{#entries}}\n- {{id}}\n{{/entries}}\nEnd.'), { root: 'debt' }), /no non-blank line above its entries block/)
     assert.throws(() => blockMarkers(t('Debt:\n{{#entries}}\n- {{id}}\n{{/entries}}\n   '), { root: 'debt' }), /no non-blank line below its entries block/)
   })
+
+  it('refuses a template whose last line another template line can render as, so the block never closes early', () => {
+    const t = (body) => parseDebtTemplate(`<!-- description -->\n${body}\n`, 'host.md')
+    // A separator that ends each entry and the tail: the block would close after the first entry.
+    const separator = t('h3. Debt\n{{#entries}}\n* {{id}}: {{title}}\n----\n{{/entries}}\n----')
+    assert.throws(() => blockMarkers(separator, { root: 'debt' }), /the debt template's last line below the entries block \("----"\) is not unique: the line "----" can render as it/)
+    assert.throws(() => blockMarkers(t('End of {{root}}.\n{{#entries}}\n- {{id}}\n{{/entries}}\nEnd of {{root}}.'), { root: 'debt' }), /\("End of debt\."\) is not unique: the line "End of \{\{root\}\}\." can render as it/)
+    assert.throws(() => blockMarkers(t('Debt:\n{{#entries}}\n- {{id}}\n{{/entries}}\nEnd.\nEnd.'), { root: 'debt' }), /\("End\."\) is not unique/)
+    assert.throws(() => blockMarkers(t('Debt:\n{{#entries}}\n{{title}}\n{{/entries}}\nEnd.'), { root: 'debt' }), /the line "\{\{title\}\}" can render as it/, 'an entry line a title fills')
+    assert.throws(() => blockMarkers(t('Debt:\n{{#entries}}\nEnd {{id}}\n{{/entries}}\nEnd .'), { root: 'debt' }), /the line "End \{\{id\}\}" can render as it/, 'an entry line with an empty value')
+    assert.deepEqual(blockMarkers(t('Debt:\n{{#entries}}\n- {{id}}: {{title}}\n----\n{{/entries}}\nEnd of the list.'), { root: 'debt' }).end, '^End of the list\\.$', 'a separator is fine when the last line is unique')
+
+    // Through plan: the refusal names the reason, nothing is written.
+    const root = host({ config: { ...CONFIG, debtTemplate: 'jira/debt.md' }, files: { 'jira/debt.md': '<!-- description -->\nh3. Debt\n{{#entries}}\n* {{id}}: {{title}}\n----\n{{/entries}}\n----\n' } })
+    const value = { version: 1, join: [{ key: 'PROJ-7', entries: ['snmp-03'] }], wait: [{ entry: 'snmp-04', reason: 'later' }, { entry: 'ui-02', reason: 'later' }] }
+    return assert.rejects(() => call(root, 'plan', '--file', grouping(root, value)), /is not unique/)
+  })
 })
 
 describe('lib/debt-jira.mjs', () => {

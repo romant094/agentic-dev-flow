@@ -59,7 +59,7 @@ The `config` object of the entry in `.claude/adf-extensions.json`. It is committ
 | `statuses` | `{ "initial": null, "start": "In Progress", "handoff": null, "excluded": [] }` | See the table below. |
 | `commentTemplate` | `templates/handoff.md` of the plugin | A project file that replaces the hand-off comment template. |
 | `correctionTemplate` | `templates/corrections.md` of the plugin | A project file that replaces the correction comment template of `start`. |
-| `debtTemplate` | `templates/debt.md` of the plugin | A project file that replaces the description template of the issue of a debt group (`/adf-jira:sync-debt`). Its first non-blank line above the entries block and its last non-blank line below it mark the block that sync-debt owns in a description. A template without them is refused. |
+| `debtTemplate` | `templates/debt.md` of the plugin | A project file that replaces the description template of the issue of a debt group (`/adf-jira:sync-debt`). Its first non-blank line above the entries block and its last non-blank line below it mark the block that sync-debt owns in a description. A template without them is refused. The last line must be unique: a template is refused when another of its lines can render as the last line. |
 | `envFile` | `.claude/.env` | The env file of the project, relative to the main checkout. |
 
 The keys of `statuses`:

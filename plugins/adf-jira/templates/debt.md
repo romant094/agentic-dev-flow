@@ -13,8 +13,9 @@ of the group, in tree order. Inside them {{id}}, {{title}}, {{anchors}} (comma-s
 anywhere. The first non-blank line above the entries block and the last non-blank line below
 it mark the block that sync-debt owns in the issue's description: a rerun replaces only that
 block, so a person's text above or below it stays. A template without these two lines is
-refused. A description of the one-entry template that sync-debt wrote before this template is
-replaced whole.
+refused. The last line must be unique: no other line of the template may render as it, or the
+template is refused. A description of the one-entry template that sync-debt wrote before this
+template is replaced whole.
 
 <!-- description -->
 h3. Technical debt

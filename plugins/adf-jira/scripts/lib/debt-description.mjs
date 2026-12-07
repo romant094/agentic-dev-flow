@@ -108,6 +108,14 @@ export const PREVIOUS_SHAPE = '^[^\\n]*\\nAnchors: [^\\n]*\\nClass: [^\\n]*\\nMi
 // the block), `whole` the previous one-entry shape (such a description is replaced whole). A
 // person's text above or below the block stays. A template whose head or tail is blank has no
 // markers and is refused.
+//
+// The last line must be unique: mergeBlock closes the block at the first later line `end`
+// matches, so a line of the block that can render as the last line would close it early, and
+// the rest of the old block would stay below as a person's text, one more copy each run. The
+// last line holds no placeholder but {{root}} (parseDebtTemplate), so it renders as one fixed
+// line. Refused: a head line or an earlier tail line that renders as that line, and an entry
+// line that can render as it for some values (the line's own pattern, each placeholder any text
+// on the line, empty included, matches it).
 export function blockMarkers(template, { root }) {
   const head = nonBlank(template.head)
   const tail = nonBlank(template.tail)
@@ -116,5 +124,11 @@ export function blockMarkers(template, { root }) {
   }
   if (head.length === 0) refuse('above', 'first')
   if (tail.length === 0) refuse('below', 'last')
+  const last = fill(tail.at(-1), { root }).trim()
+  const rendersAsLast = (line) => new RegExp(`^${linePattern(line, root)}$`).test(last)
+  const clash = [...head, ...nonBlank(template.entry), ...tail.slice(0, -1)].find(rendersAsLast)
+  if (clash !== undefined) {
+    throw new Error(`the debt template's last line below the entries block ("${last}") is not unique: the line "${clash}" can render as it, and the block sync-debt owns would end there; make the last line one no other template line renders as`)
+  }
   return { start: fill(head[0], { root }).trim(), end: `^${linePattern(tail.at(-1), root)}$`, whole: PREVIOUS_SHAPE }
 }

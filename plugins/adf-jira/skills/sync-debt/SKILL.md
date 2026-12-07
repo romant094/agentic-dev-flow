@@ -183,7 +183,8 @@ link. The script reads Jira as `check-groups` does, and writes up to three plans
 
 The description template is `templates/debt.md`; `config.debtTemplate` names a host file that
 replaces it. Its first non-blank line above the entries block and its last non-blank line below
-it mark the block: a template without them is refused. It lists each entry with its id, title,
+it mark the block: a template without them is refused, and so is a template whose last line
+another of its lines can render as. It lists each entry with its id, title,
 anchors and class: since ids are never reallocated, an id in the body can go stale but never
 point at other work.
 
