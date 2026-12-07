@@ -8,6 +8,8 @@
 - plugins/adf/scripts/lib/guard.mjs
 - plugins/adf/schema/instructions/apply.md
 - plugins/adf/scripts/preflight.mjs
+- plugins/adf/scripts/lib/reply.mjs
+- plugins/adf/scripts/lib/loop.mjs
 -->
 
 # /adf:apply

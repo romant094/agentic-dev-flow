@@ -59,9 +59,9 @@
 //       verify/c8-candidates.json, the list its reply is checked against
 //   verify.mjs prompts --change <name> [--root <dir>]
 //       skill-candidates, then the prompt of the verify c4 and the verify c8 dispatch, each as
-//       dispatch.mjs prompt writes it: { ok, candidates, dispatches: [{ check, name, agent,
-//       replyFile, prompt }] }; each reply is recorded with dispatch.mjs reply, which writes the
-//       section
+//       dispatch.mjs prompt writes it: { ok, candidates, dispatches: [{ check, name, agent (in
+//       Codex level and reasoningEffort, and `model` when the settings map the level), replyFile,
+//       prompt }] }; each reply is recorded with dispatch.mjs reply, which writes the section
 //   verify.mjs developer --change <name> --text-file <file> --verdict <pass|warn|fail|not-run>
 //                        [--summary <text>] [--root <dir>]
 //       write verify/developer.txt (the file's text, verbatim) and its section developer.json;
