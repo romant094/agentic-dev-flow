@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { readBranches } from './branches.mjs'
 import { ARCHIVE, CHANGES_DIR, changeDirOf, parseTasks, readChangeMeta } from './changes.mjs'
 import { FLOW_ROOTS } from './layout.mjs'
-import { parseName } from './dispatch.mjs'
+import { agentTexts, parseName } from './dispatch.mjs'
 import { readSchema, validateJson } from './json-schema.mjs'
 import { readRecords } from './ledger.mjs'
 import { computeFacts, dayOf, levelOf, maxTurnsFromAgents, TOKEN_FIELDS, UNDATED } from './metrics-facts.mjs'
@@ -168,13 +168,7 @@ export function generatorOf(root, { pluginRoot = PLUGIN_ROOT, home } = {}) {
 }
 
 function maxTurnsOf(pluginRoot) {
-  const dir = join(pluginRoot, 'agents')
-  if (!existsSync(dir)) return {}
-  return maxTurnsFromAgents(
-    readdirSync(dir)
-      .filter((f) => f.endsWith('.md'))
-      .map((f) => readFileSync(join(dir, f), 'utf8'))
-  )
+  return maxTurnsFromAgents(agentTexts(join(pluginRoot, 'agents')))
 }
 
 // ---------------------------------------------------------------- build

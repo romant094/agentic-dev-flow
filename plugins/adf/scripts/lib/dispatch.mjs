@@ -21,9 +21,9 @@
 //   retro <id>     (the retrospective, lib/retro.mjs; no change; <id> is <date>-window,
 //                  <date>-period or <date>-<change>)
 //
-// Pure: every read of the tree is done by the caller and passed in; only `dispatchAgent` reads
-// an agent file.
-import { readFileSync } from 'node:fs'
+// Pure: every read of the tree is done by the caller and passed in; only `dispatchAgent` and
+// `agentTexts` read the agent files.
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CHANGES_DIR } from './layout.mjs'
@@ -492,7 +492,17 @@ export function dispatchAgent(level, runtime, agentsDir = AGENTS_DIR) {
   return { reasoningEffort: effort, preamble: match[2].trim() }
 }
 
-const AGENTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agents')
+export const AGENTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'agents')
+
+// The text of each agent definition (`<agentsDir>/*.md`); [] when the directory is absent. The
+// metrics and the attempts log read each level's turn ceiling from it (lib/metrics-facts.mjs
+// maxTurnsFromAgents).
+export function agentTexts(agentsDir = AGENTS_DIR) {
+  if (!existsSync(agentsDir)) return []
+  return readdirSync(agentsDir)
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => readFileSync(join(agentsDir, f), 'utf8'))
+}
 
 // What a script that writes its own prompt file prints for a dispatch, and the text it puts in
 // front of that prompt: { fields: { agent } | { level, reasoningEffort }, preamble: string|null }.

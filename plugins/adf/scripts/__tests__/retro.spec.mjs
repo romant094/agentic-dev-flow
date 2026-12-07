@@ -15,6 +15,7 @@ import { initRegistry } from '../lib/registry.mjs'
 import { checkReply } from '../lib/reply.mjs'
 import { cyclesOf, input, lateCaught, prematureDone, RE_DERIVATION_REASON, recordRetroDispatch, recordRetroReply } from '../lib/retro.mjs'
 import { buildSidecar } from '../lib/window.mjs'
+import { prompt, response, writeAgents } from './agent-transcripts.mjs'
 
 const ARCHIVE = 'adf/changes/archive'
 const DATE = '2026-10-19'
@@ -340,4 +341,16 @@ test('a retro reply with no input file is refused by the context, not checked ag
   const good = join(root, 'good-3.json')
   writeFileSync(good, JSON.stringify(validReply(inp)))
   assert.throws(() => recordRetroReply(root, '2026-10-21-window', { file: good }), /input\.json does not exist/)
+})
+
+test('a missing retro reply file records prose from the retro agent\'s transcript', () => {
+  const { root } = fixture()
+  // A retro id of its own: the cached fixture's other logs stay as they are.
+  const id = '2026-10-22-window'
+  const records = [prompt('2026-10-22T10:00:00.000Z', 'Run the retrospective.'), response('m1', '2026-10-22T10:00:10.000Z'), response('m2', '2026-10-22T10:00:20.000Z', { text: 'The findings follow.', stopReason: 'end_turn' })]
+  const projectsDir = writeAgents({ repoPath: root, agents: [{ id: 'r1', description: `retro ${id}`, agentType: 'adf:architecture', records }] })
+  const out = recordRetroReply(root, id, { file: join(root, 'absent.json'), transcripts: { env: { CLAUDE_CODE_SESSION_ID: 'S1' }, projectsDir } })
+  assert.deepEqual([out.valid, out.next], [false, 'retry'])
+  const last = readFileSync(join(root, '.superpowers', 'retro', id, 'attempts.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).at(-1)
+  assert.deepEqual([last.prose.turns, last.prose.maxTurns], [2, 300])
 })

@@ -40,7 +40,7 @@
 //   reDerivation   not counted: a record carries no file reads per dispatch
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { parseEvents, readLog, recordDispatchAt, recordReplyAt, standing } from './attempts.mjs'
+import { missingReply, parseEvents, readLog, recordDispatchAt, recordReplyAt, standing } from './attempts.mjs'
 import { dispatchName, parseName, retroDir } from './dispatch.mjs'
 import { installedPath } from './installed.mjs'
 import { generatorOf, RECORD_FILE } from './metrics.mjs'
@@ -348,22 +348,24 @@ export function recordRetroDispatch(root, id, options) {
 // The retro's reply file checked (lib/reply.mjs, the input read from the retrospective's
 // input.json) and recorded: { name, ok, valid, errors, next, mode, invalid, replyFile, log,
 // result? }. A refused reply gives `retry` once, then `stop`; a stopped retro's reply is not
-// checked, and recording it is refused. A missing reply file is a refused reply.
-export function recordRetroReply(root, id, { file, resume = true, now } = {}) {
+// checked, and recording it is refused. A missing reply file is a refused reply, and its event
+// keeps `prose`, read through `transcripts` (lib/attempts.mjs missingReply).
+export function recordRetroReply(root, id, { file, resume = true, now, transcripts = {} } = {}) {
   const name = dispatchName({ role: 'retro', id })
   const log = retroAttemptsFile(root, id)
   const path = resolve(root, file)
   let errors = []
   let result
+  let prose
   if (standing(readLog(log), name).next !== 'stop') {
     const text = readOr(path)
-    if (text === null) errors = [`no reply file ${path}: a reply that is prose and no file is a refusal`]
+    if (text === null) ({ errors, prose } = missingReply(path, { name, repoPath: root, ...transcripts }))
     else {
       const checked = checkReply('retro', text, () => replyContext(root, undefined, name))
       errors = checked.errors
       if (checked.valid) result = checked.result
     }
   }
-  const recorded = recordReplyAt(log, { name, file: path, errors, result, resume, ...(now ? { now } : {}) })
+  const recorded = recordReplyAt(log, { name, file: path, errors, result, prose, resume, ...(now ? { now } : {}) })
   return { name, ...recorded, ...(result === undefined ? {} : { result }) }
 }

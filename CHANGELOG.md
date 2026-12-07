@@ -28,6 +28,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Fixed
 
+- A reply refused for no reply file keeps `prose` in `attempts.jsonl`: the turns of the agent's last run, its turn ceiling, the stop reason and the last 20 lines of its text, read from the agent's transcript. An agent that hit its turn ceiling is now told apart from one that skipped the write.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
 

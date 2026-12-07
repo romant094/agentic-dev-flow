@@ -19,6 +19,11 @@
 // agents also worked on another change (an orchestrator running several changes): the change's
 // own agent trees and the orchestrator's records made while they ran. When that share cannot be
 // told, the change has no transcripts, `{ value: null, reason }`, rather than the whole session.
+//
+// A refused agent's last run (`refusedRun`, for a reply in prose with no reply file,
+// lib/attempts.mjs missingReply): the agent of the dispatch name in the current session, the
+// newest when a retry made two; its turns since its dispatch prompt or resume message, its last
+// stop reason, and the tail of its last text (`lastRun`). Not found is `{ none: reason }`.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -479,4 +484,76 @@ export function readTranscripts({ repoPath, commonDir = null, branch = null, bas
   const shared = sessions.filter((s) => s.shared)
   if (shared.length > 0) return absent(shared.map((s) => s.shared).join('; '))
   return present({ runtime: RUNTIME, projectsDir, keys, sessions, unresolved })
+}
+
+// ---------------------------------------------------------------- the refused agent's last run
+
+// The tail of a refused agent's text: its last lines, cut at the start to at most this many
+// characters.
+export const TAIL_LINES = 20
+export const TAIL_CHARS = 2000
+
+// A run starts after the last user record of the controller: text that is not blank and no tool
+// result, neither a meta record (the runtime's own text, a loaded skill) nor a compaction summary.
+// That is the dispatch prompt or the resume message.
+const startsRun = (r) => r.type === 'user' && !r.isMeta && !r.isCompactSummary && (userText(r) ?? '').trim() !== ''
+
+// One agent's last run, from its transcript records; with no start, the whole transcript.
+// `turns` counts its responses (`responses`), as the metrics count turns, anew after a resume as
+// the runtime's ceiling counts them. `stopReason` is the `stop_reason` of its last assistant
+// record. `tail` is the text of its last response that holds text, every text block of that
+// message joined, trailing whitespace dropped, then cut to TAIL_LINES lines and TAIL_CHARS
+// characters (`truncated`); null when no response of the run holds text.
+export function lastRun(records) {
+  const run = records.slice(records.findLastIndex(startsRun) + 1)
+  const assistant = run.filter((r) => r.type === 'assistant' && r.message && typeof r.message === 'object' && r.message.model !== '<synthetic>')
+  // The content blocks of each response, grouped by message id as `responses` groups them.
+  const byId = new Map()
+  for (const record of assistant) {
+    const key = record.message.id ?? Symbol('no-id')
+    if (!byId.has(key)) byId.set(key, [])
+    if (Array.isArray(record.message.content)) byId.get(key).push(...record.message.content)
+  }
+  const texts = [...byId.values()].map((blocks) => blocks.filter((b) => b?.type === 'text' && typeof b.text === 'string'))
+  const last = texts.findLast((blocks) => blocks.some((b) => b.text.trim() !== ''))
+  const text = last ? last.map((b) => b.text).join('\n').trimEnd() : null
+  return { turns: responses(run).length, stopReason: assistant.at(-1)?.message.stop_reason ?? null, ...tailOf(text) }
+}
+
+function tailOf(text) {
+  if (text === null) return { tail: null, truncated: false }
+  const lines = text.split('\n')
+  const kept = lines.slice(-TAIL_LINES).join('\n')
+  const chars = [...kept]
+  return { tail: chars.length > TAIL_CHARS ? chars.slice(-TAIL_CHARS).join('') : kept, truncated: lines.length > TAIL_LINES || chars.length > TAIL_CHARS }
+}
+
+// The last run of the agent dispatched as `name` in the session `sessionId`: an agent under one
+// of the change's project keys whose `.meta.json` `description` is the name (the controller sets
+// the dispatch name as the description) and that has a transcript; of several (a fresh retry),
+// the one with the latest record. Returns `{ agentId, agentType, turns, stopReason, tail,
+// truncated }`, or `{ none: reason }`; a reason names no host path. A read that fails throws.
+export function refusedRun({ name, sessionId, repoPath, commonDir = null, projectsDir = defaultProjectsDir(), runtime = RUNTIME }) {
+  if (runtime !== RUNTIME) return { none: `transcripts of runtime ${runtime} are not read` }
+  if (!sessionId) return { none: 'no session id: CLAUDE_CODE_SESSION_ID is not set' }
+  if (!existsSync(projectsDir)) return { none: 'no transcript directory' }
+  const entries = readdirSync(projectsDir)
+  const keys = projectKeys({ repoPath, commonDir, entries }).filter((k) => entries.includes(k))
+  if (keys.length === 0) return { none: "no project key of the change's checkout" }
+  let newest = null
+  for (const key of keys) {
+    const dir = join(projectsDir, key, sessionId, 'subagents')
+    if (!existsSync(dir)) continue
+    const names = readdirSync(dir)
+    for (const agentId of agentIds(names)) {
+      if (!names.includes(`agent-${agentId}.jsonl`) || !names.includes(`agent-${agentId}.meta.json`)) continue
+      const meta = readMeta(join(dir, `agent-${agentId}.meta.json`))
+      if (meta.description !== name) continue
+      const records = readParsed(join(dir, `agent-${agentId}.jsonl`))
+      const last = timestamps(records).sort().at(-1) ?? ''
+      if (newest === null || last > newest.last) newest = { agentId, agentType: meta.agentType ?? null, records, last }
+    }
+  }
+  if (newest === null) return { none: `no agent "${name}" in session ${sessionId}` }
+  return { agentId: newest.agentId, agentType: newest.agentType, ...lastRun(newest.records) }
 }

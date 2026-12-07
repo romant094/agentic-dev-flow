@@ -15,6 +15,8 @@ The flow measures how each change ran. The measure is one record for each change
 
 **Where it is kept.** In the repository. The record is `metrics.json` in the archived change, and the price table is in `.adf/prices/`. The project commits both.
 
+**A refused reply.** When an agent replies in prose and writes no reply file, its refusal in `.superpowers/sdd/<change>/attempts.jsonl` keeps `prose`: the turns of the agent's last run, the turn ceiling of its level, the stop reason, and the last 20 lines of its text, at most 2,000 characters. A script reads them from the agent's own transcript. The log is git-ignored. With metrics on, `/adf:archive` commits a copy of the log beside the record, so the text is pushed with the archive. With metrics off, no copy is made, and the text goes away with the worktree.
+
 **What leaves the machine.** Only one request: the fetch of the public model price page. The record itself goes nowhere.
 
 **Why to keep it on.** The retrospective reads the records. With them, it finds the stages that cost much and catch nothing, and it names them as removal candidates.

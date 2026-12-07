@@ -3,13 +3,19 @@
 // fixed-form name (lib/dispatch.mjs parseName), never by a reply's content. A retrospective
 // serves no change and keeps its own, `.superpowers/retro/<id>/attempts.jsonl` (lib/retro.mjs).
 //
-//   { name, at, event: "dispatch" }                           the dispatch was sent (or resent)
-//   { name, at, event: "invalid", file, errors, mode, next }  its reply was refused
-//   { name, at, event: "valid", file, result? }               its reply was accepted
+//   { name, at, event: "dispatch" }                                   the dispatch was sent (or resent)
+//   { name, at, event: "invalid", file, errors, mode, next, prose? }  its reply was refused
+//   { name, at, event: "valid", file, result? }                       its reply was accepted
 //
 // A line with no `event` is the format `dispatch.mjs attempt` wrote before the events, `{ name,
 // at }`, and reads as a `dispatch`; `roundOf` reads names alone, so it counts the same rounds over
 // either form.
+//
+// `prose` is only on a refusal for a missing reply file (missingReply): the agent replied in prose
+// and wrote no file. It holds the agent's last run, read from its own transcript
+// (lib/transcripts.mjs refusedRun): `{ turns, maxTurns, atCeiling, stopReason, tail, truncated }`,
+// so a reader tells an agent at its turn ceiling from one that skipped the write. When the run
+// cannot be read, `{ none: reason }`; the refusal is recorded all the same.
 //
 // The retry rule (apply.md, archive.md, review.md): a refused reply goes back once; a second
 // refused reply of one name stops it. The first invalid reply gives `retry`, the second `stop`,
@@ -26,11 +32,15 @@
 // the metrics count them all; only the limit counts the name's events after the last reset.
 // `recordDispatch` and `recordReply` name that reset on a `stop` (`reset`, resetHint), for every
 // name but a role whose run restarts its own count.
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { DispatchError, MAX_ATTEMPTS, parseName, sddDir, verifyDirOf } from './dispatch.mjs'
+import { AGENTS_DIR, agentTexts, DispatchError, MAX_ATTEMPTS, parseName, sddDir, verifyDirOf } from './dispatch.mjs'
 import { appendAttemptReset, applyRound, ATTEMPT_RESET, readRecords } from './ledger.mjs'
+import { levelOf, maxTurnsFromAgents } from './metrics-facts.mjs'
+import { detectRuntime, sessionId } from './runtime.mjs'
+import { defaultProjectsDir, refusedRun } from './transcripts.mjs'
 
 export const EVENTS = ['dispatch', 'invalid', 'valid']
 export const attemptsFile = (root, change) => join(sddDir(root, change), 'attempts.jsonl')
@@ -139,8 +149,9 @@ const withReset = (change, name, out) => {
   return reset ? { ...out, reset } : out
 }
 
-// The same, into the log `logFile`.
-export function recordReplyAt(logFile, { name, file, errors = [], result, resume = true, since = null, skip = 0, now = new Date().toISOString() }) {
+// The same, into the log `logFile`. `prose` (missingReply) goes last on an invalid event; a valid
+// event never carries it.
+export function recordReplyAt(logFile, { name, file, errors = [], result, prose, resume = true, since = null, skip = 0, now = new Date().toISOString() }) {
   checkName(name)
   const before = standing(readLog(logFile), name, { since, skip })
   if (before.next === 'stop') throw new DispatchError(`${name} stopped after ${before.invalid} invalid replies; nothing it replies is recorded`)
@@ -151,8 +162,43 @@ export function recordReplyAt(logFile, { name, file, errors = [], result, resume
   const invalid = before.invalid + 1
   const next = nextForInvalid(invalid)
   const mode = next === 'retry' ? (resume ? 'resume' : 'fresh') : null
-  const log = append(logFile, { name, at: now, event: 'invalid', file, errors, mode, next })
+  const log = append(logFile, { name, at: now, event: 'invalid', file, errors, mode, next, ...(prose === undefined ? {} : { prose }) })
   return { ok: false, valid: false, errors, next, mode, invalid, replyFile: file, log }
+}
+
+// ---------------------------------------------------------------- a reply in prose
+
+// The one error of a reply with no reply file, for every caller that refuses it.
+export const missingReplyError = (path) => `no reply file ${path}: a reply that is prose and no file is a refusal`
+
+// A reply with no reply file at `path`, from the agent dispatched as `name` for the checkout
+// `repoPath`: `{ errors: [missingReplyError], prose }`. `prose` is the agent's last run
+// (lib/transcripts.mjs refusedRun) with the turn ceiling of its level, `maxTurns` (from the agent
+// files, null for an unknown level) and `atCeiling` (null with no ceiling); or `{ none: reason }`
+// when the run is not found or its read throws. Never throws: the refusal is recorded either way.
+export function missingReply(path, { name, repoPath, env = process.env, runtime = detectRuntime({ env }), projectsDir = defaultProjectsDir(), agentsDir = AGENTS_DIR } = {}) {
+  let prose
+  try {
+    const run = refusedRun({ name, sessionId: sessionId(runtime, env), repoPath, commonDir: gitCommonDir(repoPath), projectsDir, runtime })
+    if (run.none !== undefined) prose = { none: run.none }
+    else {
+      const level = levelOf(run.agentType)
+      const maxTurns = level === null ? null : (maxTurnsFromAgents(agentTexts(agentsDir))[level] ?? null)
+      const { turns, stopReason, tail, truncated } = run
+      prose = { turns, maxTurns, atCeiling: maxTurns === null ? null : turns >= maxTurns, stopReason, tail, truncated }
+    }
+  } catch (error) {
+    prose = { none: error.message }
+  }
+  return { errors: [missingReplyError(path)], prose }
+}
+
+function gitCommonDir(repoPath) {
+  try {
+    return execFileSync('git', ['-C', repoPath, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null
+  } catch {
+    return null
+  }
 }
 
 // ---------------------------------------------------------------- the developer reset
