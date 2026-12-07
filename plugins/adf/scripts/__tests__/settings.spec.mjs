@@ -78,6 +78,22 @@ test('sharedFiles: an empty list by default, globs inside the project, a path ou
   assert.throws(() => setSetting(root, 'sharedFiles', ['/abs/x']), /sharedFiles: "\/abs\/x" is not a path inside the project/)
 })
 
+test('a settings file without sharedFiles reads it as []; setting another key does not add it', () => {
+  const root = tmp()
+  put(root, '{"packages":["a"]}')
+  assert.deepEqual(readSettings(root).sharedFiles, [])
+  setSetting(root, 'formatCommand', 'x {files}')
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(root, SETTINGS_FILE), 'utf8'))), ['packages', 'formatCommand'])
+})
+
+test('sharedFiles refuses a leading ./ and a trailing /, which match no file, with the hint to write a glob from the project root', () => {
+  const root = tmp()
+  assert.throws(() => setSetting(root, 'sharedFiles', ['./i18n/locales/*.json']), /\$\.sharedFiles: "\.\/i18n\/locales\/\*\.json" matches no file: write a glob relative to the project root/)
+  assert.throws(() => setSetting(root, 'sharedFiles', ['i18n/locales/']), /\$\.sharedFiles: "i18n\/locales\/" matches no file: write a glob relative to the project root/)
+  assert.equal(existsSync(join(root, SETTINGS_FILE)), false, 'nothing written')
+  assert.deepEqual(settingsErrors({ sharedFiles: ['i18n/locales/*.json', 'i18n/locales/**'] }), [])
+})
+
 test('settingsOf reads a settings text over the defaults and names the given place in an error', () => {
   assert.deepEqual(settingsOf(null), DEFAULTS)
   assert.deepEqual(settingsOf('{"sharedFiles":["a/*.json"]}').sharedFiles, ['a/*.json'])

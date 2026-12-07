@@ -59,6 +59,11 @@ export function settingsErrors(value) {
   if (errors.length > 0) return errors
   for (const key of ONE_LINE) if (typeof value[key] === 'string' && /[\r\n]/.test(value[key])) errors.push(`$.${key}: must be one line`)
   for (const key of PATHS) for (const path of value[key] ?? []) if (!inside(path)) errors.push(`$.${key}: "${path}" is not a path inside the project`)
+  // A shared-files glob is matched against paths relative to the project root (globToRegExp): a
+  // leading `./` or a trailing `/` matches no file, and the rule would do nothing.
+  for (const glob of value.sharedFiles ?? []) {
+    if (glob.startsWith('./') || glob.endsWith('/')) errors.push(`$.sharedFiles: "${glob}" matches no file: write a glob relative to the project root, with no leading ./ and no trailing /, such as i18n/locales/*.json`)
+  }
   for (const [i, step] of (value.worktreePreparation ?? []).entries()) {
     if (/[\r\n]/.test(step.command)) errors.push(`$.worktreePreparation[${i}].command: must be one line`)
     for (const path of step.inputs) if (!inside(path)) errors.push(`$.worktreePreparation[${i}].inputs: "${path}" is not a path inside the project`)

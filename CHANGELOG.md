@@ -10,7 +10,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Added
 
-- `sharedFiles` in `adf/settings.json`: the files many changes edit, such as locale files. `/adf:init` writes an empty list; an absent key reads as one.
+- `sharedFiles` in `adf/settings.json`: the files many changes edit, such as locale files. `/adf:init` writes an empty list; an absent key reads as one. A glob with a leading `./` or a trailing `/` matches no file, and the settings refuse it.
 - `adf-jira` 0.7.0: the profile records the issue link types and, per issue type, the create-screen fields and the allowed priorities. `/adf-jira:setup` asks for the debt epic, the priority rule at creation and its justification line, the assignee of a new issue, the link type names and the consolidation resolution, and records them in `conventions.md`.
 - `adf-jira` 0.7.0: a default link table, `references/links.md`, for `task`, `epic`, `bulk`, `comment` and `sync-debt`. A relation is always a Jira link, never a key in a comment.
 - `adf-jira` 0.7.0: `/adf-jira:versions` creates, renames, dates and releases project versions, the unresolved issues moved, behind the two-phase plan gate.
