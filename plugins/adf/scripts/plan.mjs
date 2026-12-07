@@ -46,7 +46,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { changeDir, globToRegExp, inferChange } from './lib/changes.mjs'
-import { appendScripted, applyRound, readRecords } from './lib/ledger.mjs'
+import { appendScripted, applyRound, frozenOf, readRecords } from './lib/ledger.mjs'
 import { failingChecks, lastVerdict } from './lib/preflight.mjs'
 import { checkCommitPlace, commitPaths } from './lib/commit.mjs'
 import { groupState } from './lib/groups.mjs'
@@ -106,8 +106,6 @@ function options(argv, flags, switches = []) {
 }
 
 const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null)
-// The groups the current apply round froze; none in round 0.
-const frozenOf = (root, change) => applyRound(readRecords(root, change))?.frozen ?? []
 const rel = (change, file) => `${CHANGES_DIR}/${change}/${file}`
 
 function changeFiles(root, change) {

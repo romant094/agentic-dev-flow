@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path'
 import { isProtected, readBranches } from './branches.mjs'
 import { attemptsFile } from './attempts.mjs'
 import { ARCHIVE, CHANGES_DIR } from './changes.mjs'
-import { ledgerPath } from './ledger.mjs'
+import { frozenOf, ledgerPath } from './ledger.mjs'
 import { parseName, planDispatch } from './dispatch.mjs'
 import { mainCheckout } from './installed.mjs'
 import { gitIn } from './workspace.mjs'
@@ -138,10 +138,11 @@ export function targetsOf(root, change, names) {
     // a task or group dispatch then refuses, naming the missing plan
   }
   const main = mainCheckout(root)
+  const frozen = frozenOf(root, change)
   return names.map((name) => {
     const parts = parseName(name)
     if (!parts) throw new Error(`"${name}" is not a dispatch name in the fixed form`)
-    return { name, worktree: planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync }).worktree }
+    return { name, worktree: planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen }).worktree }
   })
 }
 

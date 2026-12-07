@@ -218,6 +218,12 @@ export function applyRound(records) {
   return { round: Number(first.round), at: first.at, base: first.base, verify: first.verify, group: first.group === 'none' ? null : first.group, frozen: list(first.frozen), checks: list(first.checks), tasks: of.map((r) => r.task) }
 }
 
+// The groups the current apply round froze, from the change's records; none in round 0. Every
+// script that places a task's dispatch or counts the single-group case passes them on.
+export function frozenOf(root, change) {
+  return applyRound(readRecords(root, change))?.frozen ?? []
+}
+
 export function appendScripted(root, change, kind, fields, { env = process.env, now = new Date().toISOString() } = {}) {
   const keys = SCRIPTED[kind]
   if (!keys) throw new Error(`"${kind}" is no scripted record; one of: ${Object.keys(SCRIPTED).join(', ')}`)

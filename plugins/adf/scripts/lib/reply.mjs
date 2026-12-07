@@ -71,7 +71,7 @@ import { attemptsFile } from './attempts.mjs'
 import { globToRegExp } from './changes.mjs'
 import { APPLY_SCHEMAS, parseGraph, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
-import { isSweepId, readRecords } from './ledger.mjs'
+import { frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
 import { parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
@@ -350,7 +350,7 @@ export function replyContext(root, change, name, { main = root } = {}) {
     if (parts.role === 'impl' || parts.role === 'fix') {
       const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
       if (planText === null) throw new Error(`${CHANGES_DIR}/${change}/plan.md does not exist`)
-      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync })
+      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change) })
       Object.assign(ctx, { planText, worktree: plan.worktree, scope: scopeOf(planText, parts) })
     }
     if ([...REVIEW_ROLES, 're-review'].includes(parts.role)) {

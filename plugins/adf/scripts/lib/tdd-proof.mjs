@@ -39,6 +39,7 @@ import { dirname, join, resolve } from 'node:path'
 import { attemptsFile, parseEvents, readLog } from './attempts.mjs'
 import { planDispatch } from './dispatch.mjs'
 import { mainCheckout } from './installed.mjs'
+import { frozenOf } from './ledger.mjs'
 import { planInputs } from './plan.mjs'
 import { provisionWorktree, teardownWorktree } from './provision.mjs'
 import { refusePinnedPaths, runOnce } from './suite.mjs'
@@ -221,7 +222,7 @@ export function taskProof(root, change, task, { planText, main = mainCheckout(ro
   const file = taskProofFile(root, change, task)
   const kept = readTaskProof(root, change, task)
   if (kept?.commit === commit && kept.test === test && sameSet(kept.share, share)) return { ran: true, cached: true, ...kept }
-  const { worktree } = planDispatch({ change, role: 'impl', task }, { root, main, planText, exists: existsSync })
+  const { worktree } = planDispatch({ change, role: 'impl', task }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change) })
   let result
   try {
     result = prove(worktree, { change, commit, test, share, root })

@@ -87,4 +87,6 @@ After a `FAIL` from `/adf:verify` that needs a code change, open an apply round:
 
 `plan.mjs reopen` appends the task to `tasks.md` and `plan.md`, and commits both files.
 
+The groups merged before the round do not count. So a round with one group of its own runs its tasks in the change worktree.
+
 The Codex form of each command is in [the Codex page](../getting-started/codex.md).
