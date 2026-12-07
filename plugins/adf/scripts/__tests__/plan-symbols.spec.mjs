@@ -603,6 +603,26 @@ test('a Consumes symbol the change made is exempt where a file that holds it is;
     (await checkObjects(world({ ...foreign, phase: 'apply' }))).map((f) => [f.kind, f.symbol]),
     [['not-at-base', 'helperFn']]
   )
+  // A directory a symbol is consumed "in" is no exemption: a sibling file the change made or
+  // changed does not make a foreign file's symbol the change's own.
+  const sibling = (files) => [task(1, files), withIface(2, '- Test: `src/ok.ts`', '- Consumes: `foreignFn` in `src/lib/`.')].join('\n')
+  const lib = {
+    fs: { 'src/lib/': '', 'src/lib/a.ts': 'a', 'src/lib/far.ts': 'export const foreignFn = 1', 'src/ok.ts': 'x' },
+    base: { fs: { 'src/lib/': 'a.ts', 'src/lib/a.ts': 'a', 'src/ok.ts': 'x' } },
+    grep: { foreignFn: ['src/lib/far.ts'] }
+  }
+  const refused = [[2, 'not-at-base', 'foreignFn']]
+  const rows = async (w) => (await checkObjects(world(w))).map((f) => [f.task, f.kind, f.symbol])
+  // At the first propose, an earlier open task creates a file under the directory.
+  assert.deepEqual(await rows({ ...lib, plan: sibling('- Create: `src/lib/new.ts` — x'), tasks: '- [ ] 1.1 a\n- [ ] 2.1 b' }), refused)
+  // At a later propose, a done task modified a file under it.
+  const modifiesA = sibling('- Modify: `src/lib/a.ts` — x')
+  assert.deepEqual(await rows({ ...lib, plan: modifiesA, tasks: '- [x] 1.1 a\n- [ ] 2.1 b' }), refused)
+  // At apply, the branch modified a file under it.
+  assert.deepEqual(
+    await rows({ ...lib, plan: modifiesA, tasks: '- [ ] 1.1 a\n- [ ] 2.1 b', modified: ['src/lib/a.ts'], phase: 'apply' }),
+    refused
+  )
 })
 
 test("a Modify bullet's identifier must be in its file at propose: content-missing warns, Interfaces and earlier tasks excuse it, and the fork point must hold it", async () => {

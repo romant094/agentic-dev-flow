@@ -10,9 +10,9 @@
 // readers: `baseRead` (a file's text there, or null) and `baseGrep` (a word anywhere there). A
 // path, a Consumes symbol or a Modify identifier that is in the worktree but not at the fork
 // point is `not-at-base`, unless the change made it: an earlier task creates the path, a done
-// task's Files name it, or at --phase apply the branch changed it (for a directory, a path
-// under it). A symbol or an identifier is exempt when a worktree file that holds it is, and a
-// Consumes symbol also when an earlier task produces it. At --phase propose an identifier a
+// task's Files name it, or at --phase apply the branch changed it (for a directory Files path,
+// a path under it). A symbol or an identifier is exempt when a worktree file that holds it is,
+// and a Consumes symbol also when an earlier task produces it. At --phase propose an identifier a
 // Modify bullet names must be in its file (`content-missing`): a warning, since the identifier
 // shape is a heuristic; the task's Interfaces or an earlier task's Produces excuse only this
 // warning. A warning never fails the check (`isError`).
@@ -427,7 +427,9 @@ export async function checkPlanSymbols({
         continue
       }
       // A symbol in a file the change made or changed is the change's own, with a path or not.
-      if ((c.path && exempt(c.path)) || holders.some(exempt)) continue
+      // A directory path is no exemption: a sibling file the change touched says nothing of
+      // the file that holds the symbol, which the holder test checks.
+      if ((c.path && !isDir(c.path) && exempt(c.path)) || holders.some(exempt)) continue
       if (c.path && (await baseHas([c.path], c.symbol))) continue
       if (await baseGrep(c.symbol)) continue
       say('not-at-base', where, `Consumes ${c.symbol}`, `found in the worktree but not at the fork point of the change's base${at}`)
