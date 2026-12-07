@@ -60,7 +60,7 @@ export async function main(argv, deps = {}) {
   if (!confirm) {
     plan.digest = rowsDigest(plan.rows)
     writeFileSync(path, `${JSON.stringify(plan, null, 2)}\n`, 'utf8')
-    out(renderPlan({ plan: resolvePlaceholders(plan, values), planPath: path, title }))
+    out(renderPlan({ plan: resolvePlaceholders(plan, values), planPath: path, title, linkTypes: facts.linkTypes ?? [] }))
     out('\nRe-run with --confirm to apply.')
     return 1
   }

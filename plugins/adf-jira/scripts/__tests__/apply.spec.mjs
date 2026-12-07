@@ -515,7 +515,15 @@ describe('applyPlan descriptionBlock steps', () => {
     assert.equal(puts.length, 0)
     assert.equal(outcome.skippedDrift, 1)
     assert.equal(plan.rows[0].state, 'skipped-drift')
-    assert.match(plan.rows[0].error, /end line is missing/)
+    assert.match(plan.rows[0].error, /the block's end line is missing; fix the description by hand/)
+  })
+
+  it('descriptionBlock: an end line without a start line skips the row as drifted, and appends no second block', async () => {
+    const { outcome, plan, puts } = await run('Intro\n\n* old\n\nMirrored from the technical debt tree debt: y\n')
+    assert.equal(puts.length, 0)
+    assert.equal(outcome.skippedDrift, 1)
+    assert.equal(plan.rows[0].state, 'skipped-drift')
+    assert.match(plan.rows[0].error, /the block's first line is missing; fix the description by hand/)
   })
 
   it('descriptionBlock: a line a person wrote that only begins with the start text is not the block start', async () => {

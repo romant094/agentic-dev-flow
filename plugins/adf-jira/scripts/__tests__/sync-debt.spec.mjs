@@ -156,7 +156,7 @@ describe('sync-debt.mjs state reads Jira', () => {
   })
 
   it('mentions keep allowlisted keys next to punctuation and drop device-model tokens', async () => {
-    const title = 'Index parse duplicated again, see PROJ-21 (PROJ-7) and RY-ABC12-52.'
+    const title = 'Index parse duplicated again, see PROJ-21 (PROJ-7) and ZZ-ABC12-52.'
     const tree = (tracker) => host({ files: { 'debt/snmp/index.md': SNMP.replace('Index parse duplicated again | `a.ts:80` | debt | c2 | |', `${title} | \`a.ts:80\` | debt | c2 | ${tracker} |`) } })
     const joined = await call(tree('PROJ-7'), 'state')
     assert.deepEqual(joined.mentions.entries['snmp-03'], ['PROJ-21'])

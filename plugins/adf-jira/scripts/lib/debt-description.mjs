@@ -12,10 +12,7 @@
 // head line and its last tail line mark it (blockMarkers), so a rerun replaces only the block and
 // a person's text above or below it stays. A template must have a non-blank head and tail. A
 // description of the previous, one-entry template (PREVIOUS_SHAPE) is sync-debt's own whole: the
-// first sync renders it again as the group's block. debtShape is the shape of a whole rendered
-// description: a regular expression over its non-blank lines (lib/apply.mjs bodyLines), the head
-// and the tail literal, the entries block repeated once or more with any value in each
-// placeholder.
+// first sync renders it again as the group's block.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeWiki, parseTemplate } from './comment.mjs'
@@ -90,12 +87,6 @@ function linePattern(line, root) {
 }
 
 const nonBlank = (lines) => lines.map((l) => l.trim()).filter(Boolean)
-const patterns = (lines, root) => nonBlank(lines).map((l) => `${linePattern(l, root)}\\n`).join('')
-
-// The shape every description this template renders has, for any non-empty list of entries.
-export function debtShape(template, { root }) {
-  return `^${patterns(template.head, root)}(?:${patterns(template.entry, root)})+${patterns(template.tail, root)}$`
-}
 
 // The shape of the description sync-debt wrote before the group template, one issue per entry:
 // the entry's full title, its Anchors and Class lines, and the footer naming the tree's block

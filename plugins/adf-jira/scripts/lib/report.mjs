@@ -3,7 +3,7 @@
 const DEFAULT_SAMPLE = 3
 const COMMENT_LIMIT = 100
 
-export function renderPlan({ plan, planPath, title, excluded = [], sampleSize = DEFAULT_SAMPLE }) {
+export function renderPlan({ plan, planPath, title, excluded = [], sampleSize = DEFAULT_SAMPLE, linkTypes = [] }) {
   const lines = [title, '']
 
   if (plan.rows.length === 0) {
@@ -12,7 +12,7 @@ export function renderPlan({ plan, planPath, title, excluded = [], sampleSize = 
     return lines.join('\n')
   }
 
-  for (const group of groupRows(plan.rows)) {
+  for (const group of groupRows(plan.rows, linkTypes)) {
     lines.push(`  ${group.rows.length} × ${group.shape}`)
     for (const field of group.fields) lines.push(`              ${field}`)
     lines.push('')
@@ -34,11 +34,11 @@ export function renderPlan({ plan, planPath, title, excluded = [], sampleSize = 
   return lines.join('\n')
 }
 
-function groupRows(rows) {
+function groupRows(rows, linkTypes) {
   const groups = new Map()
   for (const row of rows) {
     const shape = describeShape(row)
-    const fields = describeFields(row)
+    const fields = describeFields(row, linkTypes)
     const signature = `${shape}|${fields.join('|')}`
     const existing = groups.get(signature)
     if (existing) existing.rows.push(row)
@@ -61,9 +61,9 @@ function describeShape(row) {
     const date = worklog.started?.slice(0, 10)
     return date === undefined ? `worklog ${worklog.timeSpent}` : `worklog ${worklog.timeSpent} on ${date}`
   }
-  const link = row.steps.find((s) => s.link !== undefined)?.link
-  if (link !== undefined) {
-    return `link ${link.type}: ${link.inwardIssue} -> ${link.outwardIssue}`
+  const links = row.steps.filter((s) => s.link !== undefined)
+  if (links.length > 0 && links.length === row.steps.length) {
+    return links.length === 1 ? 'link' : `${links.length} links`
   }
   if (row.steps.some((s) => s.descriptionBlock !== undefined)) return 'description block'
   const comment = row.steps.find((s) => s.comment !== undefined)?.comment
@@ -76,7 +76,7 @@ function describeShape(row) {
   return `${[row.from ?? '?', ...stops].join(' → ')}   (${hops})`
 }
 
-function describeFields(row) {
+function describeFields(row, linkTypes) {
   const out = []
   for (const step of row.steps) {
     if (step.version !== undefined) {
@@ -88,6 +88,11 @@ function describeFields(row) {
     }
     if (step.worklog?.comment !== undefined) {
       out.push(truncate(step.worklog.comment, COMMENT_LIMIT))
+    }
+    if (step.link !== undefined) {
+      const { type, inwardIssue, outwardIssue } = step.link
+      const outward = linkTypes.find((t) => t.name === type)?.outward ?? type
+      out.push(`${inwardIssue} ${outward} ${outwardIssue}`)
     }
     if (step.descriptionBlock !== undefined) {
       out.push(truncate(step.descriptionBlock.text, COMMENT_LIMIT))

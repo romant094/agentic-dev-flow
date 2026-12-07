@@ -27,7 +27,9 @@ export function planCheckErrors(plan, facts) {
   const known = (facts.linkTypes ?? []).map((t) => t.name)
   const links = plan.rows.flatMap((row) => row.steps.filter((s) => s.link !== undefined).map((s) => s.link))
   if (links.length > 0 && known.length === 0) {
-    errors.push('the plan has a link step, but discovered.json has no link types; run /adf-jira:setup to refresh the profile')
+    errors.push(Array.isArray(facts.linkTypes)
+      ? 'the plan has a link step, but the instance has no link types (issue linking may be disabled); run /adf-jira:setup to refresh the profile'
+      : 'the plan has a link step, but discovered.json has no link types; run /adf-jira:setup to refresh the profile')
   } else {
     for (const name of new Set(links.map((l) => l.type))) {
       if (!known.includes(name)) errors.push(`link type "${name}" is not in discovered.json (${known.join(', ')})`)

@@ -36,7 +36,7 @@
 
 1. A description a person edited so that the block's tail line is gone: the edit row is skipped as drifted and the description is not changed (Task 3 test `descriptionBlock: a start line without a later end line skips the row as drifted`).
 2. A description with Windows line ends (`\r\n`): the block is found and replaced, and an equal result sends nothing (Task 3 test `descriptionBlock: finds the markers in a description with CRLF line ends`).
-3. An entry title naming `(PROJ-12)`, `PROJ-12.` and a device model `RY-ABC12-52`: only `PROJ-12` is a mention (Task 4 test `mentions keep allowlisted keys next to punctuation and drop device-model tokens`).
+3. An entry title naming `(PROJ-12)`, `PROJ-12.` and a device model `ZZ-ABC12-52`: only `PROJ-12` is a mention (Task 4 test `mentions keep allowlisted keys next to punctuation and drop device-model tokens`).
 4. A create plan interrupted after the create and before its link: the rerun creates nothing and posts the link (Task 3 test `skips the create step on a rerun when the row already has createdKey, and runs its later steps`).
 5. `--epic` given while `config.debtEpic` names another key: refused with both keys named, nothing read (Task 4 test `takes the epic from --epic, falls back to config.debtEpic, and refuses two different keys`).
 
@@ -137,7 +137,7 @@
   - `mentionsOf(state, allowlist) -> { groups: { [key]: [key] }, entries: { [id]: [key] } }`.
   - `state` result adds `epic`, `missing`, `closed: [{ key, status, resolution, entries: [id] }]`, `candidates: { file, children, bugs, lines: [string] }`, `mentions`; each `groups[]` gains `issue`. The candidates file is `.adf/jira/sync-debt/candidates-<date>-<time>.json`: `{ version: 1, readAt, epic, candidates }`.
 
-- [ ] **Step 1: Write the failing tests** (fake Jira: `PROJ-1` Epic; `PROJ-7` Opened; `PROJ-9` Resolved with `fields: { resolution: { name: 'Fixed' } }`; `PROJ-20` Sub-task under `PROJ-1`, Opened, held by no entry; `PROJ-21` Bug, In Progress; `PROJ-22` Bug, Closed; one title of the tree reads `Index parse duplicated again, see PROJ-21 (PROJ-7) and RY-ABC12-52.`):
+- [ ] **Step 1: Write the failing tests** (fake Jira: `PROJ-1` Epic; `PROJ-7` Opened; `PROJ-9` Resolved with `fields: { resolution: { name: 'Fixed' } }`; `PROJ-20` Sub-task under `PROJ-1`, Opened, held by no entry; `PROJ-21` Bug, In Progress; `PROJ-22` Bug, Closed; one title of the tree reads `Index parse duplicated again, see PROJ-21 (PROJ-7) and ZZ-ABC12-52.`):
   - `reads each group's issue: status, initial, done, summary; lists a key Jira does not know under missing` — a group `PROJ-404` ends in `missing`.
   - `reports a group whose issue is done under closed, with its resolution and entries` — `closed` deep-equals `[{ key: 'PROJ-9', status: 'Resolved', resolution: 'Fixed', entries: ['ui-01'] }]`.
   - `writes the open epic children and open bugs no entry holds to a candidates file and prints one line each` — the file lists `PROJ-20` (`from: 'epic'`) and `PROJ-21` (`from: 'bug'`), not `PROJ-22`; `candidates.lines` has `PROJ-20 Sub-task Opened <summary>`.

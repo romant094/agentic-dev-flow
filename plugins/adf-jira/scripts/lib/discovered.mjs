@@ -128,8 +128,14 @@ export async function discover(client, projectKey, now) {
     priorities: (it.fields.priority?.allowedValues ?? []).map((v) => v.name)
   }))
 
-  const linkTypeReply = await client.get('/rest/api/2/issueLinkType')
-  const linkTypes = linkTypeReply.issueLinkTypes.map((l) => ({ id: l.id, name: l.name, inward: l.inward, outward: l.outward }))
+  // Issue linking can be disabled on an instance: the request then answers 404 or no list.
+  let linkTypeReply
+  try {
+    linkTypeReply = await client.get('/rest/api/2/issueLinkType')
+  } catch (error) {
+    if (error?.status !== 404) throw error
+  }
+  const linkTypes = (Array.isArray(linkTypeReply?.issueLinkTypes) ? linkTypeReply.issueLinkTypes : []).map((l) => ({ id: l.id, name: l.name, inward: l.inward, outward: l.outward }))
 
   const fields = await client.get('/rest/api/2/field')
   const fieldMap = {}

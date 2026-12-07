@@ -79,7 +79,7 @@ export async function readCandidates(client, { epic, facts, allowlist, held, ini
 }
 
 // The issue keys each group's entry titles name, and each entry's: only a key whose project is
-// in the allowlist counts (a device model like RY-ABC12-52 is not one); an entry's own group key
+// in the allowlist counts (a device model like ZZ-ABC12-52 is not one); an entry's own group key
 // is left out. { groups: { [key]: [key] }, entries: { [id]: [key] } }.
 export function mentionsOf(state, allowlist) {
   const keysIn = (title, own) => [...new Set(title.match(MENTION) ?? [])].filter((k) => k !== own && allowlist.includes(projectOf(k))).sort()

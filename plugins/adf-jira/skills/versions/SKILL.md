@@ -36,7 +36,7 @@ allowlist is refused. Show the developer the versions that matter to the request
 
 ## Step 2 — write the changes file
 
-Write `changes.json` in the scratchpad or the project's temp area, from the developer's words:
+Write `changes.json` in the versions plans directory (`plans.dir`, which `profile.mjs --skill versions` prints), from the developer's words:
 
 ```json
 {

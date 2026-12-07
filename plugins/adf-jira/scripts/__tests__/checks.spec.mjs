@@ -29,6 +29,12 @@ describe('planCheckErrors', () => {
     assert.match(planCheckErrors(linkPlan('Relates'), old)[0], /no link types; run \/adf-jira:setup/)
   })
 
+  it('names disabled issue linking when the profile has an empty list of link types', () => {
+    const errors = planCheckErrors(linkPlan('Relates'), { ...facts, linkTypes: [] })
+    assert.equal(errors.length, 1)
+    assert.match(errors[0], /the instance has no link types \(issue linking may be disabled\); run \/adf-jira:setup/)
+  })
+
   it('passes a link type the profile lists', () => {
     assert.deepEqual(planCheckErrors(linkPlan('Blocks'), facts), [])
   })

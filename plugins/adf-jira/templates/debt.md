@@ -14,7 +14,9 @@ anywhere. The first non-blank line above the entries block and the last non-blan
 it mark the block that sync-debt owns in the issue's description: a rerun replaces only that
 block, so a person's text above or below it stays. A template without these two lines is
 refused. The last line must be unique: no other line of the template may render as it, or the
-template is refused. A description of the one-entry template that sync-debt wrote before this
+template is refused. Changing the template's first or last line orphans the blocks already in
+Jira: a rerun finds no marker of the old block, and drifts the row or appends a second block.
+Edit those lines by hand in each issue first. A description of the one-entry template that sync-debt wrote before this
 template is replaced whole.
 
 <!-- description -->

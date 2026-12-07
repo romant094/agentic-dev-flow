@@ -41,7 +41,7 @@ export async function main(argv, deps = {}) {
   out(`\n${facts.instance.deploymentType} ${facts.instance.version} at ${facts.instance.baseUrl}`)
   out(`Project ${facts.project.key} — ${facts.project.name}`)
   out(`Issue types: ${facts.issueTypes.map((t) => t.name).join(', ')}`)
-  out(`Link types: ${facts.linkTypes.map((l) => `${l.name} (${l.outward} / ${l.inward})`).join(', ')}`)
+  out(facts.linkTypes.length === 0 ? 'Link types: none (issue linking may be disabled)' : `Link types: ${facts.linkTypes.map((l) => `${l.name} (${l.outward} / ${l.inward})`).join(', ')}`)
   for (const t of facts.issueTypes) {
     out(t.priorities.length > 0 ? `${t.name}: priority on the create screen (${t.priorities.join(', ')})` : `${t.name}: no priority on the create screen`)
   }

@@ -159,7 +159,7 @@ const UNCHANGED = 'unchanged'
 // Lines are split with `\r` removed. In order: `whole` (a regular expression tested against
 // bodyLines of the description) replaces all of it; else the lines from the first one that
 // equals `start` to the next one that `end` matches (tested on the trimmed line) are
-// replaced; a start line without a later end line is drift; else the text is appended after a
+// replaced; a start line without a later end line, or an end line without a start line, is drift; else the text is appended after a
 // blank line.
 export function mergeBlock(description, { start, end, whole, text }) {
   const source = String(description ?? '')
@@ -169,11 +169,13 @@ export function mergeBlock(description, { start, end, whole, text }) {
   if (from >= 0) {
     const endRe = new RegExp(end)
     const to = lines.findIndex((l, i) => i > from && endRe.test(l.trim()))
-    if (to < 0) return { drift: `The start line of the block is present but its end line is missing; left untouched.` }
+    if (to < 0) return { drift: `the block's end line is missing; fix the description by hand` }
     const head = from > 0 ? `${lines.slice(0, from).join('\n')}\n` : ''
     const tail = to + 1 < lines.length ? `\n${lines.slice(to + 1).join('\n')}` : ''
     return { description: `${head}${text}${tail}` }
   }
+  const endRe = new RegExp(end)
+  if (lines.some((l) => endRe.test(l.trim()))) return { drift: `the block's first line is missing; fix the description by hand` }
   const kept = source.replace(/\s+$/, '')
   return { description: kept === '' ? text : `${kept}\n\n${text}` }
 }

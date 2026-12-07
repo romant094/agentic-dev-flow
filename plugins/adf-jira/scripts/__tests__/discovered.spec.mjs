@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { JiraError } from '../lib/client.mjs'
 import { buildWorkflowGraph, discover } from '../lib/discovered.mjs'
 
 describe('buildWorkflowGraph', () => {
@@ -67,7 +68,10 @@ function makeClient(cfg) {
     if (path === '/rest/api/2/serverInfo') return { baseUrl: 'https://jira.example.com', version: '8.20.2', deploymentType: 'Server' }
     if (path === '/rest/api/2/project/DEMO') return { key: 'DEMO', name: 'Demo Project', issueTypes: [] }
     if (path.startsWith('/rest/api/2/issue/createmeta')) return { projects: [{ issuetypes: [] }] }
-    if (path === '/rest/api/2/issueLinkType') return { issueLinkTypes: LINK_TYPES }
+    if (path === '/rest/api/2/issueLinkType') {
+      if (cfg.linkTypeError) throw cfg.linkTypeError
+      return cfg.linkTypeReply ?? { issueLinkTypes: LINK_TYPES }
+    }
     if (path === '/rest/api/2/field') return []
     if (path === '/rest/api/2/project/DEMO/statuses') return [{ name: 'wf', statuses: cfg.statuses.map((name) => ({ name })) }]
     const transitionsMatch = path.match(/^\/rest\/api\/2\/issue\/([^/]+)\/transitions/)
@@ -127,6 +131,23 @@ describe('discover', () => {
     const facts = await discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z'))
 
     assert.deepEqual(facts.unsampledStatuses, [])
+  })
+
+  it('records no link types when the link type request answers 404, as on an instance with issue linking disabled', async () => {
+    const client = makeClient({ statuses: [], perStatus: {}, linkTypeError: new JiraError(404, ['No link types']) })
+    const facts = await discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z'))
+    assert.deepEqual(facts.linkTypes, [])
+  })
+
+  it('records no link types when the reply has no issueLinkTypes array', async () => {
+    const client = makeClient({ statuses: [], perStatus: {}, linkTypeReply: {} })
+    const facts = await discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z'))
+    assert.deepEqual(facts.linkTypes, [])
+  })
+
+  it('still rejects on any other error of the link type request', async () => {
+    const client = makeClient({ statuses: [], perStatus: {}, linkTypeError: new JiraError(500, ['boom']) })
+    await assert.rejects(discover(client, 'DEMO', new Date('2026-09-01T00:00:00Z')), /boom/)
   })
 
   it('still rejects when serverInfo fails, since that is not a per-status probe', async () => {

@@ -37,8 +37,8 @@ a client, another logs measured time. None of that is settled here.
 
 ## Step 1 — if the practice is not recorded, ask
 
-When `local.md` has no `## Worklog practice` section, or the run hits something that neither
-layer covers, **stop and ask**. Do not choose on the developer's behalf and do not copy another
+When neither layer covers the run (`local.md` has no `## Worklog practice` section, and
+`conventions.md` is silent on the point), **stop and ask**. Do not choose on the developer's behalf and do not copy another
 developer's practice.
 
 Open it plainly: how do they want their worklogs filled? Let them describe it in their own

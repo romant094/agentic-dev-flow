@@ -161,7 +161,7 @@ both named. The guide marks `config.debtEpic` as kept for compatibility only.
   (key, type, status, summary). `check-groups` and `plan` read only the keys the grouping
   names;
 - `mentions` (1d): per group and per keyless entry, the issue keys its titles name. A key
-  counts only when its project is in the allowlist (a device model like `RY-ABC12-52` is not a
+  counts only when its project is in the allowlist (a device model like `ZZ-ABC12-52` is not a
   key). The group's own key is left out.
 
 **The grouping** gains fields:
@@ -359,6 +359,8 @@ Built on the branch `feat/28-jira-team-rules`. Nothing is released.
 ### What a host sets after the next release
 
 1. Run `/adf-jira:setup` again, to refresh `discovered.json`.
+   A host template named by `config.debtTemplate` needs a non-blank line above and a non-blank line
+   below the entries block, and a unique last line, or `plan` refuses it.
 2. In `conventions.md`, record:
    - the debt epic key;
    - the priority rule and the justification line;

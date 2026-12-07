@@ -150,7 +150,8 @@ Set both on every created issue, from `conventions.md`:
 
 - **Priority.** Use the priority rule at creation. The value is a name from the `priorities` of
   the type in `discovered.json`; `apply-plan.mjs` refuses a plan with another value, and a plan
-  with no priority for a type whose create screen takes one.
+  with no priority for a type whose create screen takes one. Leave `priority` out when the
+  type's `priorities` in `discovered.json` is empty.
 - **Justification.** When `conventions.md` asks for a justification line, put it in the
   description.
 - **Assignee.** Use the assignee rule: one of `<JIRA_ASSIGNEE>`, `<JIRA_PM>`, `<JIRA_QA>`, or no

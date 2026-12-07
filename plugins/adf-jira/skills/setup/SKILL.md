@@ -99,7 +99,8 @@ Ask about:
    like in this project? Record the anchor, so estimates stay consistent between runs
    rather than being re-invented.
 3. **Definition of done.** Which status counts as done, and which `resolution` value
-   means it. Take the allowed values from `discovered.json` rather than inventing them.
+   means it. The resolution names are the `allowedValues.resolution` of a transition that requires
+   `resolution` in the `workflow` of `discovered.json`; when none is recorded, ask the developer.
 4. **Conventional fields.** Which fields the team always fills even where Jira treats
    them as optional.
 5. **Start of work and hand-off.** Which status an issue takes when work starts, which
@@ -124,7 +125,9 @@ Ask about:
    `Blocks`, `Duplicate` and `Relates`. Ask only for the names that differ from the `linkTypes`
    of `discovered.json`, and record the mapping.
 10. **Consolidation resolution.** The `resolution` that closes an issue consolidated into
-    another, for a duplicate as well. Take the allowed values from `discovered.json`.
+    another, for a duplicate as well. The resolution names are the `allowedValues.resolution` of a
+    transition that requires `resolution` in the `workflow` of `discovered.json`; when none is
+    recorded, ask the developer.
 
 Write the answers to `conventions.md` as prose with a short table for the field and status
 decisions. Never overwrite an existing answer without showing it and asking.
