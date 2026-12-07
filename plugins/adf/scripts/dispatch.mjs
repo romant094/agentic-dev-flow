@@ -117,8 +117,8 @@
 // .superpowers/sdd/<change>/deferred.json and carries what the earlier reviews deferred. In an
 // apply round the final review's loop, the sweep's findings and consolidation rounds and the
 // deferred list read only the round's events and records. A task's
-// `review` carries `Acceptance`, the task's acceptance items numbered from 1 (lib/plan.mjs
-// acceptanceItems; no field for a task with none): its reply answers each item with a test or
+// `review` carries `Acceptance`, the task's acceptance items numbered from 1 (lib/reply.mjs
+// acceptanceContext, as the reply's check reads them; no field for a task with none): its reply answers each item with a test or
 // null, and lib/reply.mjs checks each test and turns each null into a finding. The `review` of a test-first task runs its proof first when the
 // settings' `testFirstShares` is a list (lib/tdd-proof.mjs taskProof) and carries
 // the result; without it, the reviewer runs tdd-proof. reply then adds to a task review's result
@@ -136,6 +136,7 @@ import { attemptsFile, missingReply, recordDispatch, recordReply, resetAttempts,
 import {
   dispatchAgent,
   ARCHIVE_ROLES,
+  CLASS_FINDING,
   DispatchError,
   dispatchName,
   parseName,
@@ -151,9 +152,9 @@ import { changeArtifacts, checkIngestFile, findChangeDir, ingestInputFile } from
 import { mainCheckout } from './lib/installed.mjs'
 import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
-import { acceptanceItems, parsePlan, unplannedIn } from './lib/plan.mjs'
+import { unplannedIn } from './lib/plan.mjs'
 import { parsePlanTasks } from './lib/plan-symbols.mjs'
-import { checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
+import { acceptanceContext, checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
 import { checkFindings, checkFix } from './lib/review.mjs'
 import { reviewPackage } from './lib/sdd.mjs'
 import { checkSpecMergeReply, writeConflictTexts } from './lib/spec-merge.mjs'
@@ -357,6 +358,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
   let dispositions = false
   let proof = null
   let questionOptional = false
+  let classes = false
   if ((values.base === undefined) !== (values.head === undefined)) throw new UsageError('--base and --head go together')
   // The final review reads the change's range (lib/sweep.mjs changeRange) when none is given; a
   // range that does not resolve leaves the prompt without one, as before.
@@ -385,7 +387,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Files in scope', task.files.map((f) => `${f.verb}: ${join(plan.worktree, f.path)}${f.to ? ` -> ${join(plan.worktree, f.to)}` : ''}`)])
     // A task review answers each acceptance item by its number (lib/reply.mjs checks the answer).
     if (inputs.role === 'review') {
-      const items = acceptanceItems(parsePlan(planText).tasks.find((t) => t.number === inputs.task)).items
+      const { items } = acceptanceContext(planText, inputs.task)
       fields.push(['Acceptance', items.map((item, i) => `${i + 1}. ${item}`)])
     }
     // A fix round is a fresh dispatch: it reads the implementer's brief as the implementer did.
@@ -430,6 +432,8 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
           throw new DispatchError(error.message)
         }
         questionOptional = true
+        // Only an open F<n> has a defect class; a ruled-fix U<n> has none.
+        classes = inputs.role === 'fix' && state.open.some((id) => CLASS_FINDING.test(id))
       }
       // The re-review checks every instance of each class its round's fix stated.
       if (inputs.role === 're-review') {
@@ -504,7 +508,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Reply schema', schemaPath(inputs.check)], ['Reply file', plan.replyFile])
   }
   const question = values['question-file'] === undefined ? undefined : readQuestion(values['question-file'])
-  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), questionOptional })
+  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), classes, questionOptional })
 }
 
 // The errors of one reply under its role's checker and, for an apply role, the computed result

@@ -38,7 +38,7 @@ import { RECORDED_GUIDE, setupHost } from './replay-host.mjs'
 import { c8Reply, completeImpl, ingestStaleAnswers, specMergeReply } from './replay-replies.mjs'
 import { markerFor, originMarkerFor, originPlaceholder } from '../../../plugins/adf-gitlab/scripts/lib/forge.mjs'
 import { parseGraph, taskBody } from '../../../plugins/adf/scripts/lib/dispatch.mjs'
-import { acceptanceItems, parsePlan } from '../../../plugins/adf/scripts/lib/plan.mjs'
+import { acceptanceContext } from '../../../plugins/adf/scripts/lib/reply.mjs'
 import { parsePlanTasks } from '../../../plugins/adf/scripts/lib/plan-symbols.mjs'
 import { isTestOf } from '../../../plugins/adf/scripts/lib/review-state.mjs'
 import { CHANGES_DIR, COMMIT_SCOPE, LEGACY_ROOT, ROOT } from '../../../plugins/adf/scripts/lib/layout.mjs'
@@ -612,7 +612,7 @@ function implAndReview(ctx, tasks, planText) {
       const q = question(ctx, `T${i.task} review`, `Review Task ${i.task}'s commit against its plan text.`)
       const prompt = dispatchPrompt(ctx, 'apply', ['--role', 'review', '--task', String(i.task), '--question-file', q, ...(range ? ['--base', range.base, '--head', range.head] : [])])
       if (!prompt.ok) return { replyFile: null }
-      const items = acceptanceItems(parsePlan(planText).tasks.find((t) => t.number === i.task)).items
+      const { items } = acceptanceContext(planText, i.task)
       const { reply, injected } = reviewReply(ctx, `T${i.task} review`, 'review', items)
       writeJson(prompt.json.replyFile, reply)
       const step = ctx.rec.agent('apply', `T${i.task} review`, [`wrote the reply ${prompt.json.replyFile}`])

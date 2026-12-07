@@ -360,6 +360,8 @@ test('the sweep prompt names the base, the range and the fixed question; a merge
   const fix = call(root, 'prompt', '--role', 'fix', '--group', 'A', '--round', '2', '--question-file', q)
   assert.equal(fix.name, 'fix A r2')
   assert.ok(fix.prompt.includes(`--reason <why> --root ${root}`))
+  // A merge resolver fixes no finding, so its prompt asks for no defect class.
+  assert.doesNotMatch(fix.prompt, /defect class/)
   assert.doesNotMatch(fix.prompt, /<n>/)
 })
 
@@ -655,7 +657,7 @@ test('every verbatim block of a prompt skeleton is in its instruction, word for 
 // that section. A skeleton rendered neither way would reach its agent without the rules.
 test('every prompt skeleton reaches its agent through the frame or renderSkeleton, so with the Tools rule', () => {
   const plans = ROLES.flatMap((role) => [{ role, check: 'c4', round: 1 }, { role, check: 'c8', round: 2, subject: 'sweep' }])
-  const options = [{}, { testFirst: true }, { testFirst: true, proof: true }, { dispositions: true }]
+  const options = [{}, { testFirst: true }, { testFirst: true, proof: true }, { dispositions: true }, { classes: true }]
   const framed = new Set(['frame', ...plans.flatMap((p) => options.flatMap((o) => ruleSkeletons(p, o)))])
   const libDir = join(PLUGIN_ROOT, 'scripts', 'lib')
   const skeletal = new Set()
@@ -1205,8 +1207,10 @@ test('the fix and re-review prompts render the open findings, honour the rulings
   const done = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-done', loopReReview([['F2', 'addressed']], [{ file: 'src/old.mjs', line: null, title: 'Old naming' }])))
   assert.deepEqual([done.valid, done.result.open, done.result.result], [true, [], 'clean'])
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '2'), /T1 has no open finding to fix/)
-  // A subject with no accepted review still needs the question.
+  // A subject with no accepted review still needs the question, and its fix states no class.
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--task', '3', '--round', '1'), /needs --question-file/)
+  writeFileSync(join(root, 'q3.txt'), 'Fix the parser.')
+  assert.doesNotMatch(call(root, 'prompt', '--role', 'fix', '--task', '3', '--round', '1', '--question-file', join(root, 'q3.txt')).prompt, /defect class/)
   // A plan-mandated finding alone is ruled first, not fixed.
   call(root, 'reply', '--name', 'merge-review A', '--file', writeReply(root, 'mr', asRole(loopReview([{ ...LOOP_FINDING, planMandated: true }]), 'merge-review')))
   assert.throws(() => call(root, 'prompt', '--role', 'fix', '--group', 'A', '--round', '1'), /A has no open finding to fix; A is not clean \(to rule F1\)/)
@@ -1229,11 +1233,13 @@ test("the re-review carries the round's defect classes; a missed place keeps the
   assert.deepEqual(subjectState(root, CHANGE, 'T1').missed, { F1: [{ file: 'src/t1.mjs', line: 9 }] })
   const next = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '2').prompt
   assert.ok(next.includes('  - F1 (important, quality) src/t1.mjs:3: Unchecked error\n    The error is dropped.\n    It reaches the caller.\n    Missed: src/t1.mjs:9'), next)
-  assert.ok(next.includes('Each open finding is one instance of a defect class'), next)
+  assert.ok(next.includes('Each open finding with an F id (F1, F2, ...) is one instance of a defect class'), next)
   // A round with no stated class gives no field.
   assert.doesNotMatch(call(root, 'prompt', '--role', 're-review', '--task', '1', '--round', '2').prompt, /- Defect classes:/)
-  assert.deepEqual(ruleSkeletons({ role: 'fix' }), ['implementer', 'defect-class', 'git', 'reply'])
-  assert.deepEqual(ruleSkeletons({ role: 'fix', subject: 'sweep', round: 1 }), ['implementer', 'consolidation', 'git', 'reply'])
+  // The defect-class rules go only to a fix whose Open findings field holds an F<n>.
+  assert.deepEqual(ruleSkeletons({ role: 'fix' }, { classes: true }), ['implementer', 'defect-class', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'fix' }), ['implementer', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'fix', subject: 'sweep', round: 1 }, { classes: true }), ['implementer', 'consolidation', 'git', 'reply'])
 })
 
 // #28: an unverifiable item ruled fix is an open finding of the fix loop, like an F<n>.
@@ -1246,6 +1252,8 @@ test('an unverifiable item ruled fix shows among the open findings, and the re-r
   assert.deepEqual([state.state, state.open, state.unverifiable], ['fix', ['U1'], []])
   const fix = call(root, 'prompt', '--role', 'fix', '--task', '1', '--round', '1').prompt
   assert.ok(fix.includes('- Open findings:\n  - U1 (unverifiable): The cache expires after an hour\n    Check: No test sets the clock\n    Ruled fix: add a test with a fake clock'), fix)
+  // A ruled-fix U<n> has no defect class, so the prompt asks for none.
+  assert.doesNotMatch(fix, /defect class/)
   const done = call(root, 'reply', '--name', 'T1 re-review r1', '--file', writeReply(root, 'rr-u', loopReReview([['U1', 'addressed']])))
   assert.deepEqual([done.valid, done.result.open, done.result.result], [true, [], 'clean'])
   assert.equal(subjectState(root, CHANGE, 'T1').state, 'clean')

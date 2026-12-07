@@ -431,8 +431,9 @@ export function recordFix(root, change, options) {
 }
 
 // An instance's file as git names it, relative to the repository root: `./` and `//` dropped;
-// null for an absolute path or one that leaves the root.
-function repoPath(file) {
+// null for an absolute path or one that leaves the root. lib/reply.mjs reads an apply fix's
+// instances the same way.
+export function repoPath(file) {
   if (isAbsolute(file)) return null
   const path = posix.normalize(file)
   return path === '..' || path.startsWith('../') ? null : path

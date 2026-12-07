@@ -148,6 +148,12 @@ async function changePhase(out, { phase, change, root, env, schema, git, recordM
     const { code, result } = await planSymbols([change, '--root', root, '--phase', 'apply'])
     const unplanned = unplannedItems(root, change, schema.apply?.tracks ?? 'tasks.md')
     out.planFindings = [...result.findings, ...unplanned]
+    // A not-at-base thing the change did not make, such as an untracked file or a local edit, is
+    // no plan error: its remedy is in the tree.
+    const notAtBase = result.findings.filter((f) => f.kind === 'not-at-base').length
+    if (code === 1 && notAtBase) {
+      return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold or the base lacks (${notAtBase} not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it to the base or remove it from the worktree. Then run apply again.`)
+    }
     if (code === 1) return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold; correct plan.md from planFindings, then run apply again.`)
     if (code !== 0) return stop(`The plan symbol check could not run (${result.error}); fix that, then run apply again.`)
     if (unplanned.length) return stop(`The change has ${unplanned.length} item(s) of tasks.md no plan task covers; revise plan.md from planFindings, then run apply again.`)

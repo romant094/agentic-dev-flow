@@ -18,7 +18,8 @@
 //       paths excluded from the diff figures, the ADF debt not yet filed in detail.adfDebt
 //       (id, title); the agent's input written to its input file, the
 //       prompt to detail.dispatch.promptFile, the dispatch recorded; detail.dispatch is the plan
-//       the orchestrator dispatches (name, agent, worktree, inputFile, replyFile, promptFile)
+//       the orchestrator dispatches (name, agent (in Codex level and reasoningEffort, and `model`
+//       when the settings map the level), worktree, inputFile, replyFile, promptFile)
 //   retro.mjs reply --file <reply json> [--resume yes|no]
 //       the reply checked and recorded (lib/retro.mjs recordRetroReply); refused: failed with
 //       detail.next retry, the retry's dispatch recorded and its plan in detail.dispatch, then

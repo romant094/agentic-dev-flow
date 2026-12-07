@@ -141,6 +141,20 @@ test('estimate-input prints the model the settings map its level to, in both run
   assert.deepEqual([codex.agent, codex.level, codex.model], [undefined, 'integration', 'codex-model'])
 })
 
+test('an invalid levelModels refuses estimate-input with the settings error and writes no input', () => {
+  const root = host()
+  quick(root, 'filter', '--change', 'fix-it')
+  // Written by hand: setSetting would refuse it.
+  mkdirSync(join(root, 'adf'), { recursive: true })
+  writeFileSync(join(root, 'adf', 'settings.json'), JSON.stringify({ levelModels: { 'claude-code': { mechanical: 'inherit' } } }))
+  assert.throws(
+    () => quick(root, 'estimate-input', '--change', 'fix-it'),
+    (e) => e instanceof Refusal && /^adf\/settings\.json fails its schema: \$\.levelModels\.claude-code\.mechanical: Claude Code's Agent tool takes a model alias, not inherit/.test(e.message)
+  )
+  const dir = join(root, '.superpowers', 'sdd', 'fix-it', 'quick')
+  for (const file of ['estimate-input.md', 'marks.json', 'replies']) assert.equal(existsSync(join(dir, file)), false, file)
+})
+
 const prepared = () => {
   const root = host()
   quick(root, 'filter', '--change', 'fix-it')

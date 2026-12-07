@@ -5,6 +5,8 @@
 - plugins/adf/scripts/lib/mr-links.mjs
 - plugins/adf/schema/instructions/propose.md
 - plugins/adf/schema/instructions/plan.md
+- plugins/adf/scripts/lib/plan-symbols.mjs
+- plugins/adf/scripts/lib/plan.mjs
 -->
 
 # /adf:propose

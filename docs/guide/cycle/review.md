@@ -3,6 +3,7 @@
 - plugins/adf/scripts/review.mjs
 - plugins/adf/scripts/lib/review.mjs
 - plugins/adf/schema/instructions/review.md
+- plugins/adf/scripts/lib/review-state.mjs
 -->
 
 # /adf:review
