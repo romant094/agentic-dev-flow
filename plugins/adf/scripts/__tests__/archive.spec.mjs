@@ -304,7 +304,7 @@ test('a price fetch is no step failure: none and stale are recorded, a changed t
 
 // A synthetic log whose refusals name the change worktree, the main checkout, the transcript
 // directory and the home directory, as a real reader's error and an agent's tail do.
-test('the archived attempts copy holds no machine path: the checkouts become ., the transcript directory <projects>, the home ~', () => {
+test('the archived attempts copy holds no machine path: the checkouts become ., their transcript keys <key>, the transcript directory <projects>, the home ~', () => {
   const h = archiveHost()
   const deps = measured(h)
   const home = homedir()
@@ -314,7 +314,8 @@ test('the archived attempts copy holds no machine path: the checkouts become ., 
   const events = [
     { name: 'T1 impl', at: '2026-10-19T08:00:00.000Z', event: 'dispatch' },
     { name: 'T1 impl', at: '2026-10-19T08:01:00.000Z', event: 'invalid', file: reply, errors: [missingReplyError(reply)], mode: 'resume', next: 'retry', prose: { none: `ENOTDIR: not a directory, scandir '${deps.projectsDir}/key'` } },
-    { name: 'T1 impl', at: '2026-10-19T08:02:00.000Z', event: 'invalid', file: reply, errors: [missingReplyError(reply)], mode: null, next: 'stop', prose: { turns: 3, maxTurns: 120, atCeiling: false, stopReason: 'end_turn', tail, truncated: false } }
+    { name: 'T1 impl', at: '2026-10-19T08:02:00.000Z', event: 'invalid', file: reply, errors: [missingReplyError(reply)], mode: null, next: 'stop', prose: { turns: 3, maxTurns: 120, atCeiling: false, stopReason: 'end_turn', tail, truncated: false } },
+    { name: 'T2 impl', at: '2026-10-19T08:03:00.000Z', event: 'invalid', file: reply, errors: [missingReplyError(reply)], mode: 'resume', next: 'retry', prose: { none: `EACCES: permission denied, open '${deps.projectsDir}/${encodeKeys(h.wt).at(-1)}/s1/subagents/agent-a.jsonl'` } }
   ]
   put(h.wt, { '.superpowers/sdd/add-x/attempts.jsonl': `${events.map((e) => JSON.stringify(e)).join('\n')}\n` })
   for (const step of METRICS) assert.equal(call(h, [step], deps).ok, true, step)
@@ -322,11 +323,13 @@ test('the archived attempts copy holds no machine path: the checkouts become ., 
   assert.equal(metrics.detail.attempts, `${TARGET}/attempts.jsonl`)
   const copy = readFileSync(join(h.wt, TARGET, 'attempts.jsonl'), 'utf8')
   for (const path of [h.wt, h.root, deps.projectsDir, home]) assert.ok(!copy.includes(path), `the copy names ${path}`)
-  const [dispatched, first, second] = copy.trim().split('\n').map((l) => JSON.parse(l))
+  const [dispatched, first, second, third] = copy.trim().split('\n').map((l) => JSON.parse(l))
   assert.deepEqual(dispatched, events[0])
   assert.equal(first.file, './.superpowers/sdd/add-x/replies/T1 impl.json')
   assert.deepEqual(first.errors, [missingReplyError('./.superpowers/sdd/add-x/replies/T1 impl.json')])
   assert.equal(first.prose.none, "ENOTDIR: not a directory, scandir '<projects>/key'")
+  assert.equal(third.prose.none, "EACCES: permission denied, open '<projects>/<key>/s1/subagents/agent-a.jsonl'")
+  for (const key of [...encodeKeys(h.wt), ...encodeKeys(h.root)]) assert.ok(!copy.includes(key), `the copy names the key ${key}`)
   assert.equal(second.prose.tail, 'I edited ./src/a.ts and ./src/b.ts; notes in ~/notes.txt')
   assert.deepEqual({ ...second.prose, tail: null }, { ...events[2].prose, tail: null })
   assert.ok(readFileSync(log, 'utf8').includes(h.wt), 'the live log keeps its paths: only the committed copy is scrubbed')

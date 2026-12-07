@@ -26,7 +26,8 @@
 // stop reason, and the tail of its last text (`lastRun`). Not found is `{ none: reason }`.
 //
 // `scrubber` takes the machine paths out of a text that is committed: the metrics' reasons and
-// the attempts log that archive copies (lib/archive.mjs metricsStep).
+// the attempts log that archive copies (lib/archive.mjs metricsStep). A checkout's transcript
+// key (its path with every separator as a dash) goes too: it holds the same user name.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
@@ -567,11 +568,15 @@ export function refusedRun({ name, sessionId, repoPath, commonDir = null, projec
 // each of `roots` (the change's checkout, the main checkout) becomes `.`, the transcript
 // directory `~/<path>` when it is in the home, else `<projects>`, and the home `~`. The longest
 // path is replaced first, so a worktree inside the main checkout, or a checkout inside the home,
-// is replaced whole. An empty path and a filesystem root replace nothing.
+// is replaced whole. Each root's transcript key, its path with every separator as a dash
+// (`encodeKeys`), becomes `<key>`. An empty path and a filesystem root replace nothing.
 export function scrubber({ roots = [], projectsDir = null, home = homedir() } = {}) {
   const projects = projectsDir && home && projectsDir.startsWith(`${home}${sep}`) ? `~${projectsDir.slice(home.length)}` : '<projects>'
+  const own = (path) => typeof path === 'string' && path !== '' && dirname(path) !== path
+  const keys = roots.filter(own).flatMap((root) => encodeKeys(root).map((key) => [key, '<key>']))
   const pairs = [...roots.map((root) => [root, '.']), [projectsDir, projects], [home, '~']]
-    .filter(([path]) => typeof path === 'string' && path !== '' && dirname(path) !== path)
+    .filter(([path]) => own(path))
+    .concat(keys)
     .sort(([a], [b]) => b.length - a.length)
   return (text) => pairs.reduce((out, [path, to]) => out.split(path).join(to), String(text))
 }

@@ -20,7 +20,7 @@ finds none for the changes archived while it was off.
   group is unknown; the group of its source names why.
 - **Git figures from the range.** `range` is `git merge-base <base> HEAD` .. `HEAD` of the change
   branch; nothing is read from the working tree.
-- **No machine paths.** A reason names the checkout as `.`, the home directory as `~`.
+- **No machine paths.** A reason names the checkout as `.`, its transcript key as `<key>`, the home directory as `~`.
 
 ## Top level
 
