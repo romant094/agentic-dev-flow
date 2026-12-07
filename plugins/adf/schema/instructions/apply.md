@@ -586,9 +586,10 @@ or `plan.md` by hand for a round.
 The groups merged before the round are frozen base: `plan.mjs lint`, `graph` and `schedule`,
 `apply-status.mjs`, `dispatch.mjs` and `guard.mjs` count them merged; the plan commands pair them
 with no group and give them no wave. So the round's group is wave 1 and, alone, runs in the
-change worktree: its dispatches and the tree guard's targets are the change worktree too. Then apply runs as above for
-the round's tasks: their reviews, the final whole-branch review over the round's range (`base`
-to HEAD, `apply-status.mjs` `round.base`), the reuse sweep's two passes over the same range
+change worktree: its dispatches and the tree guard's targets are the change worktree too. Then
+apply runs as above for the round's tasks: their reviews, the final whole-branch review over the
+round's range (`base` to HEAD, `apply-status.mjs` `round.base`), the reuse sweep's two passes
+over the same range
 against the whole tree (`sweep.mjs inputs` reads it), the whole suite. The final review, the sweep, their fix
 loops and the consolidation keep their names; their attempts, findings, ids, rulings and rounds
 count from the round's start, so each starts anew. Then run verify again.

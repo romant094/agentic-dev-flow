@@ -88,9 +88,9 @@ export function addGroup(changeRoot, { change, group }, { core } = {}) {
 // `chore(adf): group <n> of <change> has no commits`, made without a hook, and the merge takes
 // it as second parent. A rerun of group-merge heals a one-parent merge an earlier version made:
 // its tip is then behind HEAD, and the merge made is a two-parent one. The result says
-// `empty: true` (the group contributed nothing, see contributedNothing), and the empty range needs no
-// merge review. A branch that moved and is in the
-// change branch without a merge commit (a fast-forward by hand) is still refused.
+// `empty: true` (the group contributed nothing, see contributedNothing), and the empty range
+// needs no merge review. A branch that moved and is in the change branch without a merge commit
+// (a fast-forward by hand) is still refused.
 export function mergeGroup(changeRoot, { change, group }) {
   const { git, branch, groupBranch } = names(changeRoot, change, group)
   if (attempt(git, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD')) {

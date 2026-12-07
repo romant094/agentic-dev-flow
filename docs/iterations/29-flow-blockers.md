@@ -91,7 +91,9 @@ The designer's calls:
   `chore(adf): group <n> of <change> has no commits`, and it is made with `git commit-tree`, so no
   hook runs. The result keeps `empty: true`, and the empty range needs no merge review. A change
   in flight with a one-parent merge heals on a rerun of `group-merge`: the tip no longer equals
-  HEAD, so the merge gets two parents.
+  HEAD, so the merge gets two parents. This holds while the group branch exists. After
+  `group-finish` removed the branch, the rerun throws `branch … does not exist`; the flow heals
+  with `group-add`, then `group-merge` (`apply-status` shows the group pending and startable).
 - **#68, the pattern.** A test of `file` matches `^<bare>(\.[\w-]+)*[._-](test|spec)$`, the bare
   name escaped, next to the `test_<bare>` form.
 - **#78, the variables.** `TMPDIR`, `TMP` and `TEMP` point at the dir, so `os.tmpdir()` finds it on
@@ -120,3 +122,44 @@ The designer's calls:
 6. `CHANGELOG.md` entries under `## [Unreleased]`; the `## Result` section of this record.
 
 Every step ends with `npm test` green.
+
+## Result
+
+Built on the branch `fix/29-flow-blockers`. Nothing is released.
+
+### What each defect became
+
+- **#78, the suite's temp files.** The suite keeps its temp files in one dir per process and removes
+  it on exit. `TMPDIR`, `TMP` and `TEMP` point at it. Commit `a0e447d`.
+- **#68, a variant test.** A fix that changes `Name.variant.spec.tsx` counts as a test of
+  `Name.tsx`. Commit `9119bf3`.
+- **#76, a group with no commits.** The group's branch gets one empty commit when it is still at the
+  change branch's HEAD, so its merge has two parents. A group counts as empty when it contributed
+  nothing. Commits `2d8ee6e`, `2112a3d`.
+- **#77, one single-group rule.** The schedule, the dispatch and the guard targets use one rule for
+  a round with one group. Commit `b2c6506`.
+- **#67, the tree guard.** A move in another worktree is `foreign` and fails the round only on a
+  path of the round. The guard reads git paths unquoted and fails a worktree it cannot read.
+  Commits `1ccf5f9`, `f24d767`.
+
+### Checks run
+
+`npm test` runs the unit tests, `check-lessons`, `check-release` and `check-guide`. All pass, with
+the 5 expected skips, after each step and after the final fix wave. The diff against `main` holds no
+host path and no usage project name.
+
+### Decided during the build
+
+- R1 (replaces plan ruling 8): `empty` means the group contributed nothing. The tip's tree equals
+  the tree of the merge base of the first parent and the tip. One predicate, `contributedNothing`,
+  serves the fresh merge and the rerun, and both reads must be non-null. The old predicate skipped
+  the merge review of a conflict resolved by dropping all of the group's work.
+- R2 (Task 5 fix round, replaces ruling 7's quote stripping): the guard reads git paths with `-z`
+  and `core.quotePath=false`, so a non-ASCII or quoted path matches. A status recorded in the old
+  form fails the move. `snapshot` requires `paths`. A worktree still on disk that git cannot read
+  fails; only a removed one is gone. The commit diff uses `--no-renames`, so a committed rename
+  gives both paths. The records proof no longer needs the status unchanged.
+- Deferred: the temp dir stays after SIGINT and SIGTERM (#78). "Wave 1 and not frozen" is written in
+  two places; the behaviour cannot drift. `metrics-records.mjs` `readCompliance` ignores frozen
+  groups (metrics only; iteration 32 or later). The records proof does not excuse a status entry
+  that its named commit removed (inside the accepted cost of #67).

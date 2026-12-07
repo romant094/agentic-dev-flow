@@ -272,8 +272,9 @@ export function compare(root, { change }) {
   return { ok: changed.length === 0, ...(saved.dispatches ? { dispatches: saved.dispatches } : {}), targets: saved.targets, changed, foreign }
 }
 
-// Group worktrees are skipped when a phase resolves a change, but a dispatch must not touch a
-// sibling's group either.
+// Group worktrees are skipped when a phase resolves a change. A group worktree of another change
+// is checked like any other worktree of that change: its move is `foreign` unless it touches a
+// path of the round.
 function groupCheckouts(root) {
   const porcelain = gitIn(root)('worktree', 'list', '--porcelain')
   return porcelain
