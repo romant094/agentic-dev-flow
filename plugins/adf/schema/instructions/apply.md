@@ -14,7 +14,8 @@ its worktree, a branch that is unnamed or protected, a change whose plan is miss
 tasks are all ticked, a plan naming what the tree does not hold, and a foreign SDD workspace;
 it then records the session. Print a refusal verbatim and stop: a blocked change is continued
 by `/adf:propose <change>`, never by apply, and a plan finding is corrected in the plan before
-anything is dispatched. Apply never makes the change's branch or worktree.
+anything is dispatched; a `not-at-base` thing the change did not make, such as an untracked file
+or a local edit, is committed to the base or removed instead. Apply never makes the change's branch or worktree.
 
 Do NOT invoke `superpowers:using-git-worktrees`, and ignore the line of
 `subagent-driven-development` that sends you to it. The change already has its worktree; the

@@ -28,7 +28,7 @@ The command refuses, and changes nothing, in these cases:
 - Every task is complete. The message sends you to `/adf:verify`.
 - Every task is complete and `verify.md` says `Verdict: FAIL`. Open an apply round with `plan.mjs reopen`.
 
-The preflight refuses a plan that names a path or a symbol that is in the worktree but not at the fork point of the change's base.
+The preflight refuses a plan that names a path or a symbol that is in the worktree but not at the fork point of the change's base, and that the change did not make. For an untracked file or a local edit, the plan needs no edit: commit the file to the base or remove it from the worktree.
 
 ## What it asks
 
