@@ -19,7 +19,7 @@
 //       unclaimed candidate while its issue is in the initial status; a new group carries the
 //       priority the create screen of --type takes (--type is required when the grouping
 //       creates a group), an optional one-line justification and relates keys that exist in the
-//       allowlist. Reads only the keys the grouping names. { ok, errors, join, create, wait }
+//       allowlist. Reads each tree group's issue and the other keys the grouping names. { ok, errors, join, create, wait }
 //   sync-debt.mjs plan --file <grouping.json> [--type <issue type> --attach parent|epic-link]
 //       the plans: a create row per new group, an edit row per existing group; --type and
 //       --attach are required when a new group is filed. { ok, plans: { create, edit }, rows,
@@ -148,6 +148,22 @@ export async function readNamed(client, keys, { epic, facts, held, initial, allo
   return named
 }
 
+// The tree's groups with their issues, and the keys the tree tracks (`held`).
+async function readGroups(client, tree, { initial, allowlist }) {
+  const read = await groupIssues(client, tree, { initial, allowlist })
+  return { ...read, held: new Set(tree.groups.map((g) => g.key)) }
+}
+
+// Everything checkGrouping needs from Jira, read the one way `check-groups` and `plan` share: each
+// tree group's issue (inside the allowlist) and the other keys the grouping names. Returns
+// { state, ctx }: state is the tree with groups[].issue (and missing, foreign), ctx is checkGrouping's.
+export async function readGroupingContext(client, { tree, grouping, epic, facts, allowlist, initial, type }) {
+  const { groups, missing, foreign, held } = await readGroups(client, tree, { initial, allowlist })
+  const named = await readNamed(client, namedKeys(grouping, tree), { epic, facts, held, initial, allowlist })
+  const project = epic !== null && epic !== undefined ? projectOf(epic) : facts.project?.key
+  return { state: { ...tree, groups, missing, foreign }, ctx: { named, allowlist, facts, type, project, initial } }
+}
+
 const candidateLine = (c) => `${c.key} ${c.type} ${c.status} ${c.summary}`
 
 // state's Jira reads: the group issues, the closed and missing groups, the candidates (written to
@@ -161,9 +177,8 @@ async function jiraState({ client, env, config, facts, projectDir, tree, epic, n
     if (kindOf(issue.fields.issuetype) !== 'epic') throw new PlanRefusal(`the debt epic ${epic} is a ${issue.fields.issuetype?.name ?? 'unknown type'}, not an epic`)
   }
   const initial = config.statuses.initial
-  const { groups, missing, foreign } = await groupIssues(client, tree, { initial, allowlist })
+  const { groups, missing, foreign, held } = await readGroups(client, tree, { initial, allowlist })
   const closed = groups.filter((g) => g.issue?.done).map((g) => ({ key: g.key, status: g.issue.status, resolution: g.issue.resolution, entries: g.entries.map((e) => e.id) }))
-  const held = new Set(tree.groups.map((g) => g.key))
   const candidates = await readCandidates(client, { epic, facts, allowlist, held, initial })
   const at = now()
   const iso = at.toISOString()
@@ -206,13 +221,8 @@ export async function main(argv, deps = {}) {
     if (facts === null) throw new PlanRefusal('no discovered.json; run /adf-jira:setup first')
     const tree = treeState(cwd, core)
     const client = new JiraClient(env, deps.fetch ?? globalThis.fetch)
-    const allowlist = env.allowedProjects
-    const initial = config.statuses.initial
-    const { groups } = await groupIssues(client, tree, { initial, allowlist })
-    const held = new Set(tree.groups.map((g) => g.key))
-    const named = await readNamed(client, namedKeys(grouping, tree), { epic, facts, held, initial, allowlist })
-    const project = epic !== null ? projectOf(epic) : facts.project?.key
-    const errors = checkGrouping({ ...tree, groups }, grouping, { named, allowlist, facts, type: values.type, project, initial })
+    const { state, ctx } = await readGroupingContext(client, { tree, grouping, epic, facts, allowlist: env.allowedProjects, initial: config.statuses.initial, type: values.type })
+    const errors = checkGrouping(state, grouping, ctx)
     const count = (name) => (Array.isArray(grouping?.[name]) ? grouping[name].length : 0)
     return { ok: errors.length === 0, errors, join: count('join'), create: count('create'), wait: count('wait') }
   }
