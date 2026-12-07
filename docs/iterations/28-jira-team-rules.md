@@ -13,7 +13,7 @@ mirror grouped. One `adf-jira` release ships:
 3. Priority and assignee in the create request of `task`, `epic` and `sync-debt`.
 4. Jira project versions: create, rename, dates, release with the unresolved issues moved.
 
-Item 5 is a check only: `worklog` does not read `conventions.md` (see Pending).
+Item 5 is a check only and needs no change (see Item 5).
 
 ## Intent
 
@@ -258,13 +258,13 @@ A new skill `/adf-jira:versions` and script `versions.mjs`:
 - **Jira reads in `sync-debt`.** Picked: each command reads what it needs. Rejected: a state
   snapshot file read by later commands, which needs its own staleness rules.
 
-## Pending: item 5, needs the developer's yes
+## Item 5: no change
 
-`worklog` reads `local.md` only. A team rule in `conventions.md` (time on tech-debt issues is
-logged like any other) is not seen. Proposed change, the smallest: `worklog` Step 0 reads
-`conventions.md` first. Its team rules bind every run; `local.md` is the personal method
-inside them. On a conflict the skill names both and follows `conventions.md`. No change is
-made until the developer says yes.
+`worklog` reads `local.md` only. The rule "no time on tech-debt issues" was a personal rule in
+a developer's `local.md`, and the team now logs that time. Settled by the developer
+(2026-12-07): the rule leaves `local.md`, and no rule goes to `conventions.md`. Neither the
+skill nor its scripts (`profile.mjs`, `apply-plan.mjs`) skip tech-debt issues, so with the rule
+gone `worklog` logs time on them like on any other issue.
 
 ## What the host must set to use the release
 
