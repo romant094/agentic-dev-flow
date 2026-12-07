@@ -73,6 +73,7 @@ In a project that archived changes before the flow, `/adf:init` writes a window 
 | `worktreeCopies` | list of paths | The untracked files that each worktree copies from the main checkout. |
 | `worktreePreparation` | list of `{ command, inputs }` | The commands that rebuild what git ignores in a new worktree, with the input paths that make them run again. |
 | `formatCommand` | command or null | The command that formats files, with `{files}`. It runs before each commit of the flow. |
+| `sharedFiles` | list of globs | The files that many changes edit, such as locale files. A later fix that shares only these files with a change does not count against it in the retrospective. |
 
 The plan and verify agents read the settings with the planning guide.
 

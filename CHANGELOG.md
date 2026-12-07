@@ -10,6 +10,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Added
 
+- `sharedFiles` in `adf/settings.json`: the files many changes edit, such as locale files. `/adf:init` writes an empty list; an absent key reads as one.
 - `adf-jira` 0.7.0: the profile records the issue link types and, per issue type, the create-screen fields and the allowed priorities. `/adf-jira:setup` asks for the debt epic, the priority rule at creation and its justification line, the assignee of a new issue, the link type names and the consolidation resolution, and records them in `conventions.md`.
 - `adf-jira` 0.7.0: a default link table, `references/links.md`, for `task`, `epic`, `bulk`, `comment` and `sync-debt`. A relation is always a Jira link, never a key in a comment.
 - `adf-jira` 0.7.0: `/adf-jira:versions` creates, renames, dates and releases project versions, the unresolved issues moved, behind the two-phase plan gate.
@@ -30,6 +31,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 - A reply refused for no reply file keeps `prose` in `attempts.jsonl`: the turns of the agent's last run, its turn ceiling, the stop reason and the last 20 lines of its text, read from the agent's transcript. An agent that hit its turn ceiling is now told apart from one that skipped the write. The retrospective's input lists these refusals per change and counts them.
 - `lateCaught` counts each fix task of an apply round. `prematureDone` counts an apply round whose verify FAIL repeats a check of the round before, and a review round that finds the file of a fixed finding again. Both read the archived `ledger.jsonl` and `review.md`, so they apply to the changes already archived.
+- A later fix that shares only a file of `sharedFiles` with a change no longer counts in its `fixesAfter`; the diff size still counts the file. The sidecar lists those fixes in `sharedOnly` and each counted fix's files in `fixLinks`, and it does not compare the two fix metrics with a window under other shared files.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
 

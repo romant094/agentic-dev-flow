@@ -2,7 +2,8 @@
 // two changes, a backfilled record, the cut-off of a merged window retro, an unmerged retro and a
 // change retro that do not move it, a period, one change), the git figures, records with and
 // without data, changes sharing a branch, the aggregates, the delta's directions, the cache-lifetime
-// net saving, the waiting items, removal candidates and archive's count since the last retro.
+// net saving, the waiting items, removal candidates, archive's count since the last retro, and the
+// shared files (`sharedFiles`) that link no fix to a change.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -13,7 +14,7 @@ import { setBranches } from '../lib/branches.mjs'
 import { fromV1, validateRecord } from '../lib/metrics.mjs'
 import { addAdfRecord, markFiled } from '../lib/debt.mjs'
 import { initRegistry, setDebtRoot, setMetricsSwitch } from '../lib/registry.mjs'
-import { aggregate, archivedEntries, buildSidecar, changeValues, metricsOffReport, delta, DIRECTION, fetchRef, integrationRef, METRICS, previousRetro, readWaiting, selectWindow, sinceLastRetro, unfiledAdfDebt, waitingItems } from '../lib/window.mjs'
+import { aggregate, archivedEntries, buildSidecar, changeValues, metricsOffReport, delta, DIRECTION, FIX_METRICS, fetchRef, integrationRef, METRICS, previousRetro, readWaiting, selectWindow, sinceLastRetro, unfiledAdfDebt, waitingItems } from '../lib/window.mjs'
 
 const ARCHIVE = 'adf/changes/archive'
 const DATE = '2026-10-19'
@@ -586,4 +587,89 @@ test('a repository whose archives moved from openspec/ to adf/ gives the same wi
   // A change archived after the move joins the same window.
   merge(root, 'feat/three', { ...archived('2026-09-08-three'), 'src/three.txt': 'x\n' }, '2026-09-08T10:00:00Z')
   assert.deepEqual(names(buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF })), ['one', 'two', 'three'])
+})
+
+// ---------------------------------------------------------------- sharedFiles and the fix link
+
+const SHARED = '{"sharedFiles":["i18n/locales/*.json"]}\n'
+const setShared = (root, text, at) => direct(root, { 'adf/settings.json': text }, at, 'docs(adf): record sharedFiles in the settings')
+const fixRows = (d, metric) => ['improved', 'worsened', 'unchanged'].flatMap((kind) => d[kind]).filter((r) => r.metric === metric)
+
+// Change `q` (two lines of code and a locale file), then five fixes that touch only the locale file.
+function localeFixes() {
+  const root = repo()
+  merge(root, 'feat/q', { ...archived('2026-09-02-q', { record: v2('q') }), 'src/q.ts': 'a\nb\n', 'i18n/locales/en.json': '{}\n' }, '2026-09-02T10:00:00Z')
+  const fixes = [1, 2, 3, 4, 5].map((i) => merge(root, `fix/l${i}`, { 'i18n/locales/en.json': `{"k${i}":1}\n` }, `2026-09-0${2 + i}T10:00:00Z`))
+  return { root, fixes }
+}
+
+test('five fixes that share only a locale file: counted without sharedFiles, not with it, listed in sharedOnly, the diff size the same', () => {
+  const { root, fixes } = localeFixes()
+  const before = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF })
+  const [q0] = before.changes
+  assert.equal(q0.git.fixesAfter, 5)
+  assert.deepEqual(q0.git.fixLinks.map((l) => l.sha), fixes)
+  assert.deepEqual(q0.git.fixLinks.map((l) => l.files), fixes.map(() => ['i18n/locales/en.json']))
+  assert.deepEqual(q0.git.sharedOnly, [])
+  assert.deepEqual(before.sharedFiles, [])
+  assert.equal(q0.git.diffLines, 3)
+
+  setShared(root, SHARED, '2026-09-10T10:00:00Z')
+  const after = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF })
+  const [q1] = after.changes
+  assert.equal(q1.git.fixesAfter, 0)
+  assert.deepEqual(q1.git.fixCommits, [])
+  assert.deepEqual(q1.git.fixLinks, [])
+  assert.deepEqual(q1.git.sharedOnly, fixes.map((sha) => ({ sha, files: ['i18n/locales/en.json'] })))
+  assert.equal(q1.git.diffLines, 3, 'the shared file still counts in the diff size')
+  assert.deepEqual(after.sharedFiles, ['i18n/locales/*.json'])
+  const keys = Object.keys(after)
+  assert.equal(keys[keys.indexOf('asOf') + 1], 'sharedFiles')
+})
+
+test('a fix that also touches a source file of the change counts; a change that touched only shared files gets none', () => {
+  const root = repo()
+  setShared(root, SHARED, '2026-09-01T12:00:00Z')
+  merge(root, 'feat/q', { ...archived('2026-09-02-q', { record: v2('q') }), 'src/q.ts': 'a\nb\n', 'i18n/locales/en.json': '{}\n' }, '2026-09-02T10:00:00Z')
+  merge(root, 'feat/r', { ...archived('2026-09-03-r'), 'i18n/locales/de.json': '{}\n' }, '2026-09-03T10:00:00Z')
+  const both = merge(root, 'fix/both', { 'i18n/locales/en.json': '{"k":1}\n', 'src/q.ts': 'a\nb\nc\n' }, '2026-09-04T10:00:00Z')
+  const de = merge(root, 'fix/de', { 'i18n/locales/de.json': '{"k":1}\n' }, '2026-09-05T10:00:00Z')
+  const [q, r] = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF }).changes
+  assert.equal(q.git.fixesAfter, 1)
+  assert.deepEqual(q.git.fixLinks, [{ sha: both, files: ['i18n/locales/en.json', 'src/q.ts'] }])
+  assert.deepEqual(q.git.sharedOnly, [])
+  assert.equal(r.git.fixesAfter, 0)
+  assert.equal(r.git.sharedOnly.length, 1)
+  assert.deepEqual(r.git.sharedOnly, [{ sha: de, files: ['i18n/locales/de.json'] }])
+  assert.equal(r.git.diffLines, 1)
+})
+
+test('sharedFiles is read from the ref, not the working tree; a settings file in the ref that fails its schema refuses, naming it', () => {
+  const { root } = localeFixes()
+  write(root, { 'adf/settings.json': SHARED })
+  assert.equal(buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF }).changes[0].git.fixesAfter, 5, 'a staged key is not in the ref')
+  setShared(root, '{"sharedFiles":"i18n"}\n', '2026-09-10T10:00:00Z')
+  assert.throws(() => buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF }), /develop:adf\/settings\.json fails its schema/)
+})
+
+test('the two fix metrics are not compared when the shared files differ from the previous sidecar\'s; the same globs in another order are compared', () => {
+  const { root } = localeFixes()
+  const before = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF })
+  const previous = (extra = {}) => ({ date: '2026-09-01', path: '.adf/retro/2026-09-01-window.json', cutoff: null, sidecar: { aggregates: before.aggregates, ...extra } })
+  assert.ok(fixRows(buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF, previous: previous() }).delta, 'quality.fixesAfter').length > 0, 'the same shared files: compared')
+
+  setShared(root, SHARED, '2026-09-10T10:00:00Z')
+  const changed = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF, previous: previous() }).delta
+  for (const metric of FIX_METRICS) {
+    assert.ok(changed.notCompared.some((r) => r.metric === metric && r.reason === 'the shared files changed' && r.stat === undefined), metric)
+    assert.equal(changed.notCompared.filter((r) => r.metric === metric).length, 1, metric)
+    assert.deepEqual(fixRows(changed, metric), [], metric)
+  }
+  assert.deepEqual(FIX_METRICS, ['quality.fixesAfter', 'quality.fixesPerChangeWeek'])
+  assert.ok(changed.improved.length + changed.worsened.length + changed.unchanged.length > 0, 'the other metrics are still compared')
+
+  setShared(root, '{"sharedFiles":["b/*.json","i18n/locales/*.json"]}\n', '2026-09-11T10:00:00Z')
+  const same = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF, previous: previous({ sharedFiles: ['i18n/locales/*.json', 'b/*.json'] }) }).delta
+  assert.ok(fixRows(same, 'quality.fixesAfter').length > 0)
+  assert.ok(!same.notCompared.some((r) => r.reason === 'the shared files changed'))
 })

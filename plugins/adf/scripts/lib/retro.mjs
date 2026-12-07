@@ -10,7 +10,8 @@
 //            them, and the signals below;
 //            the delta, the removal candidates and what else may be named, the waiting items,
 //            the ADF debt not yet filed (`adfDebt`, so a finding can name a record it relates
-//            to), the plugins in force, and `values`, every key the reply may cite with its value
+//            to), the plugins in force, the shared files in force (`sharedFiles`), and `values`,
+//            every key the reply may cite with its value
 //   check    the rules of a reply the schema cannot state (see `check`)
 //   compute  the reply with every key resolved to its value, each finding's plugin version from
 //            its manifest, the decisions in the waiting list's order and the improvements
@@ -34,6 +35,10 @@
 //
 // A change's `refusals` holds one entry per refused reply that kept the agent's prose, `{ name, at,
 // ...prose }` (lib/attempts.mjs), in log order; with no attempts log it is `{ none }`.
+//
+// A change's `fixLinks` and `sharedOnly` are its sidecar's (lib/window.mjs mergeFigures): each
+// fix counted against it and each fix that shared only a file of `sharedFiles` with it, as
+// `{ sha, files }`; empty in a sidecar that has none. They add no key to `values`.
 //
 // A value that was not measured has no key: no data is never cited as a figure.
 //
@@ -255,7 +260,9 @@ function changeInput(c, record, events, { ledger, review }, put) {
     cycle: cycleOf(record),
     summary: record ? pick(record, ['impl', 'replies', 'tests', 'outliers']) : null,
     signals,
-    refusals
+    refusals,
+    fixLinks: c.git?.fixLinks ?? [],
+    sharedOnly: c.git?.sharedOnly ?? []
   }
   if (record?.ledger) {
     const { deviations, rulings } = record.ledger
@@ -326,6 +333,7 @@ export function input(sidecar, { root, home = defaultHome() } = {}) {
     cutoff: sidecar.cutoff ?? null,
     previous: sidecar.previous ?? null,
     flowVersions: sidecar.flowVersions ?? [],
+    sharedFiles: sidecar.sharedFiles ?? [],
     changes,
     // The changes by cycle (a record with no `cycle` is a full change): the figures the report shows.
     cycles: cyclesOf(sidecar.changes),

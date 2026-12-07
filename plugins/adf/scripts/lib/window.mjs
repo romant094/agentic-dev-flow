@@ -8,14 +8,21 @@
 // The one exception is the ADF debt not yet filed, read from the checkout's debt tree, which the
 // retrospective's `file` step marks filed in the same checkout.
 //
+// The shared files (`sharedFiles`, lib/settings.mjs) are read from the ref's settings file too. A
+// later fix counts against a change when it touches a file the change touched that is neither
+// excluded nor shared: a fix that shares only shared files with the change is listed in its
+// `sharedOnly` and not counted, and each counted fix in `fixLinks` with the change's files it
+// touched. The diff size still counts the shared files.
+//
 //   previousRetro  the newest window sidecar in the ref's tree; only a window retro anchors
 //   selectWindow   the changes of a mode: `window` (every change whose archive directory a
 //                  first-parent commit added after the previous window's cut-off; all of them
 //                  when there is none), `change` (one change) or `period` (added within
 //                  [from, to]); one `git log` parse over the ref's first-parent history
 //   buildSidecar   the retro agent's input and the next window's anchor: each change's record
-//                  values and coverage, git figures, aggregates, the delta against the previous
-//                  window, removal candidates and the items waiting for data
+//                  values and coverage, git figures, the shared files in force, aggregates, the
+//                  delta against the previous window, removal candidates and the items waiting
+//                  for data
 //   sinceLastRetro archive's report line: the changes archived since the last window retro
 //   seedWindow     /adf:init's window marker: a window sidecar whose cut-off is the integration
 //                  ref's tip, so the changes a host archived before ADF stay out of the first
@@ -40,6 +47,7 @@ import { LAYERS, removalCandidates } from './metrics-records.mjs'
 import { asV2, cost, GROUPS, PLUGIN_ROOT, RECORD_FILE, TRANSCRIPT_GROUPS, validateRecord } from './metrics.mjs'
 import { readTable } from './prices.mjs'
 import { metricsSwitch, readDebtRoot } from './registry.mjs'
+import { SETTINGS_FILE, settingsOf } from './settings.mjs'
 
 export const RETRO_DIR = '.adf/retro'
 export const MODES = ['window', 'change', 'period']
@@ -305,20 +313,27 @@ export function recordOf(text, where) {
   }
 }
 
-function excluder(root, exclude) {
-  const debt = attempt(() => readDebtRoot(root))
-  const globs = [...EXCLUDED, ...(debt ? [`${debt.replace(/\/$/, '')}/**`] : []), ...exclude]
+// A path predicate: true when the path matches one of the globs.
+function matcher(globs) {
   const patterns = globs.map(globToRegExp)
   return (path) => patterns.some((p) => p.test(path))
+}
+
+function excluder(root, exclude) {
+  const debt = attempt(() => readDebtRoot(root))
+  return matcher([...EXCLUDED, ...(debt ? [`${debt.replace(/\/$/, '')}/**`] : []), ...exclude])
 }
 
 const isFix = (c, second) => FIX_SUBJECT.test(c.subject) || MERGE_SUBJECT.exec(c.subject)?.[1].startsWith('fix/') || FIX_SUBJECT.test(second.get(c.parents[1]) ?? '')
 
 // The git figures of every merge that carries a window change: the lines it changed outside the
-// excluded paths, and the later first-parent fix commits up to `asOf` that touch a file it
-// changed. Fix work is a commit of type `fix`, a merge of a `fix/` branch, or a merge whose
-// second parent's subject is of type `fix`; the second parents' subjects come from one call.
-function mergeFigures(root, history, entries, { asOf, excluded }) {
+// excluded paths, shared files included, and the later first-parent fix commits up to `asOf`
+// that touch a file it changed that is not shared. Fix work is a commit of type `fix`, a merge of
+// a `fix/` branch, or a merge whose second parent's subject is of type `fix`; the second parents'
+// subjects come from one call. `fixLinks` holds each counted fix and `sharedOnly` each fix that
+// touched only shared files of the merge, as `{ sha, files }`: the merge's files it touched,
+// sorted.
+function mergeFigures(root, history, entries, { asOf, excluded, shared }) {
   const index = new Map(history.map((c, i) => [c.sha, i]))
   const shas = [...new Set(entries.map((e) => e.mergeSha))]
   const first = Math.min(...shas.map((s) => index.get(s)))
@@ -343,9 +358,15 @@ function mergeFigures(root, history, entries, { asOf, excluded }) {
     const touched = [...m.files.keys()].filter((p) => !excluded(p))
     const diffLines = touched.reduce((n, p) => n + m.files.get(p).lines, 0)
     const set = new Set(touched)
-    const after = fixes.filter((c) => index.get(c.sha) > index.get(sha) && [...c.files.keys()].some((p) => set.has(p)))
+    const fixLinks = []
+    const sharedOnly = []
+    for (const c of fixes) {
+      if (index.get(c.sha) <= index.get(sha)) continue
+      const files = [...c.files.keys()].filter((p) => set.has(p)).sort()
+      if (files.length > 0) (files.some((p) => !shared(p)) ? fixLinks : sharedOnly).push({ sha: c.sha, files })
+    }
     const exposureDays = Number(((until - Date.parse(m.at)) / DAY_MS).toFixed(1))
-    out.set(sha, { diffLines, fixesAfter: after.length, fixCommits: after.map((c) => c.sha), exposureDays })
+    out.set(sha, { diffLines, fixesAfter: fixLinks.length, fixCommits: fixLinks.map((l) => l.sha), fixLinks, sharedOnly, exposureDays })
   }
   return out
 }
@@ -476,6 +497,8 @@ export const METRICS = [
   M('predictability.tokensPerTask', ['tokens'], (c) => ratio(tokensOf(c.record.tokens?.total), c.tasks), 'lower', { norm: false })
 ]
 export const DIRECTION = Object.fromEntries(METRICS.map((m) => [m.key, m.direction]))
+// The metrics that count the fixes after a merge: a change of `sharedFiles` changes their rule.
+export const FIX_METRICS = ['quality.fixesAfter', 'quality.fixesPerChangeWeek']
 
 const has = (c, group) => c.coverage?.[group] === 'record'
 
@@ -580,6 +603,21 @@ export function delta(prev, cur) {
   return out
 }
 
+// The delta with the fix metrics taken out when the shared files differ from the previous
+// window's (absent is none): the two windows then link fixes by different rules, and a gain
+// would be only the change of rule. The globs compare as sets.
+export function sharedRule(d, before = [], after = []) {
+  const [was, now] = [new Set(before), new Set(after)]
+  if (was.size === now.size && [...was].every((glob) => now.has(glob))) return d
+  const keep = (rows) => rows.filter((r) => !FIX_METRICS.includes(r.metric))
+  return {
+    improved: keep(d.improved),
+    worsened: keep(d.worsened),
+    unchanged: keep(d.unchanged),
+    notCompared: [...keep(d.notCompared), ...FIX_METRICS.map((metric) => ({ metric, reason: 'the shared files changed' }))]
+  }
+}
+
 // The items a retrospective decides keep, remove or wait on (schema/retro-waiting.json), each
 // with the aggregates of its metric keys. An unknown key is an error in the data file.
 export function readWaiting(file = WAITING_PATH) {
@@ -636,8 +674,11 @@ export function buildSidecar(root, { mode = 'window', change, from, to, ref = in
   previous ??= previousRetro(root, { ref })
   const sel = selectWindow(root, { mode, change, from, to, ref, previous })
   const everyDir = archivedEntries(sel.history)
-  const paths = [...new Set([...everyDir.map((e) => `${e.archiveDir}/${RECORD_FILE}`), ...sel.changes.map((e) => `${e.archiveDir}/tasks.md`)])]
+  const paths = [...new Set([SETTINGS_FILE, ...everyDir.map((e) => `${e.archiveDir}/${RECORD_FILE}`), ...sel.changes.map((e) => `${e.archiveDir}/tasks.md`)])]
   const blobs = readBlobs(root, ref, paths)
+  // The shared files in force are the ref's, as the records are; a file that fails its schema
+  // refuses, naming it.
+  const sharedFiles = [...settingsOf(blobs.get(SETTINGS_FILE), `${ref}:${SETTINGS_FILE}`).sharedFiles]
   // The registry's metrics switch off: archive writes no record, so an absent one names it.
   const off = attempt(() => metricsSwitch(root))?.enabled === false
   const records = new Map(
@@ -646,7 +687,7 @@ export function buildSidecar(root, { mode = 'window', change, from, to, ref = in
       return [e.archiveDir, off && read.absent ? { ...read, reason: `${read.reason}; ${METRICS_OFF}` } : read]
     })
   )
-  const figures = sel.changes.length === 0 ? new Map() : mergeFigures(root, sel.history, sel.changes, { asOf, excluded: excluder(root, exclude) })
+  const figures = sel.changes.length === 0 ? new Map() : mergeFigures(root, sel.history, sel.changes, { asOf, excluded: excluder(root, exclude), shared: matcher(sharedFiles) })
   const branchOf = (e) => records.get(e.archiveDir).record?.branch ?? e.branch
   const sessionsOf = (e) => records.get(e.archiveDir).record?.sources?.transcripts?.sessions ?? []
 
@@ -727,6 +768,7 @@ export function buildSidecar(root, { mode = 'window', change, from, to, ref = in
     ref,
     fetchedAt,
     asOf,
+    sharedFiles,
     previous: previous ? { date: previous.date, path: previous.path, cutoff: previous.cutoff } : null,
     scope: sel.scope,
     cutoff: sel.cutoff,
@@ -734,7 +776,7 @@ export function buildSidecar(root, { mode = 'window', change, from, to, ref = in
     coverage: { records: changes.filter((c) => c.record === 'record').length, changes: changes.length, ...(off ? { metrics: 'off' } : {}) },
     flowVersions: [...versions].map(([key, names]) => ({ generator: key, changes: names })),
     aggregates,
-    delta: previous?.sidecar?.aggregates ? delta(previous.sidecar, aggregates) : null,
+    delta: previous?.sidecar?.aggregates ? sharedRule(delta(previous.sidecar, aggregates), previous.sidecar.sharedFiles ?? [], sharedFiles) : null,
     candidates: {
       records: usable.length,
       skipped: everyDir.map((e) => records.get(e.archiveDir)).filter((r) => !r.record && !r.absent).map((r) => r.reason),

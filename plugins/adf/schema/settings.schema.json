@@ -63,6 +63,11 @@
       "description": "Optional. The one command that formats files in the project's own style, with {files} where the paths go, for example `npx biome format --write {files}`. Before each commit the flow's scripts make, they run it from the project root on the paths that commit takes, each path quoted, then stage and commit them. A command that exits non-zero refuses the commit with its output. Null commits the files as the flow wrote them. /adf:init proposes a command and records the one the developer confirms.",
       "type": ["string", "null"],
       "minLength": 1
+    },
+    "sharedFiles": {
+      "description": "The files that many changes edit for reasons of their own, such as locale files or a route table, each a glob relative to the project root, for example `i18n/locales/*.json`. The retrospective does not count a later fix against a change when the only files they share are these; the change's diff size still counts them. Set it with `settings.mjs set --key sharedFiles --value '[\"i18n/locales/*.json\"]' --commit`.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
     }
   }
 }

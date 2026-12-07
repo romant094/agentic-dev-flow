@@ -240,6 +240,23 @@ test('the input shows the ADF debt not yet filed, so a finding can relate to it;
   assert.deepEqual(input({ ...sidecar, adfDebt }, { root, home }).adfDebt, adfDebt)
 })
 
+test("the input carries the shared files in force and each change's fix links", () => {
+  const { root, home, sidecar, input: cachedInput } = fixture()
+  assert.deepEqual(cachedInput.sharedFiles, [])
+  const fixLinks = [{ sha: 'abc1234', files: ['src/one.txt'] }]
+  const changes = sidecar.changes.map((c) => (c.change === 'one' ? { ...c, git: { ...c.git, fixLinks, sharedOnly: [] } } : c))
+  const inp = input({ ...sidecar, sharedFiles: ['i18n/locales/*.json'], changes }, { root, home })
+  assert.deepEqual(inp.sharedFiles, ['i18n/locales/*.json'])
+  const one = inp.changes.find((c) => c.change === 'one')
+  assert.deepEqual(one.fixLinks, fixLinks)
+  assert.deepEqual(one.sharedOnly, [])
+  // A sidecar written before the key has neither field: both read as empty.
+  const { sharedFiles: _s, ...older } = sidecar
+  const bare = input({ ...older, changes: sidecar.changes.map((c) => ({ ...c, git: { diffLines: c.git.diffLines } })) }, { root, home })
+  assert.deepEqual(bare.sharedFiles, [])
+  assert.deepEqual(bare.changes.map((c) => [c.fixLinks, c.sharedOnly]), [[[], []], [[], []]])
+})
+
 // Fixture rows: an `apply-round` ledger record, as `plan.mjs reopen` writes it, and a findings
 // row of `checkRecord(...).dispositions`.
 const apply = (round, checks, task) => ({ kind: 'apply-round', round: String(round), checks, task, group: 'none', base: 'b0', verify: 'v0', frozen: 'none', at: '2026-10-01T12:00:00Z' })

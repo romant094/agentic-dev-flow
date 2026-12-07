@@ -15,6 +15,11 @@ file: the turns of its last run, its turn ceiling, whether it reached it, the st
 last lines of its text. An agent at its ceiling ran out of turns; one below it skipped the write.
 A finding may quote the text; it is filed only on the developer's yes.
 
+`sharedFiles` lists the files many changes edit. Each change's `fixLinks` names, for each fix
+counted against it, the change's files the fix touched; `sharedOnly`, the fixes that shared only
+such a file. A link that only a file many changes edit makes is a reason to propose that file for
+`sharedFiles`.
+
 `adfDebt` lists the defects of the flow's own plugins that archive recorded and nobody has filed
 yet; they are filed with your findings. A finding that is one of these defects seen again says
 so in its body, naming the record's id, and adds the evidence this retrospective has. A record

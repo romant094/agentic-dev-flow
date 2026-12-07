@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { unknownKeywords } from '../lib/json-schema.mjs'
-import { DEFAULTS, getSetting, INITIAL, isSetMessage, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsSchema, writeSettings } from '../lib/settings.mjs'
+import { DEFAULTS, getSetting, INITIAL, isSetMessage, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
 import { run as cli, UsageError } from '../settings.mjs'
 import { git, host } from './git-host.mjs'
 
@@ -68,6 +68,21 @@ test('setSetting writes one key, checked first, and keeps the others in key orde
   assert.throws(() => setSetting(root, 'nope', 1), /unknown settings key "nope"/)
   assert.deepEqual(getSetting(root, 'worktreeCopies'), ['.env'])
   assert.equal(setSetting(root, 'formatCommand', '').value, null)
+})
+
+test('sharedFiles: an empty list by default, globs inside the project, a path outside refused', () => {
+  const root = tmp()
+  assert.deepEqual(readSettings(tmp()).sharedFiles, [])
+  assert.deepEqual(setSetting(root, 'sharedFiles', ['i18n/locales/*.json']).value, ['i18n/locales/*.json'])
+  assert.throws(() => setSetting(root, 'sharedFiles', ['../x']), /sharedFiles: "\.\.\/x" is not a path inside the project/)
+  assert.throws(() => setSetting(root, 'sharedFiles', ['/abs/x']), /sharedFiles: "\/abs\/x" is not a path inside the project/)
+})
+
+test('settingsOf reads a settings text over the defaults and names the given place in an error', () => {
+  assert.deepEqual(settingsOf(null), DEFAULTS)
+  assert.deepEqual(settingsOf('{"sharedFiles":["a/*.json"]}').sharedFiles, ['a/*.json'])
+  assert.throws(() => settingsOf('{ nope', 'develop:adf/settings.json'), /develop:adf\/settings\.json is not valid JSON/)
+  assert.throws(() => settingsOf('{"sharedFiles":"a"}', 'develop:adf/settings.json'), /develop:adf\/settings\.json fails its schema/)
 })
 
 test('renderSettings shows each key, its value and what it means', () => {
