@@ -28,15 +28,16 @@
 // reviewModeOf), `per-task` with no record.
 //
 // The final review's loop (lib/loop.mjs subjectState, subject `final`) is reported as `final`:
-// { state, open }, counted from the apply round's start. Apply is complete only when every item
-// is ticked, every group merged and removed, the sweep has no open finding, and `final.state` is
-// `clean`, in both review modes.
+// { state, open, reason? }, counted from the apply round's start; `reason`, in state `rule` or
+// `fix`, is what keeps the loop from clean (lib/loop.mjs notClean). Apply is complete only when
+// every item is ticked, every group merged and removed, the sweep has no open finding, and
+// `final.state` is `clean`, in both review modes.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeDir } from './changes.mjs'
 import { groupState, pushPath } from './groups.mjs'
 import { appendRecord, applyRound, readRecords, unresolvedDebt } from './ledger.mjs'
-import { subjectState, sweepState } from './loop.mjs'
+import { notClean, subjectState, sweepState } from './loop.mjs'
 import { DEFAULT_CAP, parsePlan, parseTaskItems, schedule, testFirst } from './plan.mjs'
 import { tickMessage } from './tasks.mjs'
 import { reviewModeOf } from './review-mode.mjs'
@@ -129,7 +130,7 @@ export function applyStatus(root, change, { tracks = 'tasks.md', cap = DEFAULT_C
   const kept = groups.filter((g) => g.kept).map((g) => g.n)
   const sweep = sweepState(root, change)
   const finalLoop = subjectState(root, change, 'final')
-  const final = { state: finalLoop.state, open: finalLoop.open }
+  const final = { state: finalLoop.state, open: finalLoop.open, ...(['clean', 'unreviewed'].includes(finalLoop.state) ? {} : { reason: notClean(finalLoop, change) }) }
   const complete =
     remaining.length === 0 && kept.length === 0 && (sched.single || groups.every((g) => g.state === 'merged')) && sweep.open.length === 0 && !sweep.error && final.state === 'clean'
   const pushText = read(pushPath(root, change))
@@ -274,11 +275,7 @@ export function renderReport(status, { schemaName, items = [] }) {
   for (const f of status.sweep?.open ?? []) blocked.push(`- sweep finding ${f.id}: ${f.introduced} repeats ${f.existing}; consolidate it, or the developer dismisses it`)
   const final = status.final
   if (status.remaining.length === 0 && final && final.state !== 'clean') {
-    blocked.push(
-      final.state === 'unreviewed'
-        ? '- the final review: no accepted final review is recorded'
-        : `- the final review is not clean (${final.state}): open ${final.open.join(', ') || 'none'}; fix them in a round, or rule on each`
-    )
+    blocked.push(final.state === 'unreviewed' ? '- the final review: no accepted final review is recorded' : `- the final review: ${final.reason}`)
   }
   return [
     ...head('Paused'),

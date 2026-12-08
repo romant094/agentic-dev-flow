@@ -242,6 +242,7 @@ test('in review mode final-only the task and group review dispatches are refused
   assert.throws(() => call(root, 'attempt', '--name', 'T1 review'), /T1 review does not run in review mode final-only/)
   assert.equal(existsSync(join(root, '.superpowers/sdd', CHANGE, 'attempts.jsonl')), false)
   assert.throws(() => call(root, 'reply', '--name', 'merge-review A', '--file', 'r.json'), /merge-review A does not run/)
+  assert.equal(existsSync(join(root, '.superpowers/sdd', CHANGE, 'attempts.jsonl')), false, 'a refused reply records nothing')
   for (const loop of [['--task', '1'], ['--group', 'A']]) {
     assert.throws(() => call(root, 'round', ...loop), /review mode final-only has no task loop and no group loop/, loop.join(' '))
   }
@@ -1387,6 +1388,18 @@ test('in review mode final-only the final review prompt carries every task, its 
   assert.doesNotMatch(plain, /- Review mode:/)
   assert.doesNotMatch(plain, /- Tasks:/)
   assert.doesNotMatch(plain, /No task review and no merge review ran/)
+})
+
+test('in review mode final-only a kept proof that stopped with an error, or never ran the commit, is not run by the flow', () => {
+  const root = finalOnlyHost()
+  const record = writeProof(root, 2, { proof: false, parentFails: null, commitPasses: null, commit: 'c2', test: 'node t2', error: 'the proof worktree could not be provisioned', task: 2 })
+  const errored = finalPrompt(root)
+  assert.ok(errored.includes(`  - Task 2: not run by the flow (its proof stopped: the proof worktree could not be provisioned): commit c2, test node t2, record ${record}`), errored)
+  assert.ok(errored.includes(`scripts/tdd-proof.mjs" --worktree ${root}`), errored)
+  writeProof(root, 2, { proof: false, parentFails: true, commitPasses: null, commit: 'c2', test: 'node t2', task: 2 })
+  const partial = finalPrompt(root)
+  assert.ok(partial.includes(`  - Task 2: not run by the flow (its proof did not run the commit): commit c2, test node t2, record ${record}`), partial)
+  assert.ok(partial.includes(`scripts/tdd-proof.mjs" --worktree ${root}`), partial)
 })
 
 test("in an apply round the final-only fields name only the round's tasks", () => {

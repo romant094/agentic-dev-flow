@@ -27,11 +27,12 @@
 //   { root, change, name, parts, reviewMode?, planText?, worktree?, scope?, readTest?,
 //     acceptance?, finalAcceptance?, history?, rulings?, sweep?, input? }
 // root is the change worktree; reviewMode the change's (lib/review-mode.mjs reviewModeOf; none
-// for a retro), passed to planDispatch, which refuses a dispatch the mode skips; worktree the
-// dispatch's own (a group worktree for a task of a parallel group; the change worktree for a
-// re-review of no task and for a final review in review mode final-only); scope the plan tasks
-// whose **Files:** bound the dispatch; readTest(file) a file's text in worktree, null when absent
-// (a review, a re-review and a final review in final-only); acceptance a task review's
+// for a retro): a name the mode skips is refused first (lib/dispatch.mjs modeRefusal), and
+// planDispatch gets the mode too; worktree the dispatch's own (a group worktree for a task of a
+// parallel group; the change worktree for a re-review of no task and for a final review in
+// review mode final-only); scope the plan tasks whose **Files:** bound the dispatch;
+// readTest(file) a file's text in worktree, null when absent (a review, a re-review and a final
+// review in final-only); acceptance a task review's
 // acceptanceContext; finalAcceptance a final review's in final-only, one acceptanceContext for
 // each task of the plan, or of the apply round (lib/plan.mjs roundTasks); history the computed
 // results of the subject's accepted reviews in attempts.jsonl (the reviews and a fix of no
@@ -104,7 +105,7 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { fileURLToPath } from 'node:url'
 import { attemptsFile } from './attempts.mjs'
 import { globToRegExp } from './changes.mjs'
-import { APPLY_SCHEMAS, CLASS_FINDING, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
+import { APPLY_SCHEMAS, CLASS_FINDING, modeRefusal, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
 import { applyRound, frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
@@ -546,8 +547,11 @@ export function replyContext(root, change, name, { main = root } = {}) {
   if (!parts || !Object.hasOwn(ROLES, parts.role)) throw new ReplyError(`"${name}" is not the dispatch name of a reply role (${Object.keys(ROLES).join(', ')})`)
   const ctx = { root, change, name, parts }
   try {
-    // The change's review mode; a retro serves no change.
+    // The change's review mode; a retro serves no change. A name the mode does not run is refused
+    // here too, since reply.mjs check reaches this without dispatch.mjs.
     if (change !== undefined) ctx.reviewMode = reviewModeOf(root, change)
+    const refusal = modeRefusal(ctx.reviewMode, name)
+    if (refusal) throw new ReplyError(refusal)
     // A task's dispatch, and an impl or fix of any scope, reads the plan and works where it says.
     const implOrFix = parts.role === 'impl' || parts.role === 'fix'
     if (implOrFix || parts.role === 'review' || (parts.role === 're-review' && parts.task !== undefined)) {

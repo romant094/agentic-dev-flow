@@ -283,6 +283,19 @@ test('a file outside the task scope, and a run with no count line, make DONE_WIT
   assert.deepEqual([task.result.status, task.result.next, task.result.range.head], ['DONE', 're-review', fixed])
 })
 
+test('in review mode final-only the context refuses a task review and a group loop by name, so reply.mjs check does', () => {
+  const { root } = host()
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  for (const name of ['merge-review A', 're-review A', 're-review A r1', 'fix A r1', 'T1 review', 'T1 re-review r1']) {
+    assert.throws(() => replyContext(root, CHANGE, name), (error) => error.message.startsWith(`${name} does not run in review mode final-only`), name)
+  }
+  write(root, 'r/merge.json', JSON.stringify(asRole(reviewReply([]), 'merge-review')))
+  assert.throws(() => runCli(['check', '--change', CHANGE, '--name', 'merge-review A', '--file', 'r/merge.json', '--root', root], { main: root }), /merge-review A does not run in review mode final-only/)
+  // The final review and its fix loop are checked as in per-task.
+  assert.equal(replyContext(root, CHANGE, 'final-review').reviewMode, 'final-only')
+  assert.equal(replyContext(root, CHANGE, 're-review r1').reviewMode, 'final-only')
+})
+
 test('the context refuses a task the plan lacks', () => {
   const { root } = host()
   assert.throws(() => replyContext(root, CHANGE, 'T9 impl'), /Task 9 is not in the plan/)

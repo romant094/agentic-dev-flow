@@ -89,7 +89,8 @@ export function addGroup(changeRoot, { change, group }, { core } = {}) {
 //   5. else required: a resolver `fix <G>` is recorded, the group has another number of tasks, or
 //      T<t>'s review loop is not clean.
 // Returns { mergeReview: 'required' | 'skip', reason }. group-merge returns it; group-finish
-// refuses a required merge review whose loop is not clean.
+// refuses a required merge review whose loop is not clean, and any recorded group loop that is
+// not clean.
 export function mergeReviewOf(changeRoot, { change, group, empty = false }) {
   const skip = (reason) => ({ mergeReview: 'skip', reason })
   const required = (reason) => ({ mergeReview: 'required', reason })
@@ -134,6 +135,9 @@ function graphRow(changeRoot, change, group) {
 // `empty: true` (the group contributed nothing, see contributedNothing), and the empty range
 // needs no merge review: its `mergeReview` is `skip`. A branch that moved and is in the change
 // branch without a merge commit (a fast-forward by hand) is still refused.
+//
+// The merge stands when mergeReviewOf throws once it is made, such as on a ledger line that does
+// not parse: the error names the merge commit, and a rerun of group-merge reports that merge.
 export function mergeGroup(changeRoot, { change, group }) {
   const { git, branch, groupBranch } = names(changeRoot, change, group)
   if (attempt(git, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD')) {
@@ -143,7 +147,15 @@ export function mergeGroup(changeRoot, { change, group }) {
   if (dirty !== '') throw new Error(`the change worktree has uncommitted changes:\n${dirty}`)
   const tip = attempt(git, 'rev-parse', '--verify', '--quiet', `refs/heads/${groupBranch}`)
   if (!tip) throw new Error(`branch ${groupBranch} does not exist`)
-  const made = (merge) => ({ ...merge, ...mergeReviewOf(changeRoot, { change, group, empty: merge.empty === true }), prepare: prepareMerged(changeRoot) })
+  const made = (merge) => {
+    let review
+    try {
+      review = mergeReviewOf(changeRoot, { change, group, empty: merge.empty === true })
+    } catch (error) {
+      throw new Error(`${groupBranch} is merged into ${branch} as ${merge.mergeCommit}, but whether the merge needs its review could not be read (${error.message}); run group-merge again once fixed`)
+    }
+    return { ...merge, ...review, prepare: prepareMerged(changeRoot) }
+  }
   if (attempt(git, 'merge-base', '--is-ancestor', tip, 'HEAD') !== null) {
     const found = mergeOf(git, tip)
     if (found) return made({ merged: true, already: true, into: branch, branch: groupBranch, commit: found.mergeCommit, ...found, conflicts: [], ...(found.empty ? { empty: true } : {}) })
@@ -252,20 +264,24 @@ export function pushChange(changeRoot, change, core, extra = {}) {
 
 // Once the merge needs no review, or its review passed: remove the group's worktree and branch,
 // then push the change branch (pushChange). An unmerged group is refused first. Then the gate:
-// when mergeReviewOf says `required`, the group's loop (its letter) must be clean, and a group
-// with no row in the Execution Graph is refused. `empty` is read from the merge commit of the
-// group branch's tip, as group-merge reads it on a rerun.
+// a recorded group loop (its letter: a merge review ran) must be clean, whatever the rule says;
+// when mergeReviewOf says `required`, the loop must also be recorded, and a group with no row in
+// the Execution Graph is refused. `empty` is read from the merge commit of the group branch's
+// tip, as group-merge reads it on a rerun.
 export function finishGroup(changeRoot, { change, group }, core) {
   requireBranches(changeRoot)
   const { git, groupBranch } = names(changeRoot, change, group)
   requireMerged(git, groupBranch)
   const tip = git('rev-parse', '--verify', '--quiet', `refs/heads/${groupBranch}`)
   const { mergeReview, reason } = mergeReviewOf(changeRoot, { change, group, empty: mergeOf(git, tip)?.empty === true })
-  if (mergeReview === 'required') {
-    const letter = graphRow(changeRoot, change, group)?.letter
-    if (!letter) throw new Error(`group ${group} is not finished: ${reason}`)
-    const state = subjectState(changeRoot, change, letter)
-    if (state.state !== 'clean') throw new Error(`group ${letter} is not finished: its merge review is required (${reason}), and ${notClean(state, change)}`)
+  const letter = graphRow(changeRoot, change, group)?.letter
+  if (mergeReview === 'required' && !letter) throw new Error(`group ${group} is not finished: ${reason}`)
+  const state = letter ? subjectState(changeRoot, change, letter) : null
+  if (mergeReview === 'required' && state.state !== 'clean') {
+    throw new Error(`group ${letter} is not finished: its merge review is required (${reason}), and ${notClean(state, change)}`)
+  }
+  if (state && state.state !== 'unreviewed' && state.state !== 'clean') {
+    throw new Error(`group ${letter} is not finished: a merge review of ${letter} is recorded, and ${notClean(state, change)}`)
   }
   const removed = removeGroup(changeRoot, { change, group }, { core })
   return { removed, push: pushChange(changeRoot, change, core, { group: Number(group) }) }

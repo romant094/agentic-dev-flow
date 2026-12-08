@@ -112,8 +112,9 @@
 // `Tasks` (each task of the plan, or of the apply round, lib/plan.mjs roundTasks, with its group
 // and Files), `Acceptance` (each task's items, `Task <n>, item <i>`), `Implementer concerns` (the
 // concerns of each task's last accepted impl, or none) and `Test-first proofs` (each test-first
-// task's kept tdd/T<n>.json, or its commit and test command when the flow ran no proof, which adds
-// the skeleton final-test-first after final-only). Its reply answers each task's items
+// task's kept tdd/T<n>.json, or its commit and test command when the flow ran no proof or a kept
+// proof stopped, with its error, which adds the skeleton final-test-first after final-only). Its
+// reply answers each task's items
 // (lib/reply.mjs), and reply adds to its result one critical tests finding of each task whose kept
 // proof is false while its commit passes, and `tddProofs` (lib/loop.mjs withProofFindings).
 //
@@ -351,10 +352,15 @@ function finalTasks(root, change, planText) {
   })
 }
 
+// A kept proof that stopped (an `error`, or no result of the commit run) proves nothing: the
+// flow did not run it to the end. The reason for the Test-first proofs field, or null.
+const proofStopped = (p) => (p.error ? `its proof stopped: ${p.error}` : p.commitPasses === null || p.commitPasses === undefined ? 'its proof did not run the commit' : null)
+
 // The final review's fields in review mode final-only, after Deferred: every task with its group
 // and Files, the acceptance items numbered per task, the concerns of each task's last accepted
 // impl, and each test-first task's kept proof, or its commit and test command when the flow ran
-// none. { fields, unproved }: unproved when a test-first task has no kept proof.
+// none to the end. { fields, unproved }: unproved when a test-first task has no kept proof, or a
+// kept proof that stopped.
 function finalOnlyFields(root, change, planText) {
   const tasks = finalTasks(root, change, planText)
   const parsed = new Map(parsePlanTasks(planText).map((t) => [t.number, t]))
@@ -370,11 +376,15 @@ function finalOnlyFields(root, change, planText) {
   const testFirst = tasks.filter(({ acceptance }) => acceptance.testFirst)
   const shares = readShares(root)
   const proofs = testFirst.map(({ n, proof: p }) => {
-    if (p) return `Task ${n}: proof ${p.proof}, parentFails ${p.parentFails}, commitPasses ${p.commitPasses}, commit ${p.commit}, test ${p.test}, outputs ${p.outputFiles?.parent}, ${p.outputFiles?.commit}, record ${p.file}`
     // The commit and the test command as lib/tdd-proof.mjs taskProof reads them.
     const impl = impls.get(n)
+    const commit = impl?.range?.head ?? impl?.commits?.at(-1)?.sha ?? 'unknown'
+    const test = impl?.tests?.runs?.at(-1)?.command ?? 'unknown'
+    const stopped = p && proofStopped(p)
+    if (stopped) return `Task ${n}: not run by the flow (${stopped}): commit ${p.commit ?? commit}, test ${p.test ?? test}, record ${p.file}`
+    if (p) return `Task ${n}: proof ${p.proof}, parentFails ${p.parentFails}, commitPasses ${p.commitPasses}, commit ${p.commit}, test ${p.test}, outputs ${p.outputFiles?.parent}, ${p.outputFiles?.commit}, record ${p.file}`
     const why = shares === null ? `${SETTINGS_FILE} sets no testFirstShares` : `no tdd/T${n}.json is kept`
-    return `Task ${n}: not run by the flow (${why}): commit ${impl?.range?.head ?? impl?.commits?.at(-1)?.sha ?? 'unknown'}, test ${impl?.tests?.runs?.at(-1)?.command ?? 'unknown'}`
+    return `Task ${n}: not run by the flow (${why}): commit ${commit}, test ${test}`
   })
   return {
     fields: [
@@ -384,7 +394,7 @@ function finalOnlyFields(root, change, planText) {
       ['Implementer concerns', concerns.length ? concerns : 'none'],
       ['Test-first proofs', proofs]
     ],
-    unproved: testFirst.some(({ proof }) => !proof)
+    unproved: testFirst.some(({ proof }) => !proof || proofStopped(proof) !== null)
   }
 }
 

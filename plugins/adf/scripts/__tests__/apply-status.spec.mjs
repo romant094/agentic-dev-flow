@@ -228,10 +228,17 @@ test('in review mode final-only apply is complete once every task is ticked, eve
   for (const item of ['1.1', '1.2', '2.1']) tick(change, item)
   writeFileSync(join(dir, '.apply-test-record.md'), '**Result:** pass\n')
   const finding = { id: 'F1', severity: 'important', category: 'correctness', file: 'src/t1.ts', line: 1, title: 'A wrong value', body: 'The value is wrong.' }
+  const ruling = 'ledger.mjs ruling --change add-x --subject final --finding <id> --as accepted|dismissed|fix --decision "<why>"'
+  // A plan-mandated finding waits for a ruling: the Paused line names it, not an open set.
+  recordReply(change, 'add-x', { name: 'final-review', file: 'final-review.json', result: { subject: 'final', findings: [{ ...finding, planMandated: true }], open: [], toRule: ['F1'], deferred: [], unverifiable: [], result: 'rule' } })
+  const toRule = run(['--change', 'add-x', '--root', change, '--report'])
+  assert.equal(toRule.final.state, 'rule')
+  assert.ok(toRule.report.includes(`- the final review: final is not clean (to rule F1): fix the open findings in a round, or rule on each with ${ruling}\n<the issue>`), toRule.report)
+  appendRecord(change, 'add-x', 'ruling', { subject: 'final', finding: 'F1', as: 'fix', decision: 'fix it in a round' })
   recordReply(change, 'add-x', { name: 'final-review', file: 'final-review.json', result: { subject: 'final', findings: [finding], open: ['F1'], toRule: [], deferred: [], unverifiable: [], result: 'fix' } })
   const open = run(['--change', 'add-x', '--root', change, '--report'])
-  assert.deepEqual([open.complete, open.final], [false, { state: 'fix', open: ['F1'] }])
-  assert.match(open.report, /\*\*Review mode:\*\* final-only\n[\s\S]*- the final review is not clean \(fix\): open F1; fix them in a round, or rule on each\n<the issue>/)
+  assert.deepEqual([open.complete, open.final], [false, { state: 'fix', open: ['F1'], reason: `final is not clean (open F1): fix the open findings in a round, or rule on each with ${ruling}` }])
+  assert.match(open.report, /\*\*Review mode:\*\* final-only\n[\s\S]*- the final review: final is not clean \(open F1\): fix the open findings in a round, or rule on each with ledger\.mjs ruling --change add-x --subject final .*\n<the issue>/)
   const reReview = { subject: 'final', previous: [{ id: 'F1', status: 'addressed' }], addressed: ['F1'], findings: [], open: [], toRule: [], deferred: [], outOfScope: [], result: 'clean' }
   recordReply(change, 'add-x', { name: 're-review r1', file: 're-review-r1.json', result: reReview })
   const done = run(['--change', 'add-x', '--root', change])

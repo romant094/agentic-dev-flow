@@ -108,6 +108,12 @@ test('a record names the review mode the change recorded; a change with no revie
   assert.deepEqual(validateRecord(JSON.parse(JSON.stringify(r))), [])
   const plain = measuredHost()
   assert.ok(!('reviewMode' in buildRecord({ root: plain.change, change: CHANGE, now: NOW, projectsDir: plain.projectsDir })), 'no review-mode record: no key')
+  // A recorded mode that is no review mode drops the key, so the record reads per-task.
+  const unknown = measuredHost()
+  appendScripted(unknown.change, CHANGE, 'review-mode', { mode: 'lite', source: 'settings' }, { env: {} })
+  const odd = buildRecord({ root: unknown.change, change: CHANGE, now: NOW, projectsDir: unknown.projectsDir })
+  assert.ok(!('reviewMode' in odd), 'an unknown mode: no key')
+  assert.deepEqual(validateRecord(JSON.parse(JSON.stringify(odd))), [])
 })
 
 const QUICK_MD = '# Fix\n\n## Plan\n\n1. First\n   **Files:** `a.txt`\n2. Second\n   **Files:** `b.txt`\n\n## Summary\n\nDone.\n'

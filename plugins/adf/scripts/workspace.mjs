@@ -43,8 +43,9 @@
 //       then push the change branch through the forge role with the branch and the protected
 //       list read from the registry: { removed, push: { state, hint?, error? } }. state `none`
 //       means no forge plugin is enabled and nothing was pushed; the push is kept for apply's
-//       report in .superpowers/sdd/<change>/push.json. Refused for an unmerged group, and while
-//       a required merge review has not left the group's loop clean
+//       report in .superpowers/sdd/<change>/push.json. Refused for an unmerged group, while
+//       a required merge review has not left the group's loop clean, and while a merge review
+//       that ran has not left it clean, whatever mergeReview said
 //   workspace.mjs groups --change <name>
 //       the change's group worktrees
 //   workspace.mjs remove --change <name>

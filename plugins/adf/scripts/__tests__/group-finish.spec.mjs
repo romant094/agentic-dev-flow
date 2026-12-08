@@ -1,7 +1,7 @@
 // workspace.mjs group-merge with the merge review's package, and group-finish.
 import { strict as assert } from 'node:assert'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { recordDispatch, recordReply } from '../lib/attempts.mjs'
 import { addGroup, groupState, listGroups, mergeGroup } from '../lib/groups.mjs'
@@ -156,4 +156,51 @@ test('group-finish refuses a required merge review whose loop is not clean, and 
   commitIn(addGroup(bare, { change: 'add-x', group: 1 }).root, 'g1.txt', 'one\n')
   mergeGroup(bare, { change: 'add-x', group: 1 })
   assert.throws(() => finish(bare, 1), /group 1 is not finished: group 1 is not in the plan's Execution Graph/)
+})
+
+test('a merge whose review rule cannot be read stands, and the error names the merge commit and the rerun', () => {
+  const { change } = host({ 'plan.md': GRAPH_PLAN })
+  commitIn(addGroup(change, { change: 'add-x', group: 1 }).root, 'g1.txt', 'one\n')
+  const ledger = join(change, '.superpowers/sdd/add-x/ledger.jsonl')
+  mkdirSync(dirname(ledger), { recursive: true })
+  writeFileSync(ledger, 'not json\n')
+  let message = ''
+  try {
+    mergeGroup(change, { change: 'add-x', group: 1 })
+  } catch (error) {
+    message = error.message
+  }
+  const head = git(change, 'rev-parse', 'HEAD')
+  assert.equal(git(change, 'log', '-1', '--format=%s'), "Merge branch 'feat/add-x--group-1' into feat/add-x")
+  assert.match(message, new RegExp(`^feat/add-x--group-1 is merged into feat/add-x as ${head}, but whether the merge needs its review could not be read \\(.+\\); run group-merge again once fixed$`))
+  writeFileSync(ledger, '')
+  const again = mergeGroup(change, { change: 'add-x', group: 1 })
+  assert.deepEqual([again.already, again.mergeCommit, again.mergeReview], [true, head, 'required'])
+})
+
+test('group-finish of a group that committed nothing passes with no review', () => {
+  const { change } = host({ 'plan.md': GRAPH_PLAN })
+  const group = addGroup(change, { change: 'add-x', group: 2 })
+  const merged = mergeGroup(change, { change: 'add-x', group: 2 })
+  assert.deepEqual([merged.empty, merged.mergeReview], [true, 'skip'])
+  const out = run(['group-finish', '--change', 'add-x', '--group', '2', '--root', change])
+  assert.equal(out.removed.removed, group.root)
+  assert.equal(existsSync(group.root), false)
+})
+
+test('group-finish refuses a recorded merge review whose loop is not clean, whatever the rule says', () => {
+  const finish = (change, n) => run(['group-finish', '--change', 'add-x', '--group', String(n), '--root', change])
+  const { change } = host({ 'plan.md': GRAPH_PLAN })
+  const group = addGroup(change, { change: 'add-x', group: 1 })
+  commitIn(group.root, 'g1.txt', 'one\n')
+  clean(change, 'T1 review', 'T1')
+  assert.equal(mergeGroup(change, { change: 'add-x', group: 1 }).mergeReview, 'skip')
+  // A merge review that ran anyway, as an apply started before the rule does, left F1 open.
+  const finding = { id: 'F1', severity: 'important', category: 'correctness', file: 'g1.txt', line: 1, title: 'A wrong value', body: 'The value is wrong.' }
+  recordReply(change, 'add-x', { name: 'merge-review A', file: 'merge-review-A.json', result: { subject: 'A', findings: [finding], open: ['F1'], toRule: [], deferred: [], unverifiable: [], result: 'fix' } })
+  assert.throws(() => finish(change, 1), /group A is not finished: a merge review of A is recorded, and A is not clean \(open F1\)/)
+  assert.equal(existsSync(group.root), true)
+  const reReview = { subject: 'A', previous: [{ id: 'F1', status: 'addressed' }], addressed: ['F1'], findings: [], open: [], toRule: [], deferred: [], outOfScope: [], result: 'clean' }
+  recordReply(change, 'add-x', { name: 're-review A r1', file: 're-review-A-r1.json', result: reReview })
+  assert.equal(finish(change, 1).removed.removed, group.root)
 })

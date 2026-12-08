@@ -377,8 +377,8 @@ loop and tick rule, the ruling that brings the per-task code review with
 `subagent-driven-development`, and the groups part's merge review.
 
 The scripts refuse `T<n> review`, `T<n> re-review`, `T<n> fix`, `merge-review <G>`,
-`fix <G> r<k>` and `re-review <G>` by name, in `plan`, `prompt`, `attempt`, `reply`, `round` and
-the guard's snapshot. These run: `T<n> impl`, the merge resolver `fix <G>`, `final-review`,
+`fix <G> r<k>` and `re-review <G>` by name, in `plan`, `prompt`, `attempt`, `reply`, `round`,
+`reply.mjs check` and the guard's snapshot. These run: `T<n> impl`, the merge resolver `fix <G>`, `final-review`,
 `fix r<k>`, `re-review r<k>`, the sweep and its consolidation, and `investigate`.
 
 An `impl` result routes on `result.next`: `tick` in place of `review`; `read-concerns`,
@@ -482,7 +482,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.mjs" group-finish --change <change
 ```
 
 It removes the group's worktree and branch and pushes the change branch through the forge role.
-It refuses a required merge review whose loop is not clean.
+It refuses a required merge review whose loop is not clean, and a merge review that ran whose
+loop is not clean, whatever `mergeReview` said.
 **Push after each group merge, from the change worktree.** A push from a group worktree pushes
 the group branch instead. A single-group pass pushes once its last task is ticked:
 `forge.mjs push --change <change> --root <root>`. The push is a backup and a progress signal:

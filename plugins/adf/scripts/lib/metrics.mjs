@@ -27,7 +27,7 @@ import { computeFacts, dayOf, levelOf, maxTurnsFromAgents, TOKEN_FIELDS, UNDATED
 import { LAYERS, readSddRecords, removalCandidates, summarizeLedger } from './metrics-records.mjs'
 import { costOf, priceAt } from './prices.mjs'
 import { pluginDir, readRegistry } from './registry.mjs'
-import { recordedMode } from './review-mode.mjs'
+import { recordedMode, REVIEW_MODES } from './review-mode.mjs'
 import { detectRuntime } from './runtime.mjs'
 import { quickPlanSteps } from './schema.mjs'
 import { defaultProjectsDir, onChangeBranch, readTranscripts, RUNTIME, scrubber } from './transcripts.mjs'
@@ -225,8 +225,9 @@ export function buildRecord({ root, change, branch, base, now = new Date(), proj
     // A ledger that does not parse is the ledger group's gap, named by its reader.
   }
   // The review mode the change's first apply recorded; a quick change and a change from before
-  // the record have none.
-  const mode = recordedMode(ledger)?.mode
+  // the record have none. A recorded mode that is no review mode drops the key: it reads per-task.
+  const recorded = recordedMode(ledger)?.mode
+  const mode = REVIEW_MODES.includes(recorded) ? recorded : null
   const commonDir = git('rev-parse', '--path-format=absolute', '--git-common-dir')
   const tx = readTranscripts({ repoPath: root, commonDir, branch, base, ledger, projectsDir, runtime })
   const facts = computeFacts(tx.value, { ledger, maxTurns: maxTurnsOf(pluginRoot), rulings: sdd.ledger?.rulings ?? null })
