@@ -63,7 +63,7 @@ missing and changes nothing that exists.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/debt.mjs" check
    ```
 
-   Exit code 1 here means the tree has errors: continue, and show them in step 11.
+   Exit code 1 here means the tree has errors: continue, and show them in step 13.
 
    If `root` is not null, change nothing: the `report` of step 1 already holds the debt check.
 
@@ -120,7 +120,7 @@ missing and changes nothing that exists.
    empty, change nothing for the copies.
 
    If `trustHooks` is true, tell the developer: "Open /hooks once and trust the ADF hooks; Codex
-   does not run a hook it has not trusted." Show it again in step 12.
+   does not run a hook it has not trusted." Show it again in step 13.
 
 7. Read the format command and its instructions:
 
@@ -160,7 +160,28 @@ missing and changes nothing that exists.
    `value` is not null, change nothing. Never edit the settings file by hand: every value goes
    through a script, which checks it against the schema.
 
-9. Find the lines of the project's agent instruction files (`CLAUDE.md`, `AGENTS.md` and the
+9. Read the review mode and its instructions:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" get --key reviewMode
+   ```
+
+   If `value` is null, ask the developer, in one question with `per-task` first, how apply
+   reviews the code:
+   - `per-task`: a review of each task and of each group merge, then the final review, which
+     finds a defect while its context is fresh;
+   - `final-only`: no task review and no merge review, one final review of the whole change and
+     one fix loop, which costs fewer dispatches and surfaces its findings later.
+
+   Record the answer:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key reviewMode --value '"<mode>"'
+   ```
+
+   When the developer gives no answer, record nothing. If `value` is not null, change nothing.
+
+10. Find the lines of the project's agent instruction files (`CLAUDE.md`, `AGENTS.md` and the
    like) that name a previous flow's commands, such as `/opsx:propose` or `openspec/schemas`:
 
    ```bash
@@ -169,7 +190,7 @@ missing and changes nothing that exists.
 
    It changes nothing. Do not edit these files: the developer rewords them for `/adf:*`.
 
-10. Read the metrics switch:
+11. Read the metrics switch:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/metrics.mjs" switch
@@ -188,7 +209,7 @@ missing and changes nothing that exists.
 
     If `recorded` is true, change nothing.
 
-11. Read the level models of this runtime:
+12. Read the level models of this runtime:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" models
@@ -207,7 +228,7 @@ missing and changes nothing that exists.
     The map is `'{}'` for the runtime's choice on every level. If `recorded` is true, change
     nothing.
 
-12. Show the `report` of step 1 as it is, with the `report` of step 2 when it ran in place of its
+13. Show the `report` of step 1 as it is, with the `report` of step 2 when it ran in place of its
    branch policy line, one line `Debt store: <root>`, with `(root index created)` when step 4
    created it, and, when step 4 set the root, `Debt check: ok` or the count and every
    `file:line message` of its `errors`. On debt errors, tell the developer the flow refuses to
@@ -218,8 +239,8 @@ missing and changes nothing that exists.
    `Worktree copies: none`, and one line `Format command: <command>` or
    `Format command: none`, and one line `Affected tests command: <command>` or
    `Affected tests command: none`, and one line `Metrics record: on` or `Metrics record: off`
-   from the `enabled` of step 10, and one line `Level models: <map>` or
-   `Level models: the runtime's choice` (an empty `models`) from step 11. Then the `report` of step 9 as it is. When `trustHooks` was true in step 6, the
+   from the `enabled` of step 11, one line `Review mode: <mode>` from step 9, `per-task` while the value stays null, and one line `Level models: <map>` or
+   `Level models: the runtime's choice` (an empty `models`) from step 12. Then the `report` of step 10 as it is. When `trustHooks` was true in step 6, the
    hook-trust message of step 6. The report includes the
    tracker's check and its notes when a plugin
    provides the tracker; act on a note, for example
@@ -228,7 +249,7 @@ missing and changes nothing that exists.
 
 Do not commit: the developer commits the registry, `.claude/settings.json`, `.gitignore`, the
 flow's settings `adf/settings.json` with its whole-suite command, worktree copies, worktree
-preparation, format command, affected tests command and level models, the planning guide `adf/guide.md`,
+preparation, format command, affected tests command, review mode and level models, the planning guide `adf/guide.md`,
 the review prompt, the window seed and the debt tree's root index.
 
 End with this note to the developer: commit the setup and merge it into the integration branch
