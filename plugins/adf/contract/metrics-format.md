@@ -31,6 +31,7 @@ finds none for the changes archived while it was off.
 | `range` | `{ base, head }`: the commits the git figures come from |
 | `generatedAt` | when the record was built (ISO 8601, UTC) |
 | `cycle` | `full` or `quick` (optional: a record without it is a `full` change). A `quick` record counts the numbered steps of `quick.md`'s `## Plan` as `timing.tasks`; its `verify` and `impl` groups are `null` with the coverage reason `quick task: no verify` and `quick task: no impl`; the phases in `timing.activeMinutes.byPhase` are `gather`, `estimate`, `code`, `tests`, `review` and `end` |
+| `reviewMode` | `per-task` or `final-only` (optional: a record without it is a change from before the key, or a quick change, and reads as `per-task`): the mode the change's first apply recorded |
 | `runtime` | the runtime that ran the change, `claude-code` or `codex` (optional: a record without it was made by `claude-code`). Transcripts are read for `claude-code` only: in `codex` every transcript group is `null` and its coverage entry is `{ "none": "transcripts: transcripts of runtime codex are not read" }` |
 | `generator` | `{ plugin: "adf", version, plugins: { <name>: <version> } }`: the core's version and every enabled plugin's, from their manifests |
 | `sources` | see below |
@@ -82,7 +83,7 @@ finds none for the changes archived while it was off.
 | `verify` | `verify/` | `verdict`, `checks` (`{ <id>: pass, warn, fail, not-run or ruled }`), `warnings` `{ check, summary }`, `filesOutsidePlan` |
 | `ledger` | `ledger.jsonl` | `counts` per kind, `unresolvedDebt`, `deviations`, `handoffs`, `rulings`, `sessions` |
 | `isolation` | verify, transcripts, git | `filesOutsidePlan` (verify's out-of-plan files), `foreignBranchRecords` (records on another branch inside the change's sessions), `strayWorktrees` (`{ path, branch }` worktrees on the change branch or one of its group branches still present, other than the one the record was built in) |
-| `compliance` | `plan.md`, `attempts.jsonl`, `ledger.jsonl` | `{ rule, required, performed }`: for `wave-1 fan-out`, the wave-1 group letters that a run had two or more of, not frozen, and those a group dispatch ran for. A run is the first apply or an apply round of the ledger; a round's own row and the groups it froze count only in that round |
+| `compliance` | `plan.md`, `attempts.jsonl`, `ledger.jsonl` | `{ rule, required, performed }`: for `wave-1 fan-out`, the wave-1 group letters that a run had two or more of, not frozen, and those a group dispatch ran for or whose merge commit is on the change branch. A run is the first apply or an apply round of the ledger; a round's own row and the groups it froze count only in that round |
 | `maintainability` | git | `insertions`, `deletions`, `perFile` `{ file, insertions, deletions }` (null counts for a binary file), `capabilities` (lines changed under each delta spec capability) |
 
 The apply reviews' severities map onto the review stage's scale: `critical` to `CRITICAL`,

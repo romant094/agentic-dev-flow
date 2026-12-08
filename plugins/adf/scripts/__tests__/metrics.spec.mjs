@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordDispatch, recordReply } from '../lib/attempts.mjs'
 import { readSchema, unknownKeywords } from '../lib/json-schema.mjs'
-import { appendRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted } from '../lib/ledger.mjs'
 import { buildRecord, cost, fromV1, GROUPS, PLUGIN_ROOT, RecordError, renderRecord, SCHEMA_PATH, validateRecord } from '../lib/metrics.mjs'
 import { cycleOf } from '../lib/window.mjs'
 import { encodeKeys } from '../lib/transcripts.mjs'
@@ -98,6 +98,16 @@ test('a record built from SDD records, transcripts and git validates', () => {
   assert.equal(r.isolation.foreignBranchRecords, 1)
   assert.deepEqual(r.isolation.strayWorktrees, [{ path: '.claude/worktrees/add-x--group-A', branch: `${BRANCH}--group-A` }], 'the checkout the record is built in is no stray')
   for (const g of GROUPS) assert.ok(r.sources.coverage[g] === 'record' || r.sources.coverage[g].none, g)
+})
+
+test('a record names the review mode the change recorded; a change with no review-mode record has none', () => {
+  const h = measuredHost()
+  appendScripted(h.change, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' }, { env: {} })
+  const r = buildRecord({ root: h.change, change: CHANGE, now: NOW, projectsDir: h.projectsDir })
+  assert.equal(r.reviewMode, 'final-only')
+  assert.deepEqual(validateRecord(JSON.parse(JSON.stringify(r))), [])
+  const plain = measuredHost()
+  assert.ok(!('reviewMode' in buildRecord({ root: plain.change, change: CHANGE, now: NOW, projectsDir: plain.projectsDir })), 'no review-mode record: no key')
 })
 
 const QUICK_MD = '# Fix\n\n## Plan\n\n1. First\n   **Files:** `a.txt`\n2. Second\n   **Files:** `b.txt`\n\n## Summary\n\nDone.\n'

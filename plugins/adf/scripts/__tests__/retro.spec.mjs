@@ -13,7 +13,7 @@ import { DispatchError, retroInputFile } from '../lib/dispatch.mjs'
 import { fromV1, PLUGIN_ROOT, validateRecord } from '../lib/metrics.mjs'
 import { initRegistry } from '../lib/registry.mjs'
 import { checkReply } from '../lib/reply.mjs'
-import { cyclesOf, input, lateCaught, prematureDone, RE_DERIVATION_REASON, recordRetroDispatch, recordRetroReply } from '../lib/retro.mjs'
+import { cyclesOf, input, lateCaught, PREMATURE_FINAL_ONLY, prematureDone, RE_DERIVATION_REASON, recordRetroDispatch, recordRetroReply } from '../lib/retro.mjs'
 import { buildSidecar } from '../lib/window.mjs'
 import { prompt, response, writeAgents } from './agent-transcripts.mjs'
 
@@ -354,6 +354,30 @@ test('signals: two apply rounds after clean task reviews are two late-caught ent
   ])
   assert.equal(lateCaught({}, [ev('T1 review', 'valid', { result: 'fix' })], { ledger }).value, 0)
   assert.deepEqual(lateCaught({}, [ev('T1 review', 'valid', { result: 'clean' })]).ledger, { none: 'no ledger.jsonl in the archive directory' })
+})
+
+test("signals in review mode final-only: the final loop's last result gates lateCaught; prematureDone has no value", () => {
+  const finalOnly = { reviewMode: 'final-only', findings: { 'ai-review': { findings: 2 } } }
+  const impl = ev('T1 impl', 'valid', { status: 'DONE' })
+  const passed = lateCaught(finalOnly, [impl, ev('final-review', 'valid', { result: 'fix' }), ev('re-review r1', 'valid', { result: 'clean' })], { ledger: [] })
+  assert.deepEqual(passed, { value: 2, reviewMode: 'final-only', finalReviewPassed: true, finalResult: 'clean', caught: [{ stage: 'review', findings: 2 }] })
+  const open = lateCaught(finalOnly, [impl, ev('final-review', 'valid', { result: 'fix' }), ev('re-review r1', 'valid', { result: 'fix' })], { ledger: [] })
+  assert.deepEqual(open, { value: 0, reviewMode: 'final-only', finalReviewPassed: false, finalResult: 'fix', caught: [] })
+  // Only the final loop gates: a later task, group or sweep re-review is not its result.
+  const others = [ev('T1 re-review r1', 'valid', { result: 'clean' }), ev('re-review A r1', 'valid', { result: 'clean' }), ev('re-review sweep r1', 'valid', { result: 'clean' })]
+  assert.equal(lateCaught(finalOnly, [impl, ev('final-review', 'valid', { result: 'fix' }), ...others], { ledger: [] }).finalResult, 'fix')
+  assert.match(lateCaught(finalOnly, [impl], { ledger: [] }).reason, /no accepted final review with a result/)
+  assert.equal(lateCaught(finalOnly, [impl, ev('final-review', 'valid', { result: 'clean' })]).ledger.none, 'no ledger.jsonl in the archive directory', 'the ledger gap once the gate passes')
+
+  // In the input: a final-only change has no prematureDone value and no key; the mode is named,
+  // `per-task` for a full change with none, null for a quick one.
+  const inp = inputWith({ 'metrics.json': `${JSON.stringify({ ...record('one', { aiReview: 2 }), reviewMode: 'final-only' })}\n` })
+  const [one] = inp.changes
+  assert.equal(one.reviewMode, 'final-only')
+  assert.deepEqual(one.signals.prematureDone, { value: null, reason: PREMATURE_FINAL_ONLY })
+  assert.ok(!('changes.one.signals.prematureDone' in inp.values))
+  assert.match(one.signals.lateCaught.reason, /no accepted final review/)
+  assert.deepEqual(fixture().input.changes.map((c) => c.reviewMode), ['per-task', null])
 })
 
 test('signals: an apply round 2 that names a check of round 1 is premature; one on another check is not', () => {

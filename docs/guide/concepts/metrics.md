@@ -53,6 +53,8 @@ The rules of the record:
 
 The key `cycle` names the cycle of the change: `full` or `quick`. A record without `cycle` is a full change. For a quick change, `timing.tasks` counts the numbered steps of `quick.md`. The groups `verify` and `impl` are `null`, and their coverage entries read `quick task: no verify` and `quick task: no impl`. The phases of a quick change are `gather`, `estimate`, `code`, `tests`, `review` and `end`.
 
+The key `reviewMode` names the review mode the change's first apply recorded: `per-task` or `final-only`. A record without it reads as `per-task`. For a `final-only` change, `efficiency.roundsPerTask` is `null`.
+
 The record has these groups:
 
 | Group | Holds |
@@ -64,7 +66,7 @@ The record has these groups:
 | `replies`, `impl` | How many replies of each role were valid, retried or stopped, and the status of the implementers. |
 | `tests` | The runs of the test suite. Optional `suiteRun`: the duration of the last whole-suite run, and the idle time from its end to the first read of its result. |
 | `findings`, `review`, `verify` | The findings of each review layer, and the verdicts of review and verify. |
-| `ledger`, `isolation`, `compliance` | The ledger counts, the files and worktrees outside the change, and the plan rules that were performed. |
+| `ledger`, `isolation`, `compliance` | The ledger counts, the files and worktrees outside the change, and the plan rules that were performed: a wave-1 group counts as performed when a group dispatch ran for it or its merge commit is on the change branch. |
 | `maintainability` | The lines changed, by file and by capability. |
 
 For every field, see `plugins/adf/contract/metrics-format.md`. The record reads transcripts for Claude Code only. For a change that ran in Codex, every transcript group is `null`, and its coverage entry says so.
@@ -85,7 +87,7 @@ The core fetches the rates from a pricing page. The registry key `metrics.prices
 
 `/adf:retro` reads the metrics records of the changes in its window. It reports the quick changes as their own group. A script computes every number of the report. The agent that reasons over the numbers writes none of them: each figure it cites is a key that the script computed. The `window` step shows how many of the changes have a metrics record. Each change lists its refused prose replies, and two keys count them: `changes.<name>.refusals.prose` and `changes.<name>.refusals.atCeiling`.
 
-Two signals of each change point the agent to defects. `lateCaught` counts what a later stage caught after every task review passed: the review stage's findings, the failed verify checks and each fix task of an apply round. `prematureDone` counts work claimed done too early: a `DONE` reply that its task review sent back, an apply round whose verify `FAIL` repeats a check of the round before, and a review round that finds the file of a fixed finding again. A script computes both from the metrics record and three files of the archived change: `attempts.jsonl`, `ledger.jsonl` and `review.md`. With no `attempts.jsonl`, neither signal has a value. `prematureDone` names a gap in its `gaps`: an absent or unparsable `ledger.jsonl`, an absent `review.md`, or a `review.md` with no Round column. `lateCaught` names an absent or unparsable `ledger.jsonl` in its `ledger`, after its gate passes. Each signal counts the other sources.
+Two signals of each change point the agent to defects. `lateCaught` counts what a later stage caught after every task review passed: the review stage's findings, the failed verify checks and each fix task of an apply round. `prematureDone` counts work claimed done too early: a `DONE` reply that its task review sent back, an apply round whose verify `FAIL` repeats a check of the round before, and a review round that finds the file of a fixed finding again. A script computes both from the metrics record and three files of the archived change: `attempts.jsonl`, `ledger.jsonl` and `review.md`. With no `attempts.jsonl`, neither signal has a value. `prematureDone` names a gap in its `gaps`: an absent or unparsable `ledger.jsonl`, an absent `review.md`, or a `review.md` with no Round column. `lateCaught` names an absent or unparsable `ledger.jsonl` in its `ledger`, after its gate passes. Each signal counts the other sources. For a `final-only` change, `lateCaught` counts after the final review passed, and `prematureDone` has no value.
 
 A fix commit after a merge counts against the change when it touches a file the change touched. The excluded files never link. A file of `sharedFiles` does not link either, but it still counts in the diff size. A change that touched only such files gets no fix. The sidecar lists the fixes it did not count in `sharedOnly`, and each counted fix's files in `fixLinks`. When the key differs from the previous window's, the two fix metrics are not compared. `/adf:init` writes an empty list. A project records its files with `settings.mjs set --key sharedFiles --value '["i18n/locales/*.json"]' --commit`.
 

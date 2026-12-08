@@ -13,7 +13,7 @@
 //   readCompliance  plan.md          wave-1 fan-out: the live wave-1 groups of each run with two
 //                   + attempts.jsonl or more (the original apply and each apply round of the
 //                   + ledger.jsonl   ledger) against the groups a group dispatch name of the log
-//                                    carries
+//                   + git            carries or whose merge commit is on the change branch
 //   readTests       tests/*.json     { runs, failed, uncounted }
 //   readReview      review/          verdict (review.md), rounds, dispositions
 //   readVerify      verify/run.json  each check's verdict, warnings, the out-of-plan files
@@ -27,6 +27,7 @@ import { join, relative, sep } from 'node:path'
 import { attemptsFile, parseEvents } from './attempts.mjs'
 import { changeDir, changeDirOf } from './changes.mjs'
 import { liveWave1, MAX_ATTEMPTS, parseGraph, parseName, sddDir } from './dispatch.mjs'
+import { groupState } from './groups.mjs'
 import { ledgerPath, readLedger as parseLedger, unresolvedDebt } from './ledger.mjs'
 import { checkRecord, loadState, reviewDir } from './review-state.mjs'
 import { readTestRecord, TESTS_DIR } from './suite.mjs'
@@ -153,9 +154,11 @@ export function readFindings(root, change) {
 // own row (a record's `group`, `none` for no row): round 0 is the plan's rows less every round's
 // group, nothing frozen; round k is the rows less the groups of the rounds after it, with round
 // k's `frozen`. Performed: the required letters a group dispatch name of the log carries
-// (`merge-review <G>`, `fix <G>`, `re-review <G>`): a group merged from its own worktree is
-// merge-reviewed under its letter. Never `git worktree list`, empty by archive. A ledger that
-// does not parse leaves the runs unknown: no value, and the reason.
+// (`merge-review <G>`, `fix <G>`, `re-review <G>`), or whose row number's merge commit is on the
+// change branch (lib/groups.mjs groupState): a merge whose review was skipped, in review mode
+// `final-only` or for a one-task group whose task loop is clean, has no group dispatch. Never
+// `git worktree list`, empty by archive. A ledger that does not parse leaves the runs unknown:
+// no value, and the reason.
 export function readCompliance(root, change) {
   const planFile = changeFile(root, change, 'plan.md')
   if (!existsSync(planFile)) return absent(`no ${relative(root, planFile).split(sep).join('/')}`)
@@ -186,6 +189,8 @@ export function readCompliance(root, change) {
   }
   const required = groups.map((g) => g.letter).filter((letter) => live.has(letter))
   const seen = new Set(log.value.map((e) => parseName(e.name)?.group).filter(Boolean))
+  const state = groupState(root, change)
+  for (const g of groups) if (state(g.number).merged) seen.add(g.letter)
   return present([{ rule: FANOUT_RULE, required, performed: required.filter((g) => seen.has(g)) }])
 }
 
