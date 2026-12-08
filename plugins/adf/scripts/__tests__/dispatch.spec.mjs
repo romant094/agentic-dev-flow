@@ -3,12 +3,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { schedule } from '../lib/plan.mjs'
-import { dispatchAgent, dispatchName, MAX_ROUNDS, modelOf, normalize, parseGraph, parseName, planDispatch, renderPrompt, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
+import { roundTasks, schedule } from '../lib/plan.mjs'
+import { dispatchAgent, dispatchName, MAX_ROUNDS, modelOf, modeRefusal, normalize, parseGraph, parseName, planDispatch, renderPrompt, REVIEW_MODES, ROLES, roundOf, ruleSkeletons, singleGroup, verbatimBlocks } from '../lib/dispatch.mjs'
 import { frameTools, renderSkeleton } from '../lib/scope.mjs'
 import { PLUGIN_ROOT, PROMPTS_DIR, run } from '../dispatch.mjs'
 import { appendRecord, appendScripted } from '../lib/ledger.mjs'
@@ -221,6 +221,35 @@ test('a task outside the plan, without a level or outside the graph is refused',
   const outside = plan([['A', '1', 1]], [task(1, 'mechanical'), task(2, 'mechanical')])
   assert.throws(() => planDispatch({ change: CHANGE, role: 'impl', task: 2 }, tree(root, outside)), /in no group/)
   assert.throws(() => planDispatch({ change: CHANGE, role: 'merge-review', group: 'D' }, tree(root)), /group D is not/)
+})
+
+test('in review mode final-only the task and group review dispatches are refused, by name, in plan, attempt, reply and round; impl, the resolver and the final loop run', () => {
+  assert.deepEqual(REVIEW_MODES, ['per-task', 'final-only'])
+  assert.equal(modeRefusal('final-only', 'T1 review'), 'T1 review does not run in review mode final-only: no task review and no merge review runs, and the final review reads the whole change')
+  for (const name of ['T1 review', 'T1 re-review r1', 'T1 fix r2', 'merge-review B', 'fix B r1', 're-review B r1', 're-review B']) {
+    assert.match(modeRefusal('final-only', name) ?? '', new RegExp(`^${name} does not run in review mode final-only`), name)
+  }
+  for (const name of ['T1 impl', 'fix B', 'final-review', 'fix r1', 're-review r1', 'sweep p1', 'sweep r1', 'fix sweep r1', 're-review sweep r1', 'investigate auth', 'ai-review r1']) {
+    assert.equal(modeRefusal('final-only', name), null, name)
+  }
+  assert.equal(modeRefusal('per-task', 'T1 review'), null)
+  const root = host()
+  const finalOnly = { ...tree(root), reviewMode: 'final-only' }
+  assert.throws(() => planDispatch({ change: CHANGE, role: 'review', task: 1 }, finalOnly), /T1 review does not run in review mode final-only/)
+  assert.equal(planDispatch({ change: CHANGE, role: 'impl', task: 1 }, finalOnly).worktree, join(MAIN, '.claude', 'worktrees', `${CHANGE}--group-1`))
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  // A refused attempt writes nothing: neither the in-flight read nor a loop's round count sees it.
+  assert.throws(() => call(root, 'attempt', '--name', 'T1 review'), /T1 review does not run in review mode final-only/)
+  assert.equal(existsSync(join(root, '.superpowers/sdd', CHANGE, 'attempts.jsonl')), false)
+  assert.throws(() => call(root, 'reply', '--name', 'merge-review A', '--file', 'r.json'), /merge-review A does not run/)
+  assert.equal(existsSync(join(root, '.superpowers/sdd', CHANGE, 'attempts.jsonl')), false, 'a refused reply records nothing')
+  for (const loop of [['--task', '1'], ['--group', 'A']]) {
+    assert.throws(() => call(root, 'round', ...loop), /review mode final-only has no task loop and no group loop/, loop.join(' '))
+  }
+  assert.equal(call(root, 'round').next, 'fix')
+  assert.throws(() => call(root, 'plan', '--role', 'merge-review', '--group', 'A'), /merge-review A does not run in review mode final-only/)
+  assert.throws(() => call(root, 'prompt', '--role', 'review', '--task', '1'), /T1 review does not run in review mode final-only/)
+  assert.equal(call(root, 'plan', '--role', 'impl', '--task', '1').ok, true)
 })
 
 test('the reply file sits in the change worktree and is never overwritten', () => {
@@ -657,7 +686,7 @@ test('every verbatim block of a prompt skeleton is in its instruction, word for 
 // that section. A skeleton rendered neither way would reach its agent without the rules.
 test('every prompt skeleton reaches its agent through the frame or renderSkeleton, so with the Tools rule', () => {
   const plans = ROLES.flatMap((role) => [{ role, check: 'c4', round: 1 }, { role, check: 'c8', round: 2, subject: 'sweep' }])
-  const options = [{}, { testFirst: true }, { testFirst: true, proof: true }, { dispositions: true }, { classes: true }]
+  const options = [{}, { testFirst: true }, { testFirst: true, proof: true }, { dispositions: true }, { classes: true }, { finalOnly: true }, { finalOnly: true, unproved: true }]
   const framed = new Set(['frame', ...plans.flatMap((p) => options.flatMap((o) => ruleSkeletons(p, o)))])
   const libDir = join(PLUGIN_ROOT, 'scripts', 'lib')
   const skeletal = new Set()
@@ -1298,6 +1327,108 @@ test('the final review infers its range: the merge base, or the apply round\'s b
   const tip = git('rev-parse', 'HEAD')
   appendScripted(root, CHANGE, 'apply-round', { round: '1', checks: 'tree', task: '2.1', group: 'B', base: head, verify: head, frozen: 'A' })
   assert.deepEqual(call(root, 'prompt', '--role', 'final-review', '--question-file', q, '--home', home).range, { base: head, head: tip, inferred: true })
+})
+
+// ---------------------------------------------------------------- the final review in final-only
+
+const TDD_STEPS = '- [ ] **Step 1: RED** — fail\n- [ ] **Step 2: GREEN** — pass\n'
+const FINAL_PLAN = plan([['A', '1, 2', 1]], [task(1, 'integration'), task(2, 'integration', TDD_STEPS)])
+
+// A host in review mode final-only, with the question file of its final review.
+function finalOnlyHost(planText = FINAL_PLAN) {
+  const root = host(planText)
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  writeFileSync(join(root, 'q.txt'), 'Review the change.')
+  return root
+}
+const finalPrompt = (root) => call(root, 'prompt', '--role', 'final-review', '--question-file', join(root, 'q.txt')).prompt
+const writeProof = (root, n, proof) => {
+  const file = join(root, '.superpowers', 'sdd', CHANGE, 'tdd', `T${n}.json`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ ...proof, file }))
+  return file
+}
+
+test('in review mode final-only the final review prompt carries every task, its acceptance items, the implementer concerns and the test-first proofs', () => {
+  assert.deepEqual(ruleSkeletons({ role: 'final-review' }, { finalOnly: true, unproved: true }), ['reviewer', 'final-only', 'final-test-first', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'final-review' }, { finalOnly: true }), ['reviewer', 'final-only', 'git', 'reply'])
+  assert.deepEqual(ruleSkeletons({ role: 'final-review' }), ['reviewer', 'git', 'reply'])
+  const root = finalOnlyHost()
+  recordReply(root, CHANGE, { name: 'T1 impl', file: 'i1.json', result: { status: 'DONE_WITH_CONCERNS', concerns: [{ text: 'a stub stays', file: 'src/t1.mjs', source: 'agent' }] } })
+  recordReply(root, CHANGE, { name: 'T2 impl', file: 'i2.json', result: { status: 'DONE', range: { base: 'b0', head: 'c2' }, tests: { result: 'pass', runs: [{ command: 'node t2' }] }, concerns: [] } })
+  const record = writeProof(root, 2, { proof: true, parentFails: true, commitPasses: true, commit: 'c2', test: 'node t2', outputFiles: { parent: 'p.txt', commit: 'c.txt' }, task: 2 })
+  const proved = finalPrompt(root)
+  assert.ok(proved.includes('- Review mode: final-only: no task review and no merge review ran'), proved)
+  assert.ok(proved.includes('- Tasks:\n  - Task 1 (group A): Modify: src/t1.mjs, Test: test/t1.spec.mjs\n  - Task 2 (group A): Modify: src/t2.mjs, Test: test/t2.spec.mjs\n'), proved)
+  assert.ok(proved.includes('- Acceptance:\n  - Task 1, item 1: it works.\n  - Task 2, item 1: it works.\n'), proved)
+  assert.ok(proved.includes('- Implementer concerns:\n  - Task 1: a stub stays (src/t1.mjs) [agent]\n'), proved)
+  assert.ok(proved.includes(`- Test-first proofs:\n  - Task 2: proof true, parentFails true, commitPasses true, commit c2, test node t2, outputs p.txt, c.txt, record ${record}\n`), proved)
+  assert.ok(proved.includes('No task review and no merge review ran on this change'), proved)
+  assert.doesNotMatch(proved, /scripts\/tdd-proof\.mjs" --worktree/)
+  // A test-first task with no kept proof is listed with its commit and test, and the reviewer runs
+  // its proof in the change worktree, which outlives the group worktrees.
+  rmSync(record)
+  const unproved = finalPrompt(root)
+  assert.ok(unproved.includes('  - Task 2: not run by the flow (adf/settings.json sets no testFirstShares): commit c2, test node t2'), unproved)
+  assert.ok(unproved.includes(`scripts/tdd-proof.mjs" --worktree ${root}`), unproved)
+  setSetting(root, 'testFirstShares', [])
+  assert.ok(finalPrompt(root).includes('  - Task 2: not run by the flow (no tdd/T2.json is kept): commit c2, test node t2'))
+  // Without an accepted impl the commit and the test are unknown, and no concern is recorded.
+  const bare = finalOnlyHost()
+  const none = finalPrompt(bare)
+  assert.ok(none.includes('- Implementer concerns: none\n'), none)
+  assert.ok(none.includes('  - Task 2: not run by the flow (adf/settings.json sets no testFirstShares): commit unknown, test unknown'), none)
+  // A task in no row of the group table is listed without a group.
+  const rowless = finalPrompt(finalOnlyHost(FINAL_PLAN.replace('| A | 1, 2 | x | 1 |\n', '| A | 1 | x | 1 |\n')))
+  assert.ok(rowless.includes('- Tasks:\n  - Task 1 (group A): Modify: src/t1.mjs, Test: test/t1.spec.mjs\n  - Task 2: Modify: src/t2.mjs, Test: test/t2.spec.mjs\n'), rowless)
+  // In review mode per-task the final review carries none of these fields.
+  const perTask = host(FINAL_PLAN)
+  writeFileSync(join(perTask, 'q.txt'), 'Review the change.')
+  const plain = finalPrompt(perTask)
+  assert.doesNotMatch(plain, /- Review mode:/)
+  assert.doesNotMatch(plain, /- Tasks:/)
+  assert.doesNotMatch(plain, /No task review and no merge review ran/)
+})
+
+test('in review mode final-only a kept proof that stopped with an error, or never ran the commit, is not run by the flow', () => {
+  const root = finalOnlyHost()
+  const record = writeProof(root, 2, { proof: false, parentFails: null, commitPasses: null, commit: 'c2', test: 'node t2', error: 'the proof worktree could not be provisioned', task: 2 })
+  const errored = finalPrompt(root)
+  assert.ok(errored.includes(`  - Task 2: not run by the flow (its proof stopped: the proof worktree could not be provisioned): commit c2, test node t2, record ${record}`), errored)
+  assert.ok(errored.includes(`scripts/tdd-proof.mjs" --worktree ${root}`), errored)
+  writeProof(root, 2, { proof: false, parentFails: true, commitPasses: null, commit: 'c2', test: 'node t2', task: 2 })
+  const partial = finalPrompt(root)
+  assert.ok(partial.includes(`  - Task 2: not run by the flow (its proof did not run the commit): commit c2, test node t2, record ${record}`), partial)
+  assert.ok(partial.includes(`scripts/tdd-proof.mjs" --worktree ${root}`), partial)
+})
+
+test("in an apply round the final-only fields name only the round's tasks", () => {
+  assert.deepEqual(roundTasks(PLAN, null), [1, 2, 3, 4])
+  assert.deepEqual(roundTasks(PLAN, { tasks: ['1.3'] }), [3])
+  assert.deepEqual(roundTasks(PLAN, { tasks: ['1.4', '1.2'] }), [2, 4])
+  const root = finalOnlyHost()
+  appendScripted(root, CHANGE, 'apply-round', { round: '1', checks: 'tests', task: '1.2', group: 'none', base: 'b', verify: 'v', frozen: 'none' })
+  const prompt = finalPrompt(root)
+  assert.ok(prompt.includes('- Tasks:\n  - Task 2 (group A): Modify: src/t2.mjs, Test: test/t2.spec.mjs\n- Acceptance:\n  - Task 2, item 1: it works.\n'), prompt)
+  assert.doesNotMatch(prompt, /Task 1 \(group A\)/)
+  assert.ok(!prompt.includes('Task 1, item 1'), prompt)
+})
+
+test("in review mode final-only the final review's reply adds one critical tests finding for each task whose proof is false while its commit passes", () => {
+  const root = finalOnlyHost(plan([['A', '1, 2', 1]], [task(1, 'integration', TDD_STEPS), task(2, 'integration', TDD_STEPS)]))
+  writeProof(root, 1, { proof: false, parentFails: false, commitPasses: true, commit: 'c1', parent: 'p1', testFiles: ['test/t1.spec.mjs'], outputFiles: { parent: 'p1.txt', commit: 'c1.txt' } })
+  writeProof(root, 2, { proof: true, parentFails: true, commitPasses: true, commit: 'c2' })
+  const reply = { role: 'final-review', summary: 'Reviewed.', findings: [], unverifiable: [], acceptance: [{ task: 1, item: 1, test: null }, { task: 2, item: 1, test: null }] }
+  const out = call(root, 'reply', '--name', 'final-review', '--file', writeReply(root, 'final-review', reply))
+  assert.deepEqual(out.errors, [])
+  const { findings, open, quality, tddProofs } = out.result
+  assert.deepEqual(findings.map((f) => [f.id, f.source, f.severity, f.task]), [['F1', 'acceptance', 'important', 1], ['F2', 'acceptance', 'important', 2], ['F3', 'tdd-proof', 'critical', 1]])
+  const { severity, category, file, title, task: of, source } = findings[2]
+  assert.deepEqual({ severity, category, file, title, task: of, source }, { severity: 'critical', category: 'tests', file: 'test/t1.spec.mjs', title: "The new test of Task 1 passes without the task's code", task: 1, source: 'tdd-proof' })
+  assert.deepEqual([open, quality, out.result.result], [['F1', 'F2', 'F3'], 'needs-fixes', 'fix'])
+  assert.deepEqual(tddProofs.map((p) => [p.task, p.proof]), [[1, false], [2, true]])
+  // The fix loop's prompt carries the proof's finding.
+  assert.match(call(root, 'prompt', '--role', 'fix', '--round', '1').prompt, /F3 \(critical, tests\) test\/t1\.spec\.mjs: The new test of Task 1 passes without the task's code/)
 })
 
 test('scope-check <KEY> is a fixed-form name: parsed with its key, refused with a space, a colon or no key', async () => {

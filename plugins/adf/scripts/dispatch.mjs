@@ -104,6 +104,20 @@
 //       `debt` records in the same call, once per requirement over both passes (lib/sweep.mjs
 //       recordDispositions), listed as `debt`: each id, or why it was skipped
 //
+// In review mode `final-only` (the change's `review-mode` record, lib/review-mode.mjs) plan,
+// prompt, attempt and reply refuse every task review, task fix, merge review and group fix loop
+// by name (lib/dispatch.mjs modeRefusal), attempt and reply before anything is recorded; round
+// refuses --task and --group; and a done impl's result says next `tick` in place of `review`.
+// The `final-review` prompt then reads every task: after Deferred it carries `Review mode`,
+// `Tasks` (each task of the plan, or of the apply round, lib/plan.mjs roundTasks, with its group
+// and Files), `Acceptance` (each task's items, `Task <n>, item <i>`), `Implementer concerns` (the
+// concerns of each task's last accepted impl, or none) and `Test-first proofs` (each test-first
+// task's kept tdd/T<n>.json, or its commit and test command when the flow ran no proof or a kept
+// proof stopped, with its error, which adds the skeleton final-test-first after final-only). Its
+// reply answers each task's items
+// (lib/reply.mjs), and reply adds to its result one critical tests finding of each task whose kept
+// proof is false while its commit passes, and `tddProofs` (lib/loop.mjs withProofFindings).
+//
 // An `impl`, a `fix` and an `ai-fix` prompt carry `Check commands`, the settings' `checks`
 // (lib/settings.mjs), so the agent runs the
 // project's own install, build, test and lint commands.
@@ -139,6 +153,8 @@ import {
   CLASS_FINDING,
   DispatchError,
   dispatchName,
+  modeRefusal,
+  parseGraph,
   parseName,
   planDispatch,
   REVIEW_ROLES,
@@ -152,7 +168,7 @@ import { changeArtifacts, checkIngestFile, findChangeDir, ingestInputFile } from
 import { mainCheckout } from './lib/installed.mjs'
 import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
-import { unplannedIn } from './lib/plan.mjs'
+import { roundTasks, unplannedIn } from './lib/plan.mjs'
 import { parsePlanTasks } from './lib/plan-symbols.mjs'
 import { acceptanceContext, checkReply, replyContext, ROLES as REPLY_ROLES } from './lib/reply.mjs'
 import { checkFindings, checkFix } from './lib/review.mjs'
@@ -161,7 +177,8 @@ import { checkSpecMergeReply, writeConflictTexts } from './lib/spec-merge.mjs'
 import { mergePreview } from './lib/specs.mjs'
 import { fixTarget, Refusal } from './lib/review-state.mjs'
 import { changeRange, recordDispositions, recordReSweep, sweepInputs } from './lib/sweep.mjs'
-import { frozenOf, readRecords } from './lib/ledger.mjs'
+import { applyRound, frozenOf, readRecords } from './lib/ledger.mjs'
+import { reviewModeOf } from './lib/review-mode.mjs'
 import {
   atOrAfter,
   consolidationState,
@@ -174,13 +191,15 @@ import {
   roundStart,
   subjectHistory,
   subjectOf,
+  subjectSince,
   subjectState,
   sweepState,
   SWEEP_SUBJECT,
   withProofFinding,
+  withProofFindings,
   writeDeferred
 } from './lib/loop.mjs'
-import { readTaskProof, taskProof } from './lib/tdd-proof.mjs'
+import { lastImplResult, readShares, readTaskProof, taskProof } from './lib/tdd-proof.mjs'
 import { gitIn } from './lib/workspace.mjs'
 import { c4Inputs, c4Scope, candidatesFile, recordVerifyReply, schemaPath } from './lib/verify-reply.mjs'
 import { skillCandidates } from './lib/verify.mjs'
@@ -323,6 +342,62 @@ const proofLines = (p) => [
   `record: ${p.file}`
 ]
 
+// The tasks a final review in review mode final-only reads (lib/plan.mjs roundTasks: the plan's,
+// or the apply round's), each with its acceptance context and, for a test-first task (RED and
+// GREEN steps), its kept proof (tdd/T<n>.json) or null.
+function finalTasks(root, change, planText) {
+  return roundTasks(planText, applyRound(readRecords(root, change))).map((n) => {
+    const acceptance = acceptanceContext(planText, n)
+    return { n, acceptance, proof: acceptance.testFirst ? readTaskProof(root, change, n) : null }
+  })
+}
+
+// A kept proof that stopped (an `error`, or no result of the commit run) proves nothing: the
+// flow did not run it to the end. The reason for the Test-first proofs field, or null.
+const proofStopped = (p) => (p.error ? `its proof stopped: ${p.error}` : p.commitPasses === null || p.commitPasses === undefined ? 'its proof did not run the commit' : null)
+
+// The final review's fields in review mode final-only, after Deferred: every task with its group
+// and Files, the acceptance items numbered per task, the concerns of each task's last accepted
+// impl, and each test-first task's kept proof, or its commit and test command when the flow ran
+// none to the end. { fields, unproved }: unproved when a test-first task has no kept proof, or a
+// kept proof that stopped.
+function finalOnlyFields(root, change, planText) {
+  const tasks = finalTasks(root, change, planText)
+  const parsed = new Map(parsePlanTasks(planText).map((t) => [t.number, t]))
+  const graph = parseGraph(planText)
+  const impls = new Map(tasks.map(({ n }) => [n, lastImplResult(root, change, n)]))
+  const listed = tasks.map(({ n }) => {
+    const group = graph.find((g) => g.tasks.includes(n))?.letter
+    const files = parsed.get(n).files.map((f) => `${f.verb}: ${f.path}${f.to ? ` -> ${f.to}` : ''}`)
+    return `Task ${n}${group ? ` (group ${group})` : ''}: ${files.join(', ') || 'no Files'}`
+  })
+  const items = tasks.flatMap(({ n, acceptance }) => acceptance.items.map((text, i) => `Task ${n}, item ${i + 1}: ${text}`))
+  const concerns = tasks.flatMap(({ n }) => (impls.get(n)?.concerns ?? []).map((c) => `Task ${n}: ${c.text}${c.file ? ` (${c.file})` : ''} [${c.source}]`))
+  const testFirst = tasks.filter(({ acceptance }) => acceptance.testFirst)
+  const shares = readShares(root)
+  const proofs = testFirst.map(({ n, proof: p }) => {
+    // The commit and the test command as lib/tdd-proof.mjs taskProof reads them.
+    const impl = impls.get(n)
+    const commit = impl?.range?.head ?? impl?.commits?.at(-1)?.sha ?? 'unknown'
+    const test = impl?.tests?.runs?.at(-1)?.command ?? 'unknown'
+    const stopped = p && proofStopped(p)
+    if (stopped) return `Task ${n}: not run by the flow (${stopped}): commit ${p.commit ?? commit}, test ${p.test ?? test}, record ${p.file}`
+    if (p) return `Task ${n}: proof ${p.proof}, parentFails ${p.parentFails}, commitPasses ${p.commitPasses}, commit ${p.commit}, test ${p.test}, outputs ${p.outputFiles?.parent}, ${p.outputFiles?.commit}, record ${p.file}`
+    const why = shares === null ? `${SETTINGS_FILE} sets no testFirstShares` : `no tdd/T${n}.json is kept`
+    return `Task ${n}: not run by the flow (${why}): commit ${commit}, test ${test}`
+  })
+  return {
+    fields: [
+      ['Review mode', 'final-only: no task review and no merge review ran'],
+      ['Tasks', listed],
+      ['Acceptance', items],
+      ['Implementer concerns', concerns.length ? concerns : 'none'],
+      ['Test-first proofs', proofs]
+    ],
+    unproved: testFirst.some(({ proof }) => !proof || proofStopped(proof) !== null)
+  }
+}
+
 // The roles whose skeleton reads the review package; the prompt cuts it for them.
 const PACKAGE_ROLES = ['review', 're-review', 'final-review', 'merge-review', 'fix']
 
@@ -359,6 +434,8 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
   let proof = null
   let questionOptional = false
   let classes = false
+  let finalOnly = false
+  let unproved = false
   if ((values.base === undefined) !== (values.head === undefined)) throw new UsageError('--base and --head go together')
   // The final review reads the change's range (lib/sweep.mjs changeRange) when none is given; a
   // range that does not resolve leaves the prompt without one, as before.
@@ -446,6 +523,13 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
       const deferred = writeDeferred(root, change)
       const items = deferred.items.filter((i) => i.subject !== 'final')
       fields.push(['Deferred', items.length ? items.map(renderDeferred) : 'none'], ['Deferred file', deferred.file])
+      // In review mode final-only no task review and no merge review ran: it reads every task.
+      if (reviewModeOf(root, change) === 'final-only') {
+        const final = finalOnlyFields(root, change, planText)
+        fields.push(...final.fields)
+        finalOnly = true
+        unproved = final.unproved
+      }
     }
     if (range) {
       fields.push(['Range', range])
@@ -508,7 +592,7 @@ function promptFor(inputs, plan, values, root, planText, main, cut) {
     fields.push(['Reply schema', schemaPath(inputs.check)], ['Reply file', plan.replyFile])
   }
   const question = values['question-file'] === undefined ? undefined : readQuestion(values['question-file'])
-  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), classes, questionOptional })
+  return renderPrompt({ plan, change, skeletons: skeletons(), fields, question, tokens, testFirst, dispositions, proof: Boolean(proof?.ran), classes, finalOnly, unproved, questionOptional })
 }
 
 // The errors of one reply under its role's checker and, for an apply role, the computed result
@@ -521,12 +605,20 @@ function replyCheck(parts, text, ctx) {
 }
 
 // What the recorded result adds to the computed one from the change's own records: a task
-// review's test-first proof (lib/loop.mjs withProofFinding), and the HEAD a sweep ran on, against
-// which a later sweep's silence on a finding counts as a consolidation (lib/loop.mjs sweepState).
+// review's test-first proof (lib/loop.mjs withProofFinding); in review mode final-only, the kept
+// proofs of the final review's test-first tasks (lib/loop.mjs withProofFindings), numbered after
+// the final loop's ids of the current apply round; and the HEAD a sweep ran on, against which a
+// later sweep's silence on a finding counts as a consolidation (lib/loop.mjs sweepState).
 function withRecords(parts, result, { root, change }) {
   if (parts.role === 'review' && parts.task !== undefined) {
     const history = subjectHistory(readOr(attemptsFile(root, change)) ?? '', `T${parts.task}`)
     return withProofFinding(result, readTaskProof(root, change, parts.task), history)
+  }
+  if (parts.role === 'final-review' && reviewModeOf(root, change) === 'final-only') {
+    const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md')) ?? ''
+    const proofs = finalTasks(root, change, planText).flatMap(({ n, proof }) => (proof ? [{ ...proof, task: n }] : []))
+    const history = subjectHistory(readOr(attemptsFile(root, change)) ?? '', 'final', subjectSince(readRecords(root, change), 'final'))
+    return withProofFindings(result, proofs, history)
   }
   if (parts.role === 'sweep') {
     try {
@@ -625,6 +717,12 @@ function forRuntime(plan, runtime, levelModels) {
   return runtime === 'codex' ? { ...rest, level, ...fields } : { ...plan, ...fields }
 }
 
+// A dispatch the change's review mode skips is refused before anything is recorded.
+function refuseSkipped(root, change, name) {
+  const refusal = modeRefusal(reviewModeOf(root, change), name)
+  if (refusal) throw new DispatchError(refusal)
+}
+
 export function run(argv, { cwd = process.cwd(), main, env = process.env, runtime = detectRuntime({ env, scriptPath: PLUGIN_ROOT }), projectsDir } = {}) {
   const { values, rest } = parse(argv)
   const [command, ...extra] = rest
@@ -639,6 +737,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
 
   if (command === 'attempt') {
     if (!values.name || Object.keys(values).some((k) => !['change', 'name', 'root'].includes(k))) throw new UsageError(USAGE)
+    refuseSkipped(root, change, values.name)
     return { ok: true, ...recordDispatch(root, change, values.name) }
   }
 
@@ -649,6 +748,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
 
   if (command === 'reply') {
     if (!values.name || !values.file || Object.keys(values).some((k) => !['change', 'name', 'file', 'resume', 'root'].includes(k))) throw new UsageError(USAGE)
+    refuseSkipped(root, change, values.name)
     return { name: values.name, ...recordReplyOf(values, { root, change, main: main ?? mainCheckout(root), transcripts: { env, runtime, projectsDir } }) }
   }
 
@@ -656,6 +756,9 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
     if (Object.keys(values).some((k) => !['change', 'task', 'group', 'root'].includes(k))) throw new UsageError(USAGE)
     // The final review's loop counts from the current apply round (lib/attempts.mjs runSince).
     const final = values.task === undefined && values.group === undefined
+    if (!final && reviewModeOf(root, change) === 'final-only') {
+      throw new DispatchError('review mode final-only has no task loop and no group loop: run dispatch.mjs round with neither --task nor --group, after the final review')
+    }
     return { ok: true, ...roundOf(readOr(attemptsFile(root, change)) ?? '', { task: number(values.task), group: values.group, since: final ? runSince(root, change, 'final-review') : null }) }
   }
 
@@ -680,7 +783,7 @@ export function run(argv, { cwd = process.cwd(), main, env = process.env, runtim
   }
   const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
   const checkout = main ?? mainCheckout(root)
-  const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change) })
+  const plan = planDispatch(inputs, { root, main: checkout, planText, exists: existsSync, frozen: frozenOf(root, change), reviewMode: reviewModeOf(root, change) })
   const shown = forRuntime(plan, runtime, getSetting(root, 'levelModels'))
   if (command === 'plan') return { ok: true, ...shown }
   const cut = {}

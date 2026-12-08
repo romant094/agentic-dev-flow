@@ -7,14 +7,19 @@
 //       --plan-task refuses unless task N's review loop is clean: the last accepted review or
 //       re-review of T<N> left nothing open, and every plan-mandated or unverifiable item is
 //       ruled, or a ruling (`ledger.mjs ruling --subject T<N> --finding <id> --as
-//       accepted|dismissed`) closes each item left (lib/loop.mjs).
+//       accepted|dismissed`) closes each item left (lib/loop.mjs). In review mode final-only
+//       (lib/review-mode.mjs) no task review runs, and it refuses unless the last accepted
+//       T<N> impl result is DONE or DONE_WITH_CONCERNS with a passing covering run. For a
+//       test-first task (a RED and a GREEN step) the tick then runs the test-first proof
+//       (lib/tdd-proof.mjs taskProof) and returns it as `proof`, run or not; a false proof does
+//       not refuse (lib/tasks.mjs tickGate).
 //       --evidence, for a verification-only task (its Commit step says none) whose check no
 //       agent runs, such as a bench pass, takes the place of the review: a non-empty file
 //       inside the change directory that records the check (lib/tasks.mjs evidenceGate).
 //       --commit then commits the tasks file, plan.md when it changed, and the evidence file,
 //       with the message "chore(adf): tick <item> of <change>"; other staged paths are a
 //       refusal.
-//       { item, ticked, already, planTask?, evidence?, sha?, paths? }
+//       { item, ticked, already, planTask?, evidence?, proof?, sha?, paths? }
 //   tasks.mjs lint --change <name> [--root <dir>]
 //       { ok, findings: [{ severity, kind, line, message }] }: the checkbox grammar, item
 //       numbers against their group, duplicates; a warning for a path or a command; an error
@@ -82,6 +87,7 @@ function exec(argv) {
   if (evidenceFile && !planTask) throw new Usage('--evidence closes a plan task: pass --plan-task')
   let target = item
   let evidence = null
+  let gate = null
   if (planTask) {
     if (!/^\d+$/.test(planTask)) throw new Usage('--plan-task must be a task number')
     const plan = join(dir, 'plan.md')
@@ -89,13 +95,14 @@ function exec(argv) {
     const planText = readFileSync(plan, 'utf8')
     target = itemForPlanTask(planText, planTask)
     if (evidenceFile) evidence = evidenceGate(root, change, planTask, planText, evidenceFile)
-    else tickGate(root, change, planTask)
+    else gate = tickGate(root, change, planTask, { planText })
   }
   // The staged-path refusal comes before the tick, so a refused commit leaves nothing ticked.
   if (commit) commitTick(root, change, target, { tracks, evidence, dryRun: true })
   const result = tickTask(root, change, target, { tracks })
   if (commit) Object.assign(result, commitTick(root, change, target, { tracks, evidence }))
-  return { code: 0, result: planTask ? { ...result, planTask: Number(planTask), ...(evidence ? { evidence } : {}) } : result }
+  if (!planTask) return { code: 0, result }
+  return { code: 0, result: { ...result, planTask: Number(planTask), ...(evidence ? { evidence } : {}), ...(gate?.proof ? { proof: gate.proof } : {}) } }
 }
 
 export function run(argv) {

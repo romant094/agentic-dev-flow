@@ -412,7 +412,8 @@ function ttlNetSaving(ttl) {
 }
 
 // The fix rounds of each task, averaged over the tasks: the larger of its highest round and its
-// number of fix dispatches. A dispatch with no round is the first attempt, round 0.
+// number of fix dispatches. A dispatch with no round is the first attempt, round 0. A change in
+// review mode `final-only` ran no task review, so no task had a fix round: no value, never 0.
 function roundsPerTask(dispatches) {
   const max = new Map()
   const fixes = new Map()
@@ -456,7 +457,7 @@ export const METRICS = [
   M('efficiency.dispatches', ['dispatches'], (c) => c.record.dispatches?.length ?? null, 'lower'),
   M('efficiency.invalidReplies', ['replies'], (c) => sumOf(c.record.replies, 'invalid'), 'lower'),
   M('efficiency.stoppedDispatches', ['replies'], (c) => sumOf(c.record.replies, 'stops'), 'lower'),
-  M('efficiency.roundsPerTask', ['dispatches'], (c) => roundsPerTask(c.record.dispatches ?? []), 'lower', { norm: false }),
+  M('efficiency.roundsPerTask', ['dispatches'], (c) => (c.record.reviewMode === 'final-only' ? null : roundsPerTask(c.record.dispatches ?? [])), 'lower', { norm: false }),
   M('efficiency.outliers', ['outliers'], (c) => c.record.outliers?.length ?? null, 'lower'),
   M(
     'efficiency.mechanicalShare',

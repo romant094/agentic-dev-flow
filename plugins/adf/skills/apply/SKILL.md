@@ -73,7 +73,8 @@ names is passed as the name; otherwise the active change answers in step 1.
 5. **Implement.** Follow the instruction's parts to the end: invoke
    `superpowers:subagent-driven-development`, dispatch by wave into the group worktrees under the
    tree guard, validate every reply, tick each task as it completes, merge, review and finish
-   each group, then run the final review (its exact commands are in the `finish` part), the
+   each group (in review mode `final-only`, the `final-only` part replaces the task and merge
+   reviews), then run the final review (its exact commands are in the `finish` part), the
    reuse sweep and the whole suite, and commit the test record last. Do not implement a task yourself. Stop where the skill would invoke
    `superpowers:finishing-a-development-branch`.
 

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { run as dispatch } from '../dispatch.mjs'
 import { parseName } from '../lib/dispatch.mjs'
+import { appendScripted } from '../lib/ledger.mjs'
 import { checkReply, replyContext, ROLES } from '../lib/reply.mjs'
 import { NO_COUNT_LINE, runCovering } from '../lib/suite.mjs'
 import { run as runCli, UsageError } from '../reply.mjs'
@@ -159,6 +160,24 @@ test('a done impl is DONE: commits read from git oldest first, the review range,
   })
 })
 
+test('in review mode final-only a done impl says next tick; a fix still says re-review', () => {
+  const { root } = host()
+  const first = commit(root, { 'test/a.spec.mjs': 'test\n' }, 'test: the parser fails')
+  const red = covering(root, 'T1 impl', 'fail', '2026-10-19T10:00:00.000Z')
+  const second = commit(root, { 'src/a.mjs': 'export const a = 2\n', [`adf/changes/${CHANGE}/tasks.md`]: '- [x] 1.1 parser\n' }, 'feat: the parser')
+  const green = covering(root, 'T1 impl', 'pass', '2026-10-19T10:05:00.000Z')
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  const done = check(root, 'T1 impl', implReply({ commits: [second, first], testRuns: [green, red] }))
+  assert.deepEqual([done.errors, done.result.status, done.result.next], [[], 'DONE', 'tick'])
+  const blocked = check(root, 'T1 impl', implReply({ outcome: 'blocked', blocker: 'The parser needs the grammar.', commits: [second], testRuns: [red] }))
+  assert.deepEqual([blocked.valid, blocked.result.status, blocked.result.next], [true, 'BLOCKED', 'blocked'])
+  // The final review's fix loop runs in both modes.
+  const third = commit(root, { 'src/a.mjs': 'export const a = 3\n' }, 'fix: the parser')
+  const fixRun = covering(root, 'fix r1', 'pass', '2026-10-19T10:10:00.000Z')
+  const fix = check(root, 'fix r1', implReply({ role: 'fix', commits: [third], testRuns: [fixRun] }))
+  assert.deepEqual([fix.errors, fix.result.status, fix.result.next], [[], 'DONE', 're-review'])
+})
+
 test('a sha outside the change range, or no commit at all, is refused', () => {
   const { root, init } = host()
   const sha = commit(root, { 'src/a.mjs': 'export const a = 2\n' })
@@ -262,6 +281,19 @@ test('a file outside the task scope, and a run with no count line, make DONE_WIT
   const fixed = commit(root, { 'src/a.mjs': 'export const a = 3\n' })
   const task = check(root, 'T1 fix r1', implReply({ role: 'fix', commits: [fixed], testRuns: [covering(root, 'T1 fix r1', 'pass')] }))
   assert.deepEqual([task.result.status, task.result.next, task.result.range.head], ['DONE', 're-review', fixed])
+})
+
+test('in review mode final-only the context refuses a task review and a group loop by name, so reply.mjs check does', () => {
+  const { root } = host()
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  for (const name of ['merge-review A', 're-review A', 're-review A r1', 'fix A r1', 'T1 review', 'T1 re-review r1']) {
+    assert.throws(() => replyContext(root, CHANGE, name), (error) => error.message.startsWith(`${name} does not run in review mode final-only`), name)
+  }
+  write(root, 'r/merge.json', JSON.stringify(asRole(reviewReply([]), 'merge-review')))
+  assert.throws(() => runCli(['check', '--change', CHANGE, '--name', 'merge-review A', '--file', 'r/merge.json', '--root', root], { main: root }), /merge-review A does not run in review mode final-only/)
+  // The final review and its fix loop are checked as in per-task.
+  assert.equal(replyContext(root, CHANGE, 'final-review').reviewMode, 'final-only')
+  assert.equal(replyContext(root, CHANGE, 're-review r1').reviewMode, 'final-only')
 })
 
 test('the context refuses a task the plan lacks', () => {
@@ -394,6 +426,50 @@ test('acceptance belongs to a task review only', () => {
   for (const [name, role] of [['final-review', 'final-review'], ['merge-review A', 'merge-review']]) {
     assert.deepEqual(check(root, name, { ...reviewReply([]), role }).errors, [`$.acceptance: a ${role} reply carries no acceptance map; only a task review answers acceptance items`])
   }
+  // A task review answers its own task's items: an answer naming a task is refused.
+  const tasked = check(root, 'T1 review', { ...reviewReply([]), acceptance: [{ task: 1, item: 1, test: null }, { item: 2, test: null }] })
+  assert.match(tasked.errors.join('\n'), /^\$\.acceptance\[0\]\.task: a task review answers its own task's items; drop task$/m)
+})
+
+// Task 1 with one item, not test-first; Task 2 with one item, test-first (RED and GREEN).
+const FINAL_ONLY_PLAN = PLAN.replace('**Level:** mechanical\n', '**Level:** mechanical\n\n**Behaviour and acceptance:** parses a date.\n').replace(
+  '**Level:** integration\n',
+  '**Level:** integration\n\n**Behaviour and acceptance:** prints it.\n\n- [ ] **Step 1: RED** — a failing test\n- [ ] **Step 2: GREEN** — the printer\n'
+)
+
+test("in review mode final-only the final review answers each task's acceptance items; a null test is a finding of that task", () => {
+  const { root } = host(FINAL_ONLY_PLAN)
+  commit(root, { [TEST_FILE]: PARSES })
+  appendScripted(root, CHANGE, 'review-mode', { mode: 'final-only', source: 'settings' })
+  const answers = [{ task: 1, item: 1, test: named('parses a date') }, { task: 2, item: 1, test: null }]
+  const final = (acceptance) => check(root, 'final-review', { ...asRole(reviewReply([]), 'final-review'), ...(acceptance === undefined ? {} : { acceptance }) })
+  const valid = final(answers)
+  assert.deepEqual(valid.errors, [])
+  assert.deepEqual(valid.result.findings, [
+    {
+      id: 'F1',
+      severity: 'important',
+      kind: 'quality',
+      category: 'tests',
+      file: 'src/b.mjs',
+      line: null,
+      title: 'No test exercises acceptance item 1 of Task 2',
+      body: 'prints it.',
+      planMandated: false,
+      source: 'acceptance',
+      task: 2,
+      item: 1
+    }
+  ])
+  assert.deepEqual([valid.result.open, valid.result.result, valid.result.subject], [['F1'], 'fix', 'final'])
+  assert.deepEqual(final(undefined).errors, ['$.acceptance: required in review mode final-only: one answer for each acceptance item of each task'])
+  assert.deepEqual(final([answers[1]]).errors, ['$.acceptance: item 1 of Task 1 is not answered'])
+  assert.match(final([...answers, { task: 3, item: 1, test: null }]).errors.join('\n'), /^\$\.acceptance\[2\]\.task: Task 3 is not a task of this review/m)
+  assert.match(final([{ item: 1, test: named('parses a date') }, answers[1]]).errors.join('\n'), /^\$\.acceptance\[0\]\.task: required in review mode final-only/m)
+  assert.deepEqual(final([...answers, { task: 2, item: 1, test: null }]).errors, ['$.acceptance[2].item: item 1 of Task 2 is answered twice'])
+  assert.deepEqual(final([...answers, { task: 2, item: 2, test: null }]).errors, ['$.acceptance[2].item: Task 2 has 1 acceptance item, not 2'])
+  // Each named test is checked in the change worktree as a task review's is.
+  assert.deepEqual(final([{ task: 1, item: 1, test: named('trims the line') }, answers[1]]).errors, [`$.acceptance[0].test.name: ${TEST_FILE} has no test named "trims the line"`])
 })
 
 test('a re-review addresses an acceptance finding only with a test', () => {

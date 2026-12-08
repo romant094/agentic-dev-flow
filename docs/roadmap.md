@@ -73,7 +73,7 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 | 30 | Extra rounds | The defects that cost an extra round: verify c4 finds a behaviour defect after every review passed (#69); a fix closes one instance of a defect class (#70); the plan's risk check misses a step that depends on an unmerged merge request (#75); every capability level inherits the session's model (#32, #11) (`docs/iterations/30-extra-rounds.md`) | none |
 | 31 | Verify signal | Every verify reads PASS WITH WARNINGS (#73); a verify warning that nothing acts on (#30, #50) (`docs/iterations/31-verify-signal.md`) | none |
 | 32 | Retro signals | A refused prose reply keeps only the error (#72); `lateCaught` and `prematureDone` miss the apply rounds of a verify `FAIL` (#71); `fixesAfter` counts fixes that share only a locale file (#74) (`docs/iterations/32-retro-signals.md`) | none |
-| 33 | Review mode | `/adf:init` records the review mode in `adf/settings.json`: a review after each round, as today, or one review of the whole change at the end; apply reads it by script | none |
+| 33 | Review mode | `/adf:init` records the review mode in `adf/settings.json`: a review after each round, as today, or one review of the whole change at the end; apply reads it by script. Closes #31: option 1, no merge review for a clean one-task group, lands in `per-task` (`docs/iterations/33-review-mode.md`) | none |
 
 Iterations 21 to 25 went out as v0.22.0 on 2026-11-20, before the live check (the developer's
 decision, 2026-11-20, in place of one release for 21 to 27 after it). Iteration 26 goes out in the

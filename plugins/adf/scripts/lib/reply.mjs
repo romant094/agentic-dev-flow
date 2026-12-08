@@ -10,8 +10,9 @@
 //   review, final-review,         task-review.schema.json  category agrees with kind; a task
 //     merge-review                                         review answers each acceptance item
 //                                                          once, with a test the worktree holds
-//                                                          or null -> ids, spec and quality
-//                                                          verdicts, result
+//                                                          or null, and so does a final review
+//                                                          in final-only for every task -> ids,
+//                                                          spec and quality verdicts, result
 //   re-review                     re-review.schema.json    the open set answered, each named
 //                                                          test held -> open set
 //   sweep                         sweep.schema.json        dispositions -> CLEAN | FINDINGS
@@ -23,12 +24,17 @@
 // each in the role's prompt. retro serves no change: lib/retro.mjs checks and records it.
 //
 // The context (`replyContext`) is read once the schema accepts the reply:
-//   { root, change, name, parts, planText?, worktree?, scope?, readTest?, acceptance?, history?,
-//     rulings?, sweep?, input? }
-// root is the change worktree; worktree the dispatch's own (a group worktree for a task of a
-// parallel group; the change worktree for a re-review of no task); scope the plan tasks whose
-// **Files:** bound the dispatch; readTest(file) a file's text in worktree, null when absent (a
-// review and a re-review); acceptance a task review's acceptanceContext; history the computed
+//   { root, change, name, parts, reviewMode?, planText?, worktree?, scope?, readTest?,
+//     acceptance?, finalAcceptance?, history?, rulings?, sweep?, input? }
+// root is the change worktree; reviewMode the change's (lib/review-mode.mjs reviewModeOf; none
+// for a retro): a name the mode skips is refused first (lib/dispatch.mjs modeRefusal), and
+// planDispatch gets the mode too; worktree the dispatch's own (a group worktree for a task of a
+// parallel group; the change worktree for a re-review of no task and for a final review in
+// review mode final-only); scope the plan tasks whose **Files:** bound the dispatch;
+// readTest(file) a file's text in worktree, null when absent (a review, a re-review and a final
+// review in final-only); acceptance a task review's
+// acceptanceContext; finalAcceptance a final review's in final-only, one acceptanceContext for
+// each task of the plan, or of the apply round (lib/plan.mjs roundTasks); history the computed
 // results of the subject's accepted reviews in attempts.jsonl (the reviews and a fix of no
 // consolidation); rulings the ledger's last ruling of each id on the subject (lib/loop.mjs);
 // sweep lib/sweep.mjs sweepInputs; input a retro's input.json (lib/retro.mjs input), whose
@@ -38,7 +44,8 @@
 //
 //   impl, fix
 //     { status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT,
-//       next: review (impl) | re-review (fix) | read-concerns | provide-context | blocked,
+//       next: review (impl) | tick (impl, review mode final-only) | re-review (fix) |
+//             read-concerns | provide-context | blocked,
 //       commits: [{ sha, subject, files }]   oldest first, read from git,
 //       range: { base, head } | null          the review package: the first commit's parent
 //                                             to the last commit,
@@ -69,7 +76,11 @@
 //     Ids are F<k>, after the highest id of the subject (T<n>, a group letter, or `final`), so
 //     they stay distinct across rounds. Each `test: null` of a task review's acceptance answer
 //     adds a `tests` finding after the reply's own (source `acceptance`, its `item`): important
-//     in a test-first task (RED and GREEN steps), minor in another. spec fails on any spec
+//     in a test-first task (RED and GREEN steps), minor in another. In review mode final-only the
+//     final review answers every task's items, each answer naming its `task` (required there,
+//     refused in a task review; a final review in per-task carries no acceptance), and each null
+//     is a finding of that task: `task`, the title "No test exercises acceptance item <i> of Task
+//     <n>", and the file and severity of that task's acceptanceContext. spec fails on any spec
 //     finding (category missing, extra, misunderstood); quality needs fixes on a critical or
 //     important finding. A plan-mandated finding goes to toRule, a minor quality finding to
 //     deferred, every other finding to open, the fix loop's input. result: rule while toRule or
@@ -94,13 +105,14 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { fileURLToPath } from 'node:url'
 import { attemptsFile } from './attempts.mjs'
 import { globToRegExp } from './changes.mjs'
-import { APPLY_SCHEMAS, CLASS_FINDING, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
+import { APPLY_SCHEMAS, CLASS_FINDING, modeRefusal, parseName, planDispatch, RETRO_ROLES, retroInputFile, sddDir } from './dispatch.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
-import { frozenOf, isSweepId, readRecords } from './ledger.mjs'
+import { applyRound, frozenOf, isSweepId, readRecords } from './ledger.mjs'
 import { consolidationState, loopState, REVIEW_ROLES, subjectHistory, subjectOf, subjectRulings, subjectSince, SWEEP_SUBJECT } from './loop.mjs'
-import { acceptanceItems, dispatchTasks, parsePlan, rangeCommits, taskMatchers } from './plan.mjs'
+import { acceptanceItems, dispatchTasks, parsePlan, rangeCommits, roundTasks, taskMatchers } from './plan.mjs'
 import { readRegistry } from './registry.mjs'
 import { isTestOf, repoPath } from './review-state.mjs'
+import { reviewModeOf } from './review-mode.mjs'
 import { check as checkRetro, compute as computeRetro } from './retro.mjs'
 import { lastCounted, NO_COUNT_LINE, readTestRecord, recordName, TESTS_DIR } from './suite.mjs'
 import { isTestFile } from './tdd-proof.mjs'
@@ -178,38 +190,67 @@ function testErrors(test, path, readTest, worktree) {
   return []
 }
 
-// A task review answers each acceptance item once, by its number, and every test it names holds.
-function acceptanceErrors(answers, acceptance, worktree) {
+// One task's items answered once each, by number, and every test named holds. `entries` are
+// [answer, index] pairs, the index the answer's place in the reply's list; `of` adds the task to
+// the message of an item answered twice (a final review answers many tasks).
+function acceptanceErrors(entries, acceptance, worktree, of = '') {
   const { task, items, readTest } = acceptance
   const errors = []
   const seen = new Set()
-  answers.forEach(({ item, test }, i) => {
-    if (seen.has(item)) errors.push(`$.acceptance[${i}].item: item ${item} is answered twice`)
+  for (const [{ item, test }, i] of entries) {
+    if (seen.has(item)) errors.push(`$.acceptance[${i}].item: item ${item}${of} is answered twice`)
     else if (item > items.length) errors.push(`$.acceptance[${i}].item: Task ${task} has ${items.length} acceptance item${items.length === 1 ? '' : 's'}, not ${item}`)
     seen.add(item)
     if (test !== null) errors.push(...testErrors(test, `$.acceptance[${i}].test`, readTest, worktree))
-  })
+  }
   items.forEach((_, i) => {
     if (!seen.has(i + 1)) errors.push(`$.acceptance: item ${i + 1} of Task ${task} is not answered`)
   })
   return errors
 }
 
-// Each item answered with no test is a finding of the review, routed with the reply's own.
+const indexed = (answers) => answers.map((a, i) => [a, i])
+
+// A task review answers its own task's items, so no answer names a task.
+function taskAcceptanceErrors(answers, acceptance, worktree) {
+  const named = indexed(answers).flatMap(([a, i]) => (a.task === undefined ? [] : [`$.acceptance[${i}].task: a task review answers its own task's items; drop task`]))
+  return [...named, ...acceptanceErrors(indexed(answers), acceptance, worktree)]
+}
+
+// A final review in review mode final-only answers each item of each task it reads (`contexts`,
+// one acceptanceContext per task), each answer naming its task.
+function finalAcceptanceErrors(answers, contexts, worktree) {
+  if (answers === undefined) return ['$.acceptance: required in review mode final-only: one answer for each acceptance item of each task']
+  const tasks = contexts.map((c) => c.task)
+  const errors = indexed(answers).flatMap(([{ task }, i]) => {
+    if (task === undefined) return [`$.acceptance[${i}].task: required in review mode final-only: the task whose item the answer is`]
+    if (!tasks.includes(task)) return [`$.acceptance[${i}].task: Task ${task} is not a task of this review (${tasks.map((n) => `Task ${n}`).join(', ') || 'none'})`]
+    return []
+  })
+  for (const c of contexts) errors.push(...acceptanceErrors(indexed(answers).filter(([a]) => a.task === c.task), c, worktree, ` of Task ${c.task}`))
+  return errors
+}
+
+// An item answered with no test is a finding of the review, routed with the reply's own; a final
+// review's names its task.
+const acceptanceFinding = (acceptance, item, change, { named = false } = {}) => ({
+  severity: acceptance.testFirst ? 'important' : 'minor',
+  kind: 'quality',
+  category: 'tests',
+  file: acceptance.file ?? `${CHANGES_DIR}/${change}/plan.md`,
+  line: null,
+  title: `No test exercises acceptance item ${item}${named ? ` of Task ${acceptance.task}` : ''}`,
+  body: acceptance.items[item - 1],
+  source: 'acceptance',
+  ...(named ? { task: acceptance.task } : {}),
+  item
+})
+
 function acceptanceFindings(answers, ctx) {
-  return answers
-    .filter((a) => a.test === null)
-    .map(({ item }) => ({
-      severity: ctx.acceptance.testFirst ? 'important' : 'minor',
-      kind: 'quality',
-      category: 'tests',
-      file: ctx.acceptance.file ?? `${CHANGES_DIR}/${ctx.change}/plan.md`,
-      line: null,
-      title: `No test exercises acceptance item ${item}`,
-      body: ctx.acceptance.items[item - 1],
-      source: 'acceptance',
-      item
-    }))
+  const nulls = answers.filter((a) => a.test === null)
+  if (!ctx.finalAcceptance) return nulls.map(({ item }) => acceptanceFinding(ctx.acceptance, item, ctx.change))
+  const byTask = new Map(ctx.finalAcceptance.map((c) => [c.task, c]))
+  return nulls.map(({ task, item }) => acceptanceFinding(byTask.get(task), item, ctx.change, { named: true }))
 }
 
 // ---------------------------------------------------------------- the review roles
@@ -218,7 +259,9 @@ const review = {
   schema: APPLY_SCHEMAS.review,
   check(reply, ctx) {
     const errors = findingErrors(reply.findings, '$.findings')
-    if (reply.role === 'review') return [...errors, ...acceptanceErrors(reply.acceptance, ctx.acceptance, ctx.worktree)]
+    if (reply.role === 'review') return [...errors, ...taskAcceptanceErrors(reply.acceptance, ctx.acceptance, ctx.worktree)]
+    // In review mode final-only no task review ran: the final review answers every task's items.
+    if (reply.role === 'final-review' && ctx.finalAcceptance) return [...errors, ...finalAcceptanceErrors(reply.acceptance, ctx.finalAcceptance, ctx.worktree)]
     if (reply.acceptance !== undefined) errors.push(`$.acceptance: a ${reply.role} reply carries no acceptance map; only a task review answers acceptance items`)
     return errors
   },
@@ -444,7 +487,8 @@ const impl = {
     const base = commits.length ? attempt(() => gitIn(ctx.worktree)('rev-parse', `${commits[0].sha}^`)) : null
     return {
       status,
-      next: NEXT[status] ?? (ctx.parts.role === 'fix' ? 're-review' : 'review'),
+      // In review mode final-only no task review runs: a done impl is ticked.
+      next: NEXT[status] ?? (ctx.parts.role === 'fix' ? 're-review' : ctx.reviewMode === 'final-only' ? 'tick' : 'review'),
       commits,
       range: base ? { base, head: commits.at(-1).sha } : null,
       tests: { result: last ? (passed(last) ? 'pass' : 'fail') : null, counts: counted?.counts ?? null, runs },
@@ -503,12 +547,17 @@ export function replyContext(root, change, name, { main = root } = {}) {
   if (!parts || !Object.hasOwn(ROLES, parts.role)) throw new ReplyError(`"${name}" is not the dispatch name of a reply role (${Object.keys(ROLES).join(', ')})`)
   const ctx = { root, change, name, parts }
   try {
+    // The change's review mode; a retro serves no change. A name the mode does not run is refused
+    // here too, since reply.mjs check reaches this without dispatch.mjs.
+    if (change !== undefined) ctx.reviewMode = reviewModeOf(root, change)
+    const refusal = modeRefusal(ctx.reviewMode, name)
+    if (refusal) throw new ReplyError(refusal)
     // A task's dispatch, and an impl or fix of any scope, reads the plan and works where it says.
     const implOrFix = parts.role === 'impl' || parts.role === 'fix'
     if (implOrFix || parts.role === 'review' || (parts.role === 're-review' && parts.task !== undefined)) {
       const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
       if (planText === null) throw new Error(`${CHANGES_DIR}/${change}/plan.md does not exist`)
-      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change) })
+      const plan = planDispatch({ change, ...parts }, { root, main, planText, exists: existsSync, frozen: frozenOf(root, change), reviewMode: ctx.reviewMode })
       Object.assign(ctx, { planText, worktree: plan.worktree, ...(implOrFix ? { scope: dispatchTasks(planText, parts) } : {}) })
     }
     // A review reads the tests it names in its worktree; any other re-review in the change worktree.
@@ -516,6 +565,15 @@ export function replyContext(root, change, name, { main = root } = {}) {
       const worktree = (ctx.worktree ??= root)
       ctx.readTest = (file) => readOr(join(worktree, file))
       if (parts.role === 'review') ctx.acceptance = acceptanceContext(ctx.planText, parts.task, ctx.readTest)
+    }
+    // In review mode final-only the final review answers the acceptance items of every task of
+    // the plan, or of the apply round, and names its tests in the change worktree.
+    if (parts.role === 'final-review' && ctx.reviewMode === 'final-only') {
+      const planText = readOr(join(root, CHANGES_DIR, change, 'plan.md'))
+      if (planText === null) throw new Error(`${CHANGES_DIR}/${change}/plan.md does not exist`)
+      const readTest = (file) => readOr(join(root, file))
+      Object.assign(ctx, { planText, worktree: root, readTest })
+      ctx.finalAcceptance = roundTasks(planText, applyRound(readRecords(root, change))).map((n) => acceptanceContext(planText, n, readTest))
     }
     // A fix of no consolidation answers its subject's open findings with classes.
     if ([...REVIEW_ROLES, 're-review'].includes(parts.role) || (parts.role === 'fix' && parts.subject !== SWEEP_SUBJECT)) {

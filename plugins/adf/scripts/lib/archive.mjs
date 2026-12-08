@@ -687,7 +687,7 @@ const METRICS_OFF = 'metrics are off in the registry (metrics.enabled false): no
 
 // The attempts log as archive commits it: every string of every event scrubbed of machine paths
 // (lib/transcripts.mjs scrubber), so a refusal's `file`, `errors` and `prose` (a reader's error,
-// an agent's tail) name no host path. A line that is not JSON is scrubbed as text.
+// an agent's tail) name no host path and no checkout's transcript key. A line that is not JSON is scrubbed as text.
 function scrubbedLog(text, scrub) {
   const each = (v) => (typeof v === 'string' ? scrub(v) : Array.isArray(v) ? v.map(each) : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, each(x)])) : v)
   return text

@@ -77,6 +77,11 @@
       "description": "The files that many changes edit for reasons of their own, such as locale files or a route table, each a glob relative to the project root, for example `i18n/locales/*.json`. The retrospective does not count a later fix against a change when the only files they share are these; the change's diff size still counts them. Set it with `settings.mjs set --key sharedFiles --value '[\"i18n/locales/*.json\"]' --commit`.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
+    },
+    "reviewMode": {
+      "description": "How apply reviews the code of a change: `per-task` reviews each task, each group merge and then the whole change; `final-only` runs no task review and no merge review, one final review of the whole change and one fix loop. Null, the default, reads as `per-task`. The first apply preflight of a change reads it once and records it in the change's ledger, so a later edit never moves a change in flight. /adf:init asks for it. Set it with `settings.mjs set --key reviewMode --value '\"final-only\"' --commit`.",
+      "type": ["string", "null"],
+      "enum": ["per-task", "final-only", null]
     }
   },
   "$defs": {

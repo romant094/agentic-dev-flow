@@ -200,12 +200,16 @@ export function appendAttemptReset(root, change, fields, { env = process.env, no
 //   doc-edit       sha, reply, files         `verify.mjs doc-edit`: the commit of the c4 patches,
 //                                            the c4 reply they answer and the committed paths
 //                                            (comma-separated)
+//   review-mode    mode, source              `preflight.mjs --phase apply`: the review mode the
+//                                            change runs in, from `settings`, `default` or
+//                                            `in-flight` (lib/review-mode.mjs)
 export const SCRIPTED = {
   consolidation: ['round', 'findings', 'reason'],
   're-sweep': ['round', 'cleared', 'open'],
   switch: ['from', 'to', 'pointer'],
   'apply-round': ['round', 'checks', 'task', 'group', 'base', 'verify', 'frozen'],
-  'doc-edit': ['sha', 'reply', 'files']
+  'doc-edit': ['sha', 'reply', 'files'],
+  'review-mode': ['mode', 'source']
 }
 
 // The doc edits verify committed, oldest first: [{ sha, reply, files }], `files` split into a list.

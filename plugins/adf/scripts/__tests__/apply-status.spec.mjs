@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { blockedNames, pushLine, suiteOf } from '../lib/apply-status.mjs'
 import { addGroup, finishGroup, mergeGroup } from '../lib/groups.mjs'
 import { recordReply } from '../lib/attempts.mjs'
-import { appendRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted } from '../lib/ledger.mjs'
 import { commitTick, tickTask } from '../lib/tasks.mjs'
 import { run } from '../apply-status.mjs'
 import { commitIn, git, host } from './git-host.mjs'
@@ -40,6 +40,10 @@ function tick(change, item) {
   commitTick(change, 'add-x', item)
 }
 
+// A clean review of `subject`: a one-task group whose task loop is clean needs no merge review.
+const clean = (change, name, subject) =>
+  recordReply(change, 'add-x', { name, file: `${name}.json`, result: { subject, findings: [], open: [], toRule: [], deferred: [], unverifiable: [], result: 'clean' } })
+
 test('a merged group, a blocked one and the wave-2 group waiting on it', () => {
   const { change } = host({ 'plan.md': PLAN, 'tasks.md': TASKS })
   appendRecord(change, 'add-x', 'session', { phase: 'apply' }, { env })
@@ -49,6 +53,7 @@ test('a merged group, a blocked one and the wave-2 group waiting on it', () => {
   commitIn(b.root, 'src/t2.ts', 'two\n')
   tick(change, '1.1')
   mergeGroup(change, { change: 'add-x', group: 1 })
+  clean(change, 'T1 review', 'T1')
   finishGroup(change, { change: 'add-x', group: 1 }, core)
   appendRecord(change, 'add-x', 'debt', { what: 'a stub', reason: 'later' }, { env })
   appendRecord(change, 'add-x', 'handoff', { merged: 'A', remaining: '1.2, 2.1', next: 'fix B', blocked: 'B' }, { env })
@@ -63,7 +68,7 @@ test('a merged group, a blocked one and the wave-2 group waiting on it', () => {
   assert.equal(s.lastHandoff.next, 'fix B')
   assert.equal(s.push.state, 'none')
   assert.equal(s.complete, false)
-  assert.match(s.report, /^## Implementation Paused\n\n\*\*Change:\*\* add-x\n\*\*Schema:\*\* full\n\*\*Progress:\*\* 1\/3 tasks complete/)
+  assert.match(s.report, /^## Implementation Paused\n\n\*\*Change:\*\* add-x\n\*\*Schema:\*\* full\n\*\*Review mode:\*\* per-task\n\*\*Progress:\*\* 1\/3 tasks complete/)
   assert.match(s.report, /- \[x\] 1\.1 first/)
   assert.match(s.report, /group B \(2\) is blocked; its worktree is kept\n<the issue>/)
 })
@@ -82,10 +87,17 @@ test('every group merged and every task ticked renders the Complete block', () =
     const g = addGroup(change, { change: 'add-x', group: n })
     commitIn(g.root, `src/t${n}.ts`, `${n}\n`)
     mergeGroup(change, { change: 'add-x', group: n })
+    clean(change, `T${n} review`, `T${n}`)
     finishGroup(change, { change: 'add-x', group: n }, core)
   }
   for (const item of ['1.1', '1.2', '2.1']) tick(change, item)
   writeFileSync(join(dir, '.apply-test-record.md'), '# Apply test record\n\n**Commit:** `abcdef1`\n**Ran on:** `abcdef1`\n**Result:** pass\n')
+  // Apply is not complete until the final review's loop is clean.
+  const unreviewed = run(['--change', 'add-x', '--root', change, '--report'])
+  assert.equal(unreviewed.complete, false)
+  assert.deepEqual(unreviewed.final, { state: 'unreviewed', open: [] })
+  assert.match(unreviewed.report, /- the final review: no accepted final review is recorded/)
+  clean(change, 'final-review', 'final')
   // #29: the report waits for the run's done marker, the one of the recorded run.
   const marker = join(change, '.superpowers', 'sdd', 'add-x', 'suite', 'run.json')
   const refused = run(['--change', 'add-x', '--root', change, '--report'])
@@ -108,6 +120,7 @@ test('every group merged and every task ticked renders the Complete block', () =
       '',
       '**Change:** add-x',
       '**Schema:** full',
+      '**Review mode:** per-task',
       '**Progress:** 3/3 tasks complete',
       '',
       '### Completed This Session',
@@ -145,6 +158,7 @@ test('a handoff is written from the state, blocks a started group with its reaso
   commitIn(a.root, 'src/t1.ts', 'one\n')
   tick(change, '1.1')
   mergeGroup(change, { change: 'add-x', group: 1 })
+  clean(change, 'T1 review', 'T1')
   finishGroup(change, { change: 'add-x', group: 1 }, core)
   assert.throws(() => handoff('--next', 'x', '--block', 'A', '--reason', 'r'), /is merged/)
   assert.throws(() => handoff('--next', 'x', '--block', 'Z', '--reason', 'r'), /not in the plan/)
@@ -168,16 +182,25 @@ test('the status names the test-first tasks, as plan lint does', () => {
   assert.deepEqual(run(['--change', 'add-x', '--root', change]).testFirst, [1])
 })
 
+test('the status names the review mode: per-task with no record, the recorded mode after it', () => {
+  const { change } = host({ 'plan.md': PLAN, 'tasks.md': TASKS })
+  assert.equal(run(['--change', 'add-x', '--root', change]).reviewMode, 'per-task')
+  appendScripted(change, 'add-x', 'review-mode', { mode: 'final-only', source: 'settings' })
+  assert.equal(run(['--change', 'add-x', '--root', change]).reviewMode, 'final-only')
+})
+
 test('an open sweep finding is shown and keeps apply from complete until the developer dismisses it', () => {
   const { change, dir } = host({ 'plan.md': PLAN, 'tasks.md': TASKS })
   for (const n of [1, 2, 3]) {
     const g = addGroup(change, { change: 'add-x', group: n })
     commitIn(g.root, `src/t${n}.ts`, `${n}\n`)
     mergeGroup(change, { change: 'add-x', group: n })
+    clean(change, `T${n} review`, `T${n}`)
     finishGroup(change, { change: 'add-x', group: n }, core)
   }
   for (const item of ['1.1', '1.2', '2.1']) tick(change, item)
   writeFileSync(join(dir, '.apply-test-record.md'), '**Result:** pass\n')
+  clean(change, 'final-review', 'final')
   assert.deepEqual([run(['--change', 'add-x', '--root', change]).complete, run(['--change', 'add-x', '--root', change]).sweep], [true, { ran: false, open: [], cleared: [] }])
   const finding = { introduced: 'src/t3.ts:1', existing: 'src/t1.ts:1', why: 'Same value.' }
   const pass = (n) => recordReply(change, 'add-x', { name: `sweep p${n}`, file: `sweep-p${n}.json`, result: { verdict: 'FINDINGS', findings: [finding], dropped: [], head: git(change, 'rev-parse', 'HEAD') } })
@@ -191,6 +214,35 @@ test('an open sweep finding is shown and keeps apply from complete until the dev
   appendRecord(change, 'add-x', 'ruling', { subject: 'sweep', finding: 'S1', as: 'dismissed', decision: 'the values differ in meaning' })
   const done = run(['--change', 'add-x', '--root', change])
   assert.deepEqual([done.complete, done.sweep.open, done.sweep.cleared.map((c) => c.by)], [true, [], ['ruling']])
+})
+
+test('in review mode final-only apply is complete once every task is ticked, every group merged and the final loop clean', () => {
+  const { change, dir } = host({ 'plan.md': PLAN, 'tasks.md': TASKS })
+  appendScripted(change, 'add-x', 'review-mode', { mode: 'final-only', source: 'settings' })
+  for (const n of [1, 2, 3]) {
+    const g = addGroup(change, { change: 'add-x', group: n })
+    commitIn(g.root, `src/t${n}.ts`, `${n}\n`)
+    mergeGroup(change, { change: 'add-x', group: n })
+    finishGroup(change, { change: 'add-x', group: n }, core)
+  }
+  for (const item of ['1.1', '1.2', '2.1']) tick(change, item)
+  writeFileSync(join(dir, '.apply-test-record.md'), '**Result:** pass\n')
+  const finding = { id: 'F1', severity: 'important', category: 'correctness', file: 'src/t1.ts', line: 1, title: 'A wrong value', body: 'The value is wrong.' }
+  const ruling = 'ledger.mjs ruling --change add-x --subject final --finding <id> --as accepted|dismissed|fix --decision "<why>"'
+  // A plan-mandated finding waits for a ruling: the Paused line names it, not an open set.
+  recordReply(change, 'add-x', { name: 'final-review', file: 'final-review.json', result: { subject: 'final', findings: [{ ...finding, planMandated: true }], open: [], toRule: ['F1'], deferred: [], unverifiable: [], result: 'rule' } })
+  const toRule = run(['--change', 'add-x', '--root', change, '--report'])
+  assert.equal(toRule.final.state, 'rule')
+  assert.ok(toRule.report.includes(`- the final review: final is not clean (to rule F1): fix the open findings in a round, or rule on each with ${ruling}\n<the issue>`), toRule.report)
+  appendRecord(change, 'add-x', 'ruling', { subject: 'final', finding: 'F1', as: 'fix', decision: 'fix it in a round' })
+  recordReply(change, 'add-x', { name: 'final-review', file: 'final-review.json', result: { subject: 'final', findings: [finding], open: ['F1'], toRule: [], deferred: [], unverifiable: [], result: 'fix' } })
+  const open = run(['--change', 'add-x', '--root', change, '--report'])
+  assert.deepEqual([open.complete, open.final], [false, { state: 'fix', open: ['F1'], reason: `final is not clean (open F1): fix the open findings in a round, or rule on each with ${ruling}` }])
+  assert.match(open.report, /\*\*Review mode:\*\* final-only\n[\s\S]*- the final review: final is not clean \(open F1\): fix the open findings in a round, or rule on each with ledger\.mjs ruling --change add-x --subject final .*\n<the issue>/)
+  const reReview = { subject: 'final', previous: [{ id: 'F1', status: 'addressed' }], addressed: ['F1'], findings: [], open: [], toRule: [], deferred: [], outOfScope: [], result: 'clean' }
+  recordReply(change, 'add-x', { name: 're-review r1', file: 're-review-r1.json', result: reReview })
+  const done = run(['--change', 'add-x', '--root', change])
+  assert.deepEqual([done.complete, done.final, done.reviewMode], [true, { state: 'clean', open: [] }, 'final-only'])
 })
 
 test('the push line names where the last push came from: a group merge or the whole-suite record', () => {

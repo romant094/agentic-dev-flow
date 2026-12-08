@@ -27,12 +27,13 @@
 // `<root>/.superpowers/sdd/<change>/tdd/<sha7>-parent.txt` and `-commit.txt`.
 //
 // `taskProof` is the run the orchestrator's script makes after a done test-first task, before its
-// review (dispatch.mjs prompt for `T<n> review`): the commit and the test command come from the
-// task's accepted `T<n> impl` result (the last commit, the last covering run's command), the
-// shared paths from the settings' `testFirstShares` (lib/settings.mjs). Its
-// record is `tdd/T<n>.json`, kept while the commit, the command and the set of shared paths stay
-// the same. While `testFirstShares` is null
-// nothing runs, and the reviewer runs tdd-proof itself.
+// review (dispatch.mjs prompt for `T<n> review`). In review mode `final-only` no task review runs:
+// the tick makes the run (lib/tasks.mjs tickGate), while the task's group worktree still exists,
+// and the final review gets the result. The commit and the test command come from the task's last
+// accepted `T<n> impl` result (the last commit, the last covering run's command), the shared paths
+// from the settings' `testFirstShares` (lib/settings.mjs). Its record is `tdd/T<n>.json`, kept
+// while the commit, the command and the set of shared paths stay the same. While
+// `testFirstShares` is null nothing runs, and the reviewer runs tdd-proof itself.
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -204,6 +205,12 @@ export function readTaskProof(root, change, task) {
 
 const sameSet = (a, b) => Array.isArray(a) && new Set(a).size === new Set(b).size && b.every((x) => a.includes(x))
 
+// The computed result of the last accepted `T<task> impl` reply in the events log, or undefined.
+export const lastImplResult = (root, change, task) =>
+  parseEvents(readLog(attemptsFile(root, change)))
+    .filter((e) => e.event === 'valid' && e.name === `T${task} impl` && e.result)
+    .at(-1)?.result
+
 // { ran: false, reason } when nothing ran, else { ran: true, cached, ...the tddProof result,
 // task, test, share, file }. A refusal of tddProof itself (no test file in the commit, a leftover
 // worktree) is `ran: false` with its message: the reviewer then runs it by hand.
@@ -211,9 +218,7 @@ export function taskProof(root, change, task, { planText, main = mainCheckout(ro
   const skip = (reason) => ({ ran: false, reason })
   const share = readShares(root)
   if (share === null) return skip(`${SETTINGS_FILE} sets no testFirstShares`)
-  const impl = parseEvents(readLog(attemptsFile(root, change)))
-    .filter((e) => e.event === 'valid' && e.name === `T${task} impl` && e.result)
-    .at(-1)?.result
+  const impl = lastImplResult(root, change, task)
   if (!impl) return skip(`no accepted T${task} impl reply is recorded`)
   if (!['DONE', 'DONE_WITH_CONCERNS'].includes(impl.status)) return skip(`T${task} impl is ${impl.status}, not done`)
   const commit = impl.range?.head ?? impl.commits?.at(-1)?.sha

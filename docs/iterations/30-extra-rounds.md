@@ -432,7 +432,8 @@ Built on the branch `fix/30-extra-rounds`. Nothing is released.
   a verify-`FAIL` round carries `**Defect class:**`. A review-stage fix states the class of its
   finding and fixes its instances in its one commit. The final fix wave reads an instance's file
   as git names it at apply too, and gives the defect-class rules only to a fix whose Open findings
-  field holds an `F<n>`. Commits `0700998`, `2121c33`, `47cb833`, `c811a49`, `1c38e8a`.
+  field holds an `F<n>`. Commits `0700998`, `2121c33`, `47cb833`, `c811a49`, `1c38e8a`,
+  `53abc99`.
 - **#75, the fork point.** The `plan-symbols` gate reads the fork point of the change's base at
   both phases. A path, a `Consumes` symbol or a `Modify:` identifier that is in the worktree but
   not at the fork point, and that the change did not make, is `not-at-base`. At propose, a

@@ -21,6 +21,9 @@
 //   retro <id>     (the retrospective, lib/retro.mjs; no change; <id> is <date>-window,
 //                  <date>-period or <date>-<change>)
 //
+// The review mode's table (`modeRefusal`): in `final-only` every task review, task fix, merge
+// review and group fix loop is refused by name, and `planDispatch` throws the refusal.
+//
 // Pure: every read of the tree is done by the caller and passed in; only `dispatchAgent` and
 // `agentTexts` read the agent files.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -29,6 +32,23 @@ import { fileURLToPath } from 'node:url'
 import { CHANGES_DIR } from './layout.mjs'
 
 export const LEVELS = ['mechanical', 'integration', 'architecture']
+// The review modes of an apply (`reviewMode` in the settings, recorded once per change by
+// lib/review-mode.mjs): `per-task` reviews each task and each group merge, then the whole change;
+// `final-only` reviews the whole change once.
+export const REVIEW_MODES = ['per-task', 'final-only']
+// The refusal of a dispatch the review mode skips, or null. In `final-only` a task's review,
+// re-review and fix, `merge-review <G>`, `fix <G> r<k>` and `re-review <G>` (with or without a
+// round) are refused; `T<n> impl`, the merge resolver `fix <G>`, the final review and its loop,
+// the sweep and its consolidation, `investigate` and every name outside apply run.
+export function modeRefusal(mode, name) {
+  if (mode !== 'final-only') return null
+  const parts = parseName(name)
+  if (!parts) return null
+  const taskLoop = parts.task !== undefined && parts.role !== 'impl'
+  const groupLoop = parts.role === 'merge-review' || (parts.group !== undefined && (parts.role === 're-review' || parts.round !== undefined))
+  if (!taskLoop && !groupLoop) return null
+  return `${name} does not run in review mode final-only: no task review and no merge review runs, and the final review reads the whole change`
+}
 export const TASK_ROLES = ['impl', 'review', 're-review', 'fix']
 // Task-less roles: the level each takes and whether it names a group (`required`, `optional`
 // or `none`). fix, re-review and investigate have no level in the instruction's table: they go at
@@ -402,10 +422,13 @@ export function replyFile(root, change, name, exists) {
 
 // inputs: { change, role, task?, group?, round?, topic?, check?, slice?, finding?, capability?, pass?,
 //           id? }   a retro takes only `id`, no change
-// tree:   { root, main, planText (null when absent), exists(path), frozen }   `frozen` the groups
-//         the current apply round froze (lib/ledger.mjs frozenOf), none by default
-export function planDispatch(inputs, { root, main, planText, exists, frozen = [] }) {
+// tree:   { root, main, planText (null when absent), exists(path), frozen, reviewMode }   `frozen`
+//         the groups the current apply round froze (lib/ledger.mjs frozenOf), none by default;
+//         `reviewMode` the change's mode (lib/review-mode.mjs reviewModeOf), `per-task` by default
+export function planDispatch(inputs, { root, main, planText, exists, frozen = [], reviewMode = 'per-task' }) {
   const name = dispatchName(inputs)
+  const refusal = modeRefusal(reviewMode, name)
+  if (refusal) refuse(refusal)
   const { change, role, task, group, round, check } = inputs
   const out = { name, role }
 
@@ -561,8 +584,10 @@ export const CLASS_FINDING = /^F[1-9][0-9]*$/
 // Which skeletons, in order, make up the rules of a dispatch. A task review answers the task's
 // acceptance items (`acceptance`). `proof`: the flow ran the test-first proof before the review,
 // so the review reads its result instead of running it. `classes`: the fix's Open findings field
-// holds an F<n>, so the fix states its defect class.
-export function ruleSkeletons({ role, check, round, subject }, { testFirst = false, dispositions = false, proof = false, classes = false } = {}) {
+// holds an F<n>, so the fix states its defect class. `finalOnly`: a final review in review mode
+// final-only, which reads every task; `unproved`: a test-first task of it has no kept proof, so
+// the reviewer runs that proof.
+export function ruleSkeletons({ role, check, round, subject }, { testFirst = false, dispositions = false, proof = false, classes = false, finalOnly = false, unproved = false } = {}) {
   if (role === 'verify') return ['verify', `verify-${check}`]
   // The review stage's replies are the JSON its skeletons name, so `reply` is not among them.
   if (role === 'ai-review') return round >= 2 ? ['ai-review', 'ai-review-round'] : ['ai-review']
@@ -577,6 +602,7 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
   else if (role === 'fix' && classes) parts.push('defect-class')
   if (['review', 're-review', 'final-review', 'merge-review'].includes(role)) parts.push('reviewer')
   if (role === 'merge-review') parts.push('merge-review')
+  if (role === 'final-review' && finalOnly) parts.push('final-only', ...(unproved ? ['final-test-first'] : []))
   if (role === 're-review') parts.push('re-review')
   if (role === 'review') parts.push('acceptance')
   if (role === 'review' && testFirst) parts.push(proof ? 'test-first-proof' : 'test-first')
@@ -587,7 +613,7 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
 }
 
 // skeletons: { name: text }; fields: [[label, value]] in display order (empty values dropped).
-export function renderPrompt({ plan, change, skeletons, fields, question, tokens, testFirst, dispositions, proof, classes, questionOptional = false }) {
+export function renderPrompt({ plan, change, skeletons, fields, question, tokens, testFirst, dispositions, proof, classes, finalOnly = false, unproved = false, questionOptional = false }) {
   if (question === undefined && QUESTION_REQUIRED.includes(plan.role) && !questionOptional) {
     refuse(`${plan.role} needs --question-file: the question is the part the orchestrator writes`)
   }
@@ -603,7 +629,7 @@ export function renderPrompt({ plan, change, skeletons, fields, question, tokens
     schema: Object.hasOwn(SCHEMA_ROLES, plan.role) ? join('${CLAUDE_PLUGIN_ROOT}', 'schema', SCHEMA_ROLES[plan.role].schema) : '',
     base: tokens['<base>'] ?? ''
   }
-  const rules = ruleSkeletons(plan, { testFirst, dispositions, proof, classes }).map((n) => fill(skeletons[n], values, tokens))
+  const rules = ruleSkeletons(plan, { testFirst, dispositions, proof, classes, finalOnly, unproved }).map((n) => fill(skeletons[n], values, tokens))
   const fieldText = fields
     .filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
     .map(([label, v]) => (Array.isArray(v) ? `${label}:\n${v.map((x) => `  - ${x}`).join('\n')}` : `${label}: ${v}`))

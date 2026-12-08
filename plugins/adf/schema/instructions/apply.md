@@ -14,8 +14,9 @@ its worktree, a branch that is unnamed or protected, a change whose plan is miss
 tasks are all ticked, a plan naming what the tree does not hold, and a foreign SDD workspace;
 it then records the session. Print a refusal verbatim and stop: a blocked change is continued
 by `/adf:propose <change>`, never by apply, and a plan finding is corrected in the plan before
-anything is dispatched; a `not-at-base` thing the change did not make, such as an untracked file
-or a local edit, is committed to the base or removed instead. Apply never makes the change's branch or worktree.
+anything is dispatched; for a `not-at-base` thing the change did not make, such as an untracked
+file or a local edit, commit it on the change branch, merge the base into the change branch, or
+remove it instead. Apply never makes the change's branch or worktree.
 
 Do NOT invoke `superpowers:using-git-worktrees`, and ignore the line of
 `subagent-driven-development` that sends you to it. The change already has its worktree; the
@@ -368,6 +369,50 @@ It ticks the `tasks.md` item the plan task's back-reference names and commits it
 never a group's, so two groups never conflict over `tasks.md`, and committing at once leaves the
 change worktree clean for the next merge.
 
+<!-- part: final-only | before the first dispatch, in review mode final-only: the dispatches the mode refuses, the tick on the impl result, the merge with no review, the final review over every task -->
+**Review mode final-only: no task review and no merge review.**
+
+This change's record says `final-only`, the `reviewMode` that `preflight` returned: it is read
+once, at the change's first apply. For this mode, this part replaces the dispatch part's review
+loop and tick rule, the ruling that brings the per-task code review with
+`subagent-driven-development`, and the groups part's merge review.
+
+The scripts refuse `T<n> review`, `T<n> re-review`, `T<n> fix`, `merge-review <G>`,
+`fix <G> r<k>` and `re-review <G>` by name, in `plan`, `prompt`, `attempt`, `reply`, `round`,
+`reply.mjs check` and the guard's snapshot. These run: `T<n> impl`, the merge resolver `fix <G>`, `final-review`,
+`fix r<k>`, `re-review r<k>`, the sweep and its consolidation, and `investigate`.
+
+An `impl` result routes on `result.next`: `tick` in place of `review`; `read-concerns`,
+`provide-context` and `blocked` as the dispatch part says.
+
+**The tick in final-only.** Tick a task once its `impl` result says `tick` or `read-concerns`,
+after the round's guard compare:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.mjs" tick --plan-task <N> --change <change> --root <root> --commit
+```
+
+The script reads the task's last accepted `impl` result: it ticks on `DONE` or
+`DONE_WITH_CONCERNS` with a passing covering run, and refuses any other result. For a
+`read-concerns` result, read the concerns first, then tick: the final review reads them too. For
+a test-first task, when the settings' `testFirstShares` is a list, the tick runs the test-first
+proof and returns it as `proof`. A false proof does not refuse the tick; the final review gets
+it.
+
+**The merge in final-only.** `group-merge` says `mergeReview` `skip` for every group: run
+`group-finish` at once. A conflict still goes to the resolver `fix <G>`, as the groups part
+says. Once it committed, run `group-merge` again, as in `per-task`. No `re-review <G>` follows:
+the scripts refuse it.
+
+**The final review in final-only.** When every group is merged and every task ticked, dispatch
+`final-review` with the two commands of the finish part. Its prompt adds every task of the plan,
+or of the apply round, with its Files and acceptance items, the implementers' concerns and the
+test-first proofs. Its skeletons `final-only` and `final-test-first` carry what the reviewer does.
+The acceptance findings of its reply and the proof findings enter its loop. Its fix loop is
+`dispatch.mjs round` with neither flag: `fix r<k>`, then `re-review r<k>`, and each fix states the
+defect class of each finding. After five rounds, `round` says `escalate-to-developer`. As in
+`per-task`, apply is not complete until `apply-status.mjs` reports `final` clean.
+
 <!-- part: groups | when a group's tasks are complete: work added during apply, a delta edited after propose, a bench pass, merging and pushing a group, wave 2 and a blocked group -->
 **Work added during apply is recorded against the plan.**
 
@@ -415,25 +460,31 @@ From the change worktree, never a group's:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.mjs" group-merge --change <change> --group <N> --root <root>
 ```
 
-- `merged` true: the merge is made, but not done; `package` is the merge-review package.
-- `merged` and `empty` true: the group's tasks committed nothing, a bench pass for example, and
-  the merge is an empty merge commit. There is nothing to review: run `group-finish` now.
+- `merged` true: the merge is made. Route on `mergeReview`; its `reason` says why.
+  - `required`: the merge is not done yet; `package` is the merge-review package.
+  - `skip`: the merge needs no review; run `group-finish` now. A group of one task whose review
+    loop is clean, with no resolver, skips it. So does a group whose tasks committed nothing, a
+    bench pass for example: `empty` is true and the merge is an empty merge commit.
 - `merged` false: `conflicts` lists the files and the merge is left in progress. Dispatch a
   scoped resolver, `fix` with `--group`, with the conflict list and both groups' tasks in the
   question. Any conflict goes to it, not only mechanical hunks. It completes the merge commit;
-  run `group-merge` again for the package.
+  then run `group-merge` again, in both review modes, and route on its result. In `per-task`,
+  the merge review is then required.
 
-Either way, the merge is done only when a scoped `merge-review` with `--group` over that
-package leaves the group's loop clean. A load-bearing finding is fixed forward in the change branch, one `fix` and one
-scoped `re-review` per round, both with `--group` and `--round`, the mechanism of a task's own
-fix loop; the merge is never reverted, since a rollback discards the other groups' merged work.
-At the breaker, `round --group` says `escalate-to-developer`. Then:
+When `mergeReview` is `required`, the merge is done only when a scoped `merge-review` with
+`--group` over that package leaves the group's loop clean. A load-bearing finding is fixed
+forward in the change branch, one `fix` and one scoped `re-review` per round, both with
+`--group` and `--round`, the mechanism of a task's own fix loop; the merge is never reverted,
+since a rollback discards the other groups' merged work. At the breaker, `round --group` says
+`escalate-to-developer`. Then:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.mjs" group-finish --change <change> --group <N> --root <root>
 ```
 
 It removes the group's worktree and branch and pushes the change branch through the forge role.
+It refuses a required merge review whose loop is not clean, and a merge review that ran whose
+loop is not clean, whatever `mergeReview` said.
 **Push after each group merge, from the change worktree.** A push from a group worktree pushes
 the group branch instead. A single-group pass pushes once its last task is ticked:
 `forge.mjs push --change <change> --root <root>`. The push is a backup and a progress signal:
@@ -445,9 +496,9 @@ is reported with its `hint` and apply continues; `refused` is reported as it is.
 
 After each merge, `apply-status.mjs --change <change> --root <root>` names the groups to start
 now, `startable`. A wave-2 group starts once every wave-1 group it depends on, by the graph's
-stated dependency or by the coupling that kept it out of wave 1, is merged and its merge review
-passed; it then runs like a wave-1 group, from the change branch's new HEAD, under the same cap.
-Nothing depends on a wave-2 group: there is no wave 3.
+stated dependency or by the coupling that kept it out of wave 1, is merged and its merge review,
+when required, passed; it then runs like a wave-1 group, from the change branch's new HEAD,
+under the same cap. Nothing depends on a wave-2 group: there is no wave 3.
 
 A group whose fix loop reaches the round-5 breaker with a load-bearing finding stays `BLOCKED`:
 keep its worktree, do not merge its branch, and report it. Whether it is blocked, and why, is
@@ -476,6 +527,9 @@ branch, and the script reads the range:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" attempt --change <change> --name "final-review" --root <root>
 node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" prompt --change <change> --role final-review --question-file <file> --root <root>
 ```
+
+`apply-status.mjs` reports the final review's loop as `final`, and apply is not complete until it
+is clean, in both review modes.
 
 Once the final review's fixes are in, issue the two sweep dispatches `sweep p1` and `sweep p2` in parallel, their prompts alike but for the
 name and the reply file, once per apply round, before the whole-suite run; a consolidation's re-sweep is a dispatch of its own, below.

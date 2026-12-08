@@ -166,6 +166,14 @@
       "why": "A port-only record: the port places a recorded or accepted finding in the ledger."
     },
     {
+      "id": "review-mode-record",
+      "match": {
+        "key": "^ledger-invented:review-mode$"
+      },
+      "class": "older-origin",
+      "why": "The origin's flow predates the review mode; the port's first apply preflight records it in the ledger as a `review-mode` record (lib/review-mode.mjs)."
+    },
+    {
       "id": "out-of-plan-unbackticked",
       "match": {
         "key": "^(verify-check|verify-ruling):out-of-plan$"

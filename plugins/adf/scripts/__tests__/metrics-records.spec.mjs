@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordDispatch, recordReply } from '../lib/attempts.mjs'
 import { archiveChange } from '../lib/changes.mjs'
+import { addGroup, mergeGroup } from '../lib/groups.mjs'
 import { appendRecord, appendScripted } from '../lib/ledger.mjs'
 import {
   FANOUT_RULE,
@@ -172,6 +173,18 @@ test('wave-1 fan-out: required from the plan groups, performed from the group di
   writeFileSync(sdd(torn, 'ledger.jsonl'), '{"kind":"apply-round"')
   assert.deepEqual(readCompliance(torn, CHANGE).value, null)
   assert.match(readCompliance(torn, CHANGE).reason, /^\.superpowers\/sdd\/add-x\/ledger\.jsonl does not parse: /)
+})
+
+// Review mode final-only skips the merge review, and a one-task group with a clean task loop
+// skips it in per-task: a group merged from its worktree with no group dispatch still fanned out.
+test('wave-1 fan-out: a group merged with no group dispatch counts as performed from its merge commit', () => {
+  const { change } = host({ 'plan.md': PLAN })
+  applyLog(change, { merged: ['A'] })
+  assert.deepEqual(readCompliance(change, CHANGE).value[0].performed, ['A'], 'B not merged yet')
+  const made = addGroup(change, { change: CHANGE, group: 2 })
+  commitIn(made.root, 'g2.txt', 'two\n')
+  assert.equal(mergeGroup(change, { change: CHANGE, group: 2 }).merged, true)
+  assert.deepEqual(readCompliance(change, CHANGE).value, [{ rule: FANOUT_RULE, required: ['A', 'B'], performed: ['A', 'B'] }])
 })
 
 test('test runs from the suite records: runs, failed, uncounted, and a file that is no record', () => {

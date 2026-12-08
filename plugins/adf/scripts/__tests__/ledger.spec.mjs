@@ -18,6 +18,7 @@ import {
   unresolvedDebt
 } from '../lib/ledger.mjs'
 import { run } from '../ledger.mjs'
+import { recordReviewMode, reviewModeOf } from '../lib/review-mode.mjs'
 import { unplaced } from '../lib/archive.mjs'
 import { readLedger as readMetricsLedger } from '../lib/metrics-records.mjs'
 
@@ -256,4 +257,19 @@ test('a doc-edit record carries the commit, the c4 reply and its files, and list
   assert.deepEqual(record, { id: 'doc-edit-1', kind: 'doc-edit', at: now, sha: 'abc1234', reply: 'r.json', files: 'docs/a.md,lib/b.mjs' })
   assert.deepEqual(docEditsOf(listRecords(root, 'c')), [{ sha: 'abc1234', reply: 'r.json', files: ['docs/a.md', 'lib/b.mjs'] }])
   assert.throws(() => appendScripted(root, 'c', 'doc-edit', { sha: 'abc1234', reply: 'r.json' }, { env: {} }), /doc-edit needs files/)
+})
+
+test('a review-mode record carries the mode and its source', () => {
+  const root = host()
+  const { record } = appendScripted(root, 'c', 'review-mode', { mode: 'final-only', source: 'settings' }, { env: {}, now })
+  assert.deepEqual(record, { id: 'review-mode-1', kind: 'review-mode', at: now, mode: 'final-only', source: 'settings' })
+  assert.throws(() => appendScripted(root, 'c', 'review-mode', { mode: 'final-only' }, { env: {} }), /review-mode needs source/)
+})
+
+test('a recorded mode that is no review mode reads per-task, and a later preflight keeps the record', () => {
+  const root = host()
+  appendScripted(root, 'c', 'review-mode', { mode: 'lite', source: 'settings' }, { env: {}, now })
+  assert.equal(reviewModeOf(root, 'c'), 'per-task')
+  assert.deepEqual(recordReviewMode(root, 'c', { env: {} }), { mode: 'per-task', source: 'settings', recorded: false, id: 'review-mode-1' })
+  assert.equal(listRecords(root, 'c').filter((r) => r.kind === 'review-mode').length, 1)
 })

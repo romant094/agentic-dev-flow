@@ -50,6 +50,11 @@
 // or after the current round's start (lib/ledger.mjs applyRound), so their ids, rounds and state
 // start anew; round 0, a change with no round record, reads them all. A task's or a group's loop
 // is its own and reads them all.
+//
+// withProofFinding(result, proof, history) adds to a task review's result the critical finding of
+// a test-first proof whose new test passes without the task's code. withProofFindings(result,
+// proofs, history) does the same for a final review in review mode final-only, one finding per
+// such task among the kept proofs (tdd/T<n>.json) of its test-first tasks, each with its `task`.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { attemptsFile, parseEvents, readLog } from './attempts.mjs'
@@ -184,35 +189,53 @@ export function openFindings(state, change) {
 
 // ---------------------------------------------------------------- the test-first proof
 
+const proofSummary = (p) => ({ proof: p.proof, parentFails: p.parentFails, commitPasses: p.commitPasses, commit: p.commit, file: p.file })
+// The new test passes without the task's code.
+const passesWithout = (p) => p.proof === false && p.commitPasses === true
+const nextFindingId = (results) => Math.max(0, ...results.flatMap((r) => r.findings ?? []).map((f) => Number(/^F(\d+)$/.exec(f.id ?? '')?.[1] ?? 0))) + 1
+
+const proofFinding = (proof, id, title) => ({
+  id: `F${id}`,
+  severity: 'critical',
+  kind: 'quality',
+  category: 'tests',
+  file: proof.testFiles?.[0] ?? proof.file,
+  line: null,
+  title,
+  body: `tdd-proof ran the commit's test files on its parent ${String(proof.parent ?? '').slice(0, 7)}, where they passed, so the test cannot fail. Outputs: ${proof.outputFiles?.parent}, ${proof.outputFiles?.commit}.`,
+  planMandated: false,
+  source: 'tdd-proof'
+})
+
+// A review result with critical proof findings added to its open set.
+const withOpenFindings = (result, added) => ({
+  ...result,
+  findings: [...result.findings, ...added],
+  quality: 'needs-fixes',
+  open: [...result.open, ...added.map((f) => f.id)],
+  result: result.toRule.length || result.unverifiable?.length ? 'rule' : 'fix'
+})
+
 // The review result of a test-first task with the proof's verdict: `proof` false with
 // `commitPasses` true (the new test passes without the task's code) adds a critical tests
 // finding, after the subject's highest id, to the open set.
 export function withProofFinding(result, proof, history = []) {
   if (!proof) return result
-  const summary = { proof: proof.proof, parentFails: proof.parentFails, commitPasses: proof.commitPasses, commit: proof.commit, file: proof.file }
-  if (!(proof.proof === false && proof.commitPasses === true)) return { ...result, tddProof: summary }
-  const ids = [...history, result].flatMap((r) => r.findings ?? []).map((f) => Number(/^F(\d+)$/.exec(f.id ?? '')?.[1] ?? 0))
-  const finding = {
-    id: `F${Math.max(0, ...ids) + 1}`,
-    severity: 'critical',
-    kind: 'quality',
-    category: 'tests',
-    file: proof.testFiles?.[0] ?? proof.file,
-    line: null,
-    title: "The new test passes without the task's code",
-    body: `tdd-proof ran the commit's test files on its parent ${String(proof.parent ?? '').slice(0, 7)}, where they passed, so the test cannot fail. Outputs: ${proof.outputFiles?.parent}, ${proof.outputFiles?.commit}.`,
-    planMandated: false,
-    source: 'tdd-proof'
-  }
-  const open = [...result.open, finding.id]
-  return {
-    ...result,
-    findings: [...result.findings, finding],
-    quality: 'needs-fixes',
-    open,
-    result: result.toRule.length || result.unverifiable?.length ? 'rule' : 'fix',
-    tddProof: summary
-  }
+  const tddProof = proofSummary(proof)
+  if (!passesWithout(proof)) return { ...result, tddProof }
+  return { ...withOpenFindings(result, [proofFinding(proof, nextFindingId([...history, result]), "The new test passes without the task's code")]), tddProof }
+}
+
+// The final review result in review mode final-only with the kept proofs of its test-first tasks
+// (`proofs`, each with its `task`): one critical tests finding of that task, after the subject's
+// highest id, for each proof that is false while its commit passes; `tddProofs` lists every
+// proof. With no proof the result is returned as it is.
+export function withProofFindings(result, proofs, history = []) {
+  if (!proofs.length) return result
+  const first = nextFindingId([...history, result])
+  const added = proofs.filter(passesWithout).map((p, i) => ({ ...proofFinding(p, first + i, `The new test of Task ${p.task} passes without the task's code`), task: p.task }))
+  const tddProofs = proofs.map((p) => ({ task: p.task, ...proofSummary(p) }))
+  return { ...(added.length ? withOpenFindings(result, added) : result), tddProofs }
 }
 
 // ---------------------------------------------------------------- the deferred list

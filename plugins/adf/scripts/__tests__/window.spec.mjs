@@ -419,6 +419,13 @@ test('the cache-lifetime net saving: bridged rewrites read instead of written, l
   assert.ok(!readWaiting().some((i) => i.id === 'subagent-cache-ttl'), 'subagent-cache-ttl is decided, not waiting')
 })
 
+test('efficiency.roundsPerTask is null for a final-only change, never 0', () => {
+  const metric = METRICS.find((m) => m.key === 'efficiency.roundsPerTask')
+  const dispatches = [{ task: 1, role: 'impl' }]
+  assert.equal(metric.value({ record: { reviewMode: 'final-only', dispatches } }), null, 'no task review ran, so no task had a fix round to count')
+  assert.equal(metric.value({ record: { dispatches } }), 0)
+})
+
 test('a window after a merged retro carries the delta against it', () => {
   const root = repo()
   const a = merge(root, 'feat/a', archived('2026-09-02-a', { record: v2('a', { rounds: 3 }) }), '2026-09-02T10:00:00Z')

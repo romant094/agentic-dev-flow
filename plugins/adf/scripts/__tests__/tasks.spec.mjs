@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { recordReply } from '../lib/attempts.mjs'
-import { appendRecord } from '../lib/ledger.mjs'
+import { appendRecord, appendScripted } from '../lib/ledger.mjs'
 import { lintTasks, tickTask } from '../lib/tasks.mjs'
 import { run } from '../tasks.mjs'
 
@@ -249,4 +249,30 @@ test('tick --plan-task refuses until the task review loop is clean or a ruling c
   appendRecord(other, 'c', 'ruling', { subject: 'T2', finding: 'F1', as: 'accepted', decision: 'x' })
   appendRecord(other, 'c', 'ruling', { subject: 'T1', finding: 'F1', as: 'fix', decision: 'x' })
   assert.match(run(['tick', '--plan-task', '1', '--change', 'c', '--root', other]).result.error, /open F1\)/)
+})
+
+test('in review mode final-only a task ticks on its last accepted impl: done with a passing run; a later blocked or needs-context reply refuses', () => {
+  const root = repo()
+  appendScripted(root, 'c', 'review-mode', { mode: 'final-only', source: 'settings' })
+  const impl = (status, result = 'pass') =>
+    recordReply(root, 'c', { name: 'T1 impl', file: 'T1 impl.json', result: { status, commits: [], range: null, tests: { result, counts: null, runs: [] }, concerns: [], outOfScope: [] } })
+  const tick = () => run(['tick', '--plan-task', '1', '--change', 'c', '--root', root])
+  const refused = (pattern) => {
+    const out = tick()
+    assert.equal(out.code, 1)
+    assert.match(out.result.error, pattern)
+    assert.equal(read(root), '## 1. G\n\n- [ ] 1.1 one\n- [ ] 1.2 two\n')
+  }
+  refused(/Task 1 is not ticked: no accepted T1 impl reply is recorded/)
+  impl('DONE', 'fail')
+  refused(/T1 impl's last covering run is fail, not pass/)
+  // The last accepted reply is the gate: a later needs-context or blocked one refuses.
+  impl('DONE')
+  impl('NEEDS_CONTEXT', null)
+  refused(/T1 impl is NEEDS_CONTEXT, not done/)
+  impl('BLOCKED', null)
+  refused(/is BLOCKED, not done/)
+  impl('DONE_WITH_CONCERNS')
+  // Task 1 is not test-first: the result carries no proof.
+  assert.deepEqual(tick().result, { item: '1.2', ticked: true, already: false, planTask: 1 })
 })

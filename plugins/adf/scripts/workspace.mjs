@@ -31,17 +31,21 @@
 //       merge it back (conflicts are listed and the merge left in progress), remove a merged one
 //       after its `teardown` hook (a refused teardown keeps it)
 //   group-merge, once the merge is made (by it, or by the resolver's commit and a second call):
-//       { merged: true, already, mergeCommit, firstParent, package } — package is
+//       { merged: true, already, mergeCommit, firstParent, mergeReview, reason, package? } —
+//       mergeReview is `required` or `skip`, with its reason (lib/groups.mjs mergeReviewOf):
+//       skip in review mode final-only, for a group with no commit of its own (`empty: true`,
+//       merged as an empty merge commit), and for a group of one task whose review loop is
+//       clean with no resolver `fix <G>` recorded. Only a required review gets `package`:
 //       `sdd.mjs package` of firstParent..mergeCommit, the merge review's input
-//       ({ ok, file, ... }, or { ok: false, error }: the merge stands either way). A group with
-//       no commit of its own merges as an empty merge commit: `empty: true` and no package,
-//       since there is nothing to review
+//       ({ ok, file, ... }, or { ok: false, error }: the merge stands either way)
 //   workspace.mjs group-finish --change <name> --group <n> [--home <dir>]
-//       after the merge review passed: remove the group's worktree and branch, then push the
-//       change branch through the forge role with the branch and the protected list read from
-//       the registry: { removed, push: { state, hint?, error? } }. state `none` means no forge
-//       plugin is enabled and nothing was pushed; the push is kept for apply's report in
-//       .superpowers/sdd/<change>/push.json
+//       once the merge review is skipped or passed: remove the group's worktree and branch,
+//       then push the change branch through the forge role with the branch and the protected
+//       list read from the registry: { removed, push: { state, hint?, error? } }. state `none`
+//       means no forge plugin is enabled and nothing was pushed; the push is kept for apply's
+//       report in .superpowers/sdd/<change>/push.json. Refused for an unmerged group, while
+//       a required merge review has not left the group's loop clean, and while a merge review
+//       that ran has not left it clean, whatever mergeReview said
 //   workspace.mjs groups --change <name>
 //       the change's group worktrees
 //   workspace.mjs remove --change <name>
@@ -80,9 +84,10 @@ import { defaultHome } from './lib/runtime.mjs'
 const here = dirname(fileURLToPath(import.meta.url))
 const contract = () => JSON.parse(readFileSync(join(here, '..', 'contract', 'contract.json'), 'utf8'))
 
-// The merge review's package; a failure to cut it leaves the merge standing and is reported.
+// The merge review's package, cut only when the review is required; a failure to cut it leaves
+// the merge standing and is reported.
 function withPackage(root, change, merge, home) {
-  if (!merge.merged || merge.empty) return merge
+  if (!merge.merged || merge.mergeReview !== 'required') return merge
   let pkg
   try {
     pkg = reviewPackage(root, change, merge.firstParent, merge.mergeCommit, { home })

@@ -5,9 +5,10 @@
 //
 //   input    the agent's input.json, from the sidecar (lib/window.mjs buildSidecar) and the
 //            window's records, attempts logs, ledgers and review records read from the ref's
-//            tree: per change a summary of its record, the ledger's deviations and rulings, the
-//            review stage's dispositions and verify's checks and warnings where the record has
-//            them, and the signals below;
+//            tree: per change a summary of its record, its review mode (the record's, else
+//            `per-task` for a full change and null for a quick one), the ledger's deviations and
+//            rulings, the review stage's dispositions and verify's checks and warnings where the
+//            record has them, and the signals below;
 //            the delta, the removal candidates and what else may be named, the waiting items,
 //            the ADF debt not yet filed (`adfDebt`, so a finding can name a record it relates
 //            to), the plugins in force, the shared files in force (`sharedFiles`), and `values`,
@@ -52,12 +53,16 @@
 //   lateCaught     the review stage's findings, the failed (or ruled) verify checks and each fix
 //                  task of an apply round (the archived ledger.jsonl), when every task's last
 //                  accepted review or re-review passed: `clean`, or `rule`, its findings sent to
-//                  the developer's rulings; 0 when one did not pass
+//                  the developer's rulings; 0 when one did not pass. A record in review mode
+//                  `final-only` has no task review: the gate is the final review loop's last
+//                  accepted result, of `final-review` or a `re-review` with no task, group or
+//                  subject
 //   prematureDone  each impl or fix reply computed DONE that its task's next accepted review or
 //                  re-review sent back to fixing, or, for an impl, that a re-review round followed;
 //                  each apply round whose verify FAIL names a check of the round before (the
 //                  archived ledger.jsonl); each review round with a finding on the file of a
-//                  finding fixed in the round before (the archived review.md)
+//                  finding fixed in the round before (the archived review.md). A record in review
+//                  mode `final-only` has no value: PREMATURE_FINAL_ONLY is its reason
 //   reDerivation   not counted: a record carries no file reads per dispatch
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -81,6 +86,7 @@ export const NONE = 'none'
 export const STATS = ['n', 'mean', 'median', 'perTask', 'perKloc', 'iqr', 'cv']
 export const RE_DERIVATION_REASON = 'not counted: a metrics record carries no file reads per dispatch'
 export const PROSE_NOT_RECORDED = 'not recorded: the refusal predates the prose field'
+export const PREMATURE_FINAL_ONLY = 'review mode final-only: no task review ran, so none sent a DONE reply back'
 export const retroAttemptsFile = (root, id) => join(retroDir(root, id), ATTEMPTS_FILE)
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v)
@@ -108,10 +114,37 @@ const taskOf = (e) => parseName(e.name)
 const applyTasks = (ledger) =>
   ledger.filter((r) => r.kind === 'apply-round').map((r) => ({ round: Number(r.round), task: r.task, checks: typeof r.checks === 'string' && r.checks !== NONE ? r.checks.split(',') : [] }))
 
+// What a later stage caught: the review stage's findings, the failed verify checks and the
+// apply rounds' fix tasks.
+function caughtLater(record, ledger) {
+  const caught = []
+  const review = record?.findings?.['ai-review']?.findings
+  if (num(review) && review > 0) caught.push({ stage: 'review', findings: review })
+  for (const [check, verdict] of Object.entries(record?.verify?.checks ?? {})) if (verdict === 'fail' || verdict === 'ruled') caught.push({ stage: 'verify', check, verdict })
+  if (Array.isArray(ledger)) for (const t of applyTasks(ledger)) caught.push({ stage: 'apply-round', ...t })
+  return caught
+}
+const sumCaught = (caught) => caught.reduce((n, c) => n + (c.findings ?? 1), 0)
+
+// The final review loop's dispatches: `final-review` and its `re-review r<k>`, never a task's,
+// a group's or the sweep's re-review.
+const FINAL_LOOP = ['final-review', 're-review']
+const finalLoop = (p) => FINAL_LOOP.includes(p?.role) && p.task === undefined && p.group === undefined && p.subject === undefined
+
 // Review-stage findings, failed verify checks and the apply rounds' fix tasks once every task
-// review passed. `ledger` is the archived ledger's records, or `{ none }` when it cannot be read.
+// review passed; in review mode `final-only`, once the final review loop's last accepted result
+// passed. `ledger` is the archived ledger's records, or `{ none }` when it cannot be read.
 export function lateCaught(record, events, { ledger = absent(LEDGER_FILE) } = {}) {
   if (events === null) return { value: null, reason: `no ${ATTEMPTS_FILE} in the archive directory` }
+  const gap = Array.isArray(ledger) ? {} : { ledger }
+  if (record?.reviewMode === 'final-only') {
+    const final = events.filter((e) => e.event === 'valid' && finalLoop(taskOf(e)) && typeof e.result?.result === 'string').at(-1)
+    if (!final) return { value: null, reason: `no accepted final review with a result in ${ATTEMPTS_FILE}` }
+    const finalResult = final.result.result
+    if (!PASSED.includes(finalResult)) return { value: 0, reviewMode: 'final-only', finalReviewPassed: false, finalResult, caught: [] }
+    const caught = caughtLater(record, ledger)
+    return { value: sumCaught(caught), reviewMode: 'final-only', finalReviewPassed: true, finalResult, caught, ...gap }
+  }
   const last = new Map()
   for (const e of events) {
     const p = taskOf(e)
@@ -120,13 +153,9 @@ export function lateCaught(record, events, { ledger = absent(LEDGER_FILE) } = {}
   if (last.size === 0) return { value: null, reason: `no accepted task review with a result in ${ATTEMPTS_FILE}` }
   const open = [...last].filter(([, result]) => !PASSED.includes(result)).map(([task]) => task)
   if (open.length > 0) return { value: 0, taskReviewsPassed: false, notClean: open.sort((a, b) => a - b), caught: [] }
-  const caught = []
-  const review = record?.findings?.['ai-review']?.findings
-  if (num(review) && review > 0) caught.push({ stage: 'review', findings: review })
-  for (const [check, verdict] of Object.entries(record?.verify?.checks ?? {})) if (verdict === 'fail' || verdict === 'ruled') caught.push({ stage: 'verify', check, verdict })
-  if (Array.isArray(ledger)) for (const t of applyTasks(ledger)) caught.push({ stage: 'apply-round', ...t })
+  const caught = caughtLater(record, ledger)
   const ruled = [...last].filter(([, result]) => result === 'rule').map(([task]) => task)
-  return { value: caught.reduce((n, c) => n + (c.findings ?? 1), 0), taskReviewsPassed: true, ruled: ruled.sort((a, b) => a - b), caught, ...(Array.isArray(ledger) ? {} : { ledger }) }
+  return { value: sumCaught(caught), taskReviewsPassed: true, ruled: ruled.sort((a, b) => a - b), caught, ...gap }
 }
 
 // Groups items by their whole-number round: [[round, items]], the rounds ascending.
@@ -253,7 +282,9 @@ function changeInput(c, record, events, { ledger, review }, put) {
   for (const [metric, value] of Object.entries(c.values ?? {})) put(`${at}.values.${metric}`, value)
   put(`${at}.tasks`, c.tasks)
   for (const field of ['diffLines', 'fixesAfter', 'exposureDays']) put(`${at}.git.${field}`, c.git?.[field])
-  const signals = { lateCaught: lateCaught(record, events, { ledger }), prematureDone: prematureDone(events, { ledger, review }), reDerivation: { value: null, reason: RE_DERIVATION_REASON } }
+  // A final-only change ran no task review, so no review sent a DONE reply back.
+  const premature = record?.reviewMode === 'final-only' ? { value: null, reason: PREMATURE_FINAL_ONLY } : prematureDone(events, { ledger, review })
+  const signals = { lateCaught: lateCaught(record, events, { ledger }), prematureDone: premature, reDerivation: { value: null, reason: RE_DERIVATION_REASON } }
   put(`${at}.signals.lateCaught`, signals.lateCaught.value)
   put(`${at}.signals.prematureDone`, signals.prematureDone.value)
   const refusals = refusalsOf(events)
@@ -271,6 +302,7 @@ function changeInput(c, record, events, { ledger, review }, put) {
     generator: c.generator ?? null,
     gaps: Object.fromEntries(Object.entries(c.coverage ?? {}).filter(([, v]) => v?.none).map(([group, v]) => [group, v.none])),
     cycle: cycleOf(record),
+    reviewMode: record?.reviewMode ?? (cycleOf(record) === 'quick' ? null : 'per-task'),
     summary: record ? pick(record, ['impl', 'replies', 'tests', 'outliers']) : null,
     signals,
     refusals,

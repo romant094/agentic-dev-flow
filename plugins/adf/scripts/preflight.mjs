@@ -10,10 +10,11 @@
 // (apply: plan done and tasks left; verify and review: their dependencies done). review also
 // reads the verify record: its `Verdict:` line not FAIL, the record committed, and no commit
 // after it touching a path outside the change directory (`verify`: { verdict, commit }). apply also runs the plan
-// symbol check (--phase apply) and `sdd.mjs init`. archive needs the review artifact done and no
-// uncommitted file outside the change directory, unless an archive is already under way
-// (`archive`: { started, next }); a change already moved passes with `archived`, its path. On a
-// pass the phase's session is recorded in the ledger.
+// symbol check (--phase apply) and `sdd.mjs init`, then records the change's review mode once and
+// reports it as `reviewMode` (lib/review-mode.mjs); a failed record refuses. archive needs the
+// review artifact done and no uncommitted file outside the change directory, unless an archive
+// is already under way (`archive`: { started, next }); a change already moved passes with
+// `archived`, its path. On a pass the phase's session is recorded in the ledger.
 //
 // propose: --root is the main checkout. The gate; the root is the main checkout; the inputs of
 // the branch policy from `workspace.mjs suggest` under `workspace`, with `exists` for a change
@@ -23,7 +24,8 @@
 // $CLAUDE_CONFIG_DIR, else ~/.claude; in Codex $CODEX_HOME, else ~/.codex).
 //
 //   {"ok", "refusal"?, "phase", "change", "main", "root", "branch", "protected", "base", "state",
-//    "progress", "sdd", "planFindings"?, "verify"?, "archive"?, "archived"?, "ledger", "workspace"?}
+//    "progress", "sdd", "planFindings"?, "reviewMode"?, "verify"?, "archive"?, "archived"?, "ledger",
+//    "workspace"?}
 import { isMain } from './lib/main.mjs'
 import { PHASES, preflight } from './lib/preflight.mjs'
 

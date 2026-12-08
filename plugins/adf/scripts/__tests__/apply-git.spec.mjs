@@ -9,6 +9,7 @@ import { setBranches } from '../lib/branches.mjs'
 import { addBaseCheck, addGroup, baseCheckPath, groupState, listGroups, mergeGroup, removeBaseCheck, removeGroup } from '../lib/groups.mjs'
 import { compare, roundPaths, snapshot } from '../lib/guard.mjs'
 import { ignoreLocalDirs } from '../lib/host-files.mjs'
+import { appendScripted } from '../lib/ledger.mjs'
 import { initRegistry } from '../lib/registry.mjs'
 import { findChanges } from '../lib/resolve.mjs'
 import { loadSchema } from '../lib/schema.mjs'
@@ -453,14 +454,21 @@ test('a dirty base check is never force-removed', () => {
   assert.equal(git(change, 'worktree', 'list', '--porcelain').includes(`worktree ${path}`), true)
 })
 
-test('guard.mjs snapshot computes its targets from the round\'s dispatch names', async () => {
+// The plan host of the guard's snapshot: Tasks 1 and 2 in the wave-1 groups A and B, each group
+// in its own worktree.
+async function guardHost() {
   const { host: planHost } = await import('./git-host.mjs')
-  const { run } = await import('../guard.mjs')
   const task = (n) => [`### Task ${n}: t${n}`, '', `> Implements \`tasks.md\` 1.${n}.`, '', '**Files:**', `- Modify: \`src/t${n}.ts\``, '', '**Level:** integration', ''].join('\n')
   const graph = '## Execution Graph\n\n| Group | Tasks | Files | Wave |\n|---|---|---|---|\n| A | 1 | x | 1 |\n| B | 2 | x | 1 |\n\n---\n'
   const { root, change } = planHost({ 'plan.md': `# Plan\n\n${graph}\n${task(1)}\n${task(2)}` })
   const a = addGroup(change, { change: 'add-x', group: 1 })
   const b = addGroup(change, { change: 'add-x', group: 2 })
+  return { root, change, a, b }
+}
+
+test('guard.mjs snapshot computes its targets from the round\'s dispatch names', async () => {
+  const { run } = await import('../guard.mjs')
+  const { root, change, a, b } = await guardHost()
   const snap = run(['snapshot', '--change', 'add-x', '--dispatch', 'T1 impl', '--dispatch', 'T2 review', '--dispatch', 'investigate auth', '--root', change])
   assert.deepEqual(snap.dispatches, ['T1 impl', 'T2 review', 'investigate auth'])
   assert.deepEqual(snap.targets.map((t) => realpathSync(t)), [a.root, b.root, change].map((t) => realpathSync(t)))
@@ -475,4 +483,14 @@ test('guard.mjs snapshot computes its targets from the round\'s dispatch names',
   assert.throws(() => run(['snapshot', '--change', 'add-x', '--root', change]), /--dispatch/)
   assert.throws(() => run(['snapshot', '--change', 'add-x', '--dispatch', 'T1 implement', '--root', change]), /fixed form/)
   assert.throws(() => run(['snapshot', '--change', 'add-x', '--dispatch', 'T9 impl', '--root', change]), /Task 9 is not in the plan/)
+})
+
+test('in review mode final-only guard.mjs snapshot refuses a round that names a task review or a merge review', async () => {
+  const { run } = await import('../guard.mjs')
+  const { change } = await guardHost()
+  appendScripted(change, 'add-x', 'review-mode', { mode: 'final-only', source: 'settings' })
+  const snapshotOf = (...names) => run(['snapshot', '--change', 'add-x', ...names.flatMap((n) => ['--dispatch', n]), '--root', change])
+  assert.throws(() => snapshotOf('T1 impl', 'T2 review'), /T2 review does not run in review mode final-only/)
+  assert.throws(() => snapshotOf('merge-review B'), /merge-review B does not run in review mode final-only/)
+  assert.equal(snapshotOf('T1 impl', 'final-review').targets.length, 2)
 })

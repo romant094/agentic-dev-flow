@@ -1,7 +1,8 @@
 // What a phase checks before its first step of work, in one call: the Superpowers gate, where
 // the phase runs, the branch it would commit to, the change's artifact state, and for apply the
-// SDD workspace and the plan symbol check; then the phase's session record. Each check calls the
-// library the separate script used to be run for, so a check behaves as it did in that script.
+// SDD workspace, the plan symbol check and the change's review mode (lib/review-mode.mjs); then
+// the phase's session record. Each check calls the library the separate script used to be run
+// for, so a check behaves as it did in that script.
 //
 // A guard reads git and fails closed: a failed read is a refusal. A failed `rev-parse` once gave
 // an empty branch name, and the protected-branch guard passed on it.
@@ -30,6 +31,7 @@ import { loadSchema, schemaOf } from './schema.mjs'
 import { checkSuperpowers } from './superpowers.mjs'
 import { runPlanSymbols as planSymbols } from './plan-symbols-repo.mjs'
 import { parsePlan, parseTaskItems } from './plan.mjs'
+import { recordReviewMode } from './review-mode.mjs'
 import { initSdd } from './sdd.mjs'
 import { gitIn, suggest } from './workspace.mjs'
 
@@ -107,7 +109,7 @@ function schemaOrFull(root, change) {
   }
 }
 
-async function changePhase(out, { phase, change, root, env, schema, git }) {
+async function changePhase(out, { phase, change, root, env, schema, git, recordMode }) {
   const stop = (refusal) => ({ ...out, ok: false, refusal })
   let place
   try {
@@ -150,13 +152,19 @@ async function changePhase(out, { phase, change, root, env, schema, git }) {
     // no plan error: its remedy is in the tree.
     const notAtBase = result.findings.filter((f) => f.kind === 'not-at-base').length
     if (code === 1 && notAtBase) {
-      return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold or the base lacks (${notAtBase} not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it to the base or remove it from the worktree. Then run apply again.`)
+      return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold or the base lacks (${notAtBase} not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it on the change branch, merge the base into the change branch, or remove it from the worktree. Then run apply again.`)
     }
     if (code === 1) return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold; correct plan.md from planFindings, then run apply again.`)
     if (code !== 0) return stop(`The plan symbol check could not run (${result.error}); fix that, then run apply again.`)
     if (unplanned.length) return stop(`The change has ${unplanned.length} item(s) of tasks.md no plan task covers; revise plan.md from planFindings, then run apply again.`)
     out.sdd = initSdd(root, change)
     if (!out.sdd.ok) return stop(out.sdd.error)
+    // The last check: the first apply preflight records the mode, a later one reads it.
+    try {
+      out.reviewMode = recordMode(root, change, { env }).mode
+    } catch (error) {
+      return stop(`the review mode could not be recorded (${error.message}); fix that, then run apply again.`)
+    }
   } else {
     const missing = artifactInstructions(root, change, phase, schema).dependencies.filter((d) => !d.done).map((d) => d.id)
     out.state = missing.length > 0 ? 'blocked' : 'ready'
@@ -261,7 +269,7 @@ function proposePhase(out, { change, root, git }) {
   return { ...out, ok: true }
 }
 
-export async function preflight({ phase, change, root, env = process.env, home, schema, git = gitIn(root) }) {
+export async function preflight({ phase, change, root, env = process.env, home, schema, git = gitIn(root), recordMode = recordReviewMode }) {
   const out = { ok: false, phase, change, main: null, root, branch: null, protected: null, base: null, state: null, progress: null, sdd: null, ledger: null }
   if (!PHASES.includes(phase)) return { ...out, refusal: `phase "${phase}" is not one of ${PHASES.join(', ')}.` }
   if (!NAME.test(change ?? '')) return { ...out, refusal: `change name "${change}" is not kebab-case; pass the resolved change name, never a placeholder.` }
@@ -274,5 +282,5 @@ export async function preflight({ phase, change, root, env = process.env, home, 
   const gate = checkSuperpowers(out.main, home ? { home } : {})
   if (!gate.ok) return { ...out, refusal: `${gate.reason}; install it with \`${gate.install}\` and run again, and create or modify nothing until then.` }
 
-  return phase === 'propose' ? proposePhase(out, { change, root, git }) : changePhase(out, { phase, change, root, env, schema, git })
+  return phase === 'propose' ? proposePhase(out, { change, root, git }) : changePhase(out, { phase, change, root, env, schema, git, recordMode })
 }

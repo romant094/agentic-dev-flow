@@ -20,6 +20,7 @@
     "generatedAt": { "$ref": "#/$defs/time" },
     "runtime": { "enum": ["claude-code", "codex"] },
     "cycle": { "enum": ["full", "quick"] },
+    "reviewMode": { "enum": ["per-task", "final-only"] },
     "generator": {
       "type": ["object", "null"],
       "additionalProperties": false,
