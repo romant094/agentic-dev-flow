@@ -171,7 +171,7 @@ missing and changes nothing that exists.
    - `per-task`: a review of each task and of each group merge, then the final review, which
      finds a defect while its context is fresh;
    - `final-only`: no task review and no merge review, one final review of the whole change and
-     one fix loop, which costs fewer dispatches and surfaces its findings later.
+     one fix loop, which costs fewer agent runs and surfaces its findings later.
 
    Record the answer:
 
