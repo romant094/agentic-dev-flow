@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "adf",
-      "version": "0.22.0",
+      "version": "0.23.0",
       "description": "Agentic Dev Flow core: the spec-driven change cycle and the contract its plugins extend",
       "source": {
         "source": "local",

@@ -6,7 +6,7 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A version is the package version in `.claude-plugin/marketplace.json`, and its tag is `v<version>`.
 It lists the changes to the flow and its plugins. A change to the documentation alone is not listed and is not a release.
 
-## [Unreleased]
+## [0.23.0] — 2026-12-08
 
 ### Added
 
@@ -64,6 +64,15 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 - A later fix that shares only a file of `sharedFiles` with a change no longer counts in its `fixesAfter`; the diff size still counts the file. The sidecar lists those fixes in `sharedOnly` and each counted fix's files in `fixLinks`, and it does not compare the two fix metrics with a window under other shared files.
 - `adf-jira` 0.7.0: a rerun of a plan creates no second issue and posts no second link. `track` writes the key of a created issue into its entries even when a later step of the row failed.
 - `adf-jira` 0.7.0: `/adf-jira:setup` works on an instance with issue linking disabled.
+
+### Upgrade from 0.22.0
+
+Run `/adf:update`. The new settings keys are optional: with none of them set, a project works as before.
+
+- `/adf:init` asks for the review mode (`reviewMode`) and the level models (`levelModels`). Or record them with `settings.mjs set`. `sharedFiles` is set the same way when a locale or other shared file inflates `fixesAfter`.
+- A change in flight keeps the `per-task` review mode. A reply composed under the earlier prompt may be refused once for the new required fields; the retry passes.
+- A change with no base is refused at propose.
+- `adf-jira` 0.7.0: run `/adf-jira:setup` again, so that the profile records the link types, the create-screen fields and the priorities. Write the debt epic, the priority rule and the assignee rule in `conventions.md`.
 
 ## [0.22.0] — 2026-11-20
 

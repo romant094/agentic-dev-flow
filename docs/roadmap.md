@@ -75,6 +75,8 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 | 32 | Retro signals | A refused prose reply keeps only the error (#72); `lateCaught` and `prematureDone` miss the apply rounds of a verify `FAIL` (#71); `fixesAfter` counts fixes that share only a locale file (#74) (`docs/iterations/32-retro-signals.md`) | none |
 | 33 | Review mode | `/adf:init` records the review mode in `adf/settings.json`: a review after each round, as today, or one review of the whole change at the end; apply reads it by script. Closes #31: option 1, no merge review for a clean one-task group, lands in `per-task` (`docs/iterations/33-review-mode.md`) | none |
 
+Iterations 26 and 28 to 33 went out as v0.23.0 on 2026-12-08 (the developer's decision of
+2026-12-07: release once the bug fixes and the review mode pass).
 Iterations 21 to 25 went out as v0.22.0 on 2026-11-20, before the live check (the developer's
 decision, 2026-11-20, in place of one release for 21 to 27 after it). Iteration 26 goes out in the
 next release. The live check (27) is done by use on v0.22.0. An urgent defect may get a patch

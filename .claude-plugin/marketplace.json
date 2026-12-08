@@ -5,7 +5,7 @@
     "name": "Anton Romankov"
   },
   "metadata": {
-    "version": "0.22.0"
+    "version": "0.23.0"
   },
   "allowCrossMarketplaceDependenciesOn": [
     "claude-plugins-official"
@@ -14,7 +14,7 @@
     {
       "name": "adf",
       "description": "Agentic Dev Flow core: the spec-driven change cycle and the contract its plugins extend",
-      "version": "0.22.0",
+      "version": "0.23.0",
       "source": "./plugins/adf"
     },
     {
