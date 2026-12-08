@@ -33,7 +33,7 @@ The command refuses, and changes nothing, in these cases:
 - Every task is complete. The message sends you to `/adf:verify`.
 - Every task is complete and `verify.md` says `Verdict: FAIL`. Open an apply round with `plan.mjs reopen`.
 
-The preflight refuses a plan that names a path or a symbol that is in the worktree but not at the fork point of the change's base, and that the change did not make. For an untracked file or a local edit, the plan needs no edit: commit the file to the base or remove it from the worktree.
+The preflight refuses a plan that names a path or a symbol that is in the worktree but not at the fork point of the change's base, and that the change did not make. For an untracked file or a local edit, the plan needs no edit: commit the file on the change branch, merge the base into the change branch, or remove the file from the worktree.
 
 ## What it asks
 
@@ -54,7 +54,7 @@ It stops and reports in these cases:
 
 1. Provision the worktree with the hooks of the project's plugins.
 2. Show the progress: the tasks complete, the tasks remaining, and the test-first tasks.
-3. Dispatch an implementer and reviewers for each task, into the worktree of its task group. The main session never implements a task. Each implementer and fixer prompt quotes the commands of the key `checks` in `adf/settings.json`, so the agent runs the project's own commands. The review of a task answers each acceptance item of the plan with the test that exercises it, and a script checks each test it names. An item with no test is a finding: one for the fix loop in a test-first task, a deferred minor one in another. A fix states, for each open finding of a review (an `F<n>`), its defect class and every place of that class, and fixes each place in the task's files. A place outside them comes back as a concern. The re-review checks every place and repeats the search; a place the fix missed keeps the finding open, and the next fix sees it.
+3. Dispatch an implementer for each task, into the worktree of its task group, and in review mode `per-task` its reviewers. The main session never implements a task. Each implementer and fixer prompt quotes the commands of the key `checks` in `adf/settings.json`, so the agent runs the project's own commands. The review of a task answers each acceptance item of the plan with the test that exercises it, and a script checks each test it names. An item with no test is a finding: one for the fix loop in a test-first task, a deferred minor one in another. A fix states, for each open finding of a review (an `F<n>`), its defect class and every place of that class, and fixes each place in the task's files. A place outside them comes back as a concern. The re-review checks every place and repeats the search; a place the fix missed keeps the finding open, and the next fix sees it.
 4. Tick each task when its review loop is clean. In review mode `final-only`, a task is ticked on its implementer's result, done with a passing test run. A task with no code whose check only you can run, such as a bench pass, is ticked on the file that records your result.
 5. Merge each group when every task of it is complete. A scoped review checks the merge, unless the group committed nothing, or it has one task whose review loop is clean and no merge conflict needed a resolver. A merge review that ran must leave its loop clean, even when the merge needed none. In review mode `final-only`, no merge review runs.
 6. Run the final review, the reuse sweep and the whole suite. In review mode `final-only`, the final review gets every task with its files and acceptance items, the concerns of the implementers and the test-first proofs. It answers each acceptance item with a test. Apply is complete only once the final review's loop is clean.
@@ -69,7 +69,7 @@ The key `reviewMode` in `adf/settings.json` sets how apply reviews the code: `pe
 
 In `final-only`, apply dispatches the implementer of each task and no task review. It ticks a task on the implementer's result. The scripts refuse a task review or a merge review.
 
-In `final-only`, when `testFirstShares` in `adf/settings.json` is a list, the tick of a test-first task runs the test-first proof: the new test must fail without the code of the task. A failed proof does not stop the tick. The final review gets the result.
+In `final-only`, when `testFirstShares` in `adf/settings.json` is a list, the tick of a test-first task runs the test-first proof: the new test must fail without the code of the task. A false proof does not stop the tick. The final review gets the result.
 
 In `final-only`, the final review gets every task of the plan, or of the apply round, with its files and acceptance items, the concerns of the implementers and the test-first proofs. It answers each acceptance item with the test that exercises it. An item with no test is a finding of its task. A proof that shows a new test passes without the code of its task is a `critical` finding. The reviewer runs the proof of each test-first task that the flow did not prove: when `testFirstShares` is null, or when the proof of the flow stopped with an error. The fix loop of the final review runs as in `per-task`.
 

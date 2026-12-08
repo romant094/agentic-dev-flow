@@ -212,7 +212,7 @@ test('apply refuses without a plan, with every task done, on a plan finding and 
   writeFileSync(join(untracked.change, 'local.md'), 'l\n')
   const notAtBase = await check('apply', untracked.change)
   assert.deepEqual(notAtBase.planFindings.map((f) => f.kind), ['not-at-base'])
-  assert.equal(notAtBase.refusal, 'The plan names 1 thing(s) the tree does not hold or the base lacks (1 not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it to the base or remove it from the worktree. Then run apply again.')
+  assert.equal(notAtBase.refusal, 'The plan names 1 thing(s) the tree does not hold or the base lacks (1 not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it on the change branch, merge the base into the change branch, or remove it from the worktree. Then run apply again.')
 
   const { change } = host()
   mkdirSync(join(change, '.superpowers', 'sdd', 'plan'), { recursive: true })

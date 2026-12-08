@@ -152,7 +152,7 @@ async function changePhase(out, { phase, change, root, env, schema, git, recordM
     // no plan error: its remedy is in the tree.
     const notAtBase = result.findings.filter((f) => f.kind === 'not-at-base').length
     if (code === 1 && notAtBase) {
-      return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold or the base lacks (${notAtBase} not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it to the base or remove it from the worktree. Then run apply again.`)
+      return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold or the base lacks (${notAtBase} not-at-base); correct plan.md from planFindings. A not-at-base thing that the change did not make, such as an untracked file or a local edit, is no plan error: commit it on the change branch, merge the base into the change branch, or remove it from the worktree. Then run apply again.`)
     }
     if (code === 1) return stop(`The plan names ${result.findings.length} thing(s) the tree does not hold; correct plan.md from planFindings, then run apply again.`)
     if (code !== 0) return stop(`The plan symbol check could not run (${result.error}); fix that, then run apply again.`)

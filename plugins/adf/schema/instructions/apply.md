@@ -14,8 +14,9 @@ its worktree, a branch that is unnamed or protected, a change whose plan is miss
 tasks are all ticked, a plan naming what the tree does not hold, and a foreign SDD workspace;
 it then records the session. Print a refusal verbatim and stop: a blocked change is continued
 by `/adf:propose <change>`, never by apply, and a plan finding is corrected in the plan before
-anything is dispatched; a `not-at-base` thing the change did not make, such as an untracked file
-or a local edit, is committed to the base or removed instead. Apply never makes the change's branch or worktree.
+anything is dispatched; for a `not-at-base` thing the change did not make, such as an untracked
+file or a local edit, commit it on the change branch, merge the base into the change branch, or
+remove it instead. Apply never makes the change's branch or worktree.
 
 Do NOT invoke `superpowers:using-git-worktrees`, and ignore the line of
 `subagent-driven-development` that sends you to it. The change already has its worktree; the
@@ -384,8 +385,8 @@ The scripts refuse `T<n> review`, `T<n> re-review`, `T<n> fix`, `merge-review <G
 An `impl` result routes on `result.next`: `tick` in place of `review`; `read-concerns`,
 `provide-context` and `blocked` as the dispatch part says.
 
-**The tick in final-only.** Tick a task once its `impl` result says `tick`, after the round's
-guard compare:
+**The tick in final-only.** Tick a task once its `impl` result says `tick` or `read-concerns`,
+after the round's guard compare:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/tasks.mjs" tick --plan-task <N> --change <change> --root <root> --commit

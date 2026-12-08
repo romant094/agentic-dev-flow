@@ -53,7 +53,7 @@ The rules of the record:
 
 The key `cycle` names the cycle of the change: `full` or `quick`. A record without `cycle` is a full change. For a quick change, `timing.tasks` counts the numbered steps of `quick.md`. The groups `verify` and `impl` are `null`, and their coverage entries read `quick task: no verify` and `quick task: no impl`. The phases of a quick change are `gather`, `estimate`, `code`, `tests`, `review` and `end`.
 
-The key `reviewMode` names the review mode the change's first apply recorded: `per-task` or `final-only`. A record without it reads as `per-task`. For a `final-only` change, `efficiency.roundsPerTask` is `null`.
+The key `reviewMode` names the review mode the change's first apply recorded: `per-task` or `final-only`. The record of a full change without it reads as `per-task`. A quick change has no review mode: the input of the retrospective gives it null. For a `final-only` change, `efficiency.roundsPerTask` is `null`.
 
 The record has these groups:
 

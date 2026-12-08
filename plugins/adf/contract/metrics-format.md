@@ -31,7 +31,7 @@ finds none for the changes archived while it was off.
 | `range` | `{ base, head }`: the commits the git figures come from |
 | `generatedAt` | when the record was built (ISO 8601, UTC) |
 | `cycle` | `full` or `quick` (optional: a record without it is a `full` change). A `quick` record counts the numbered steps of `quick.md`'s `## Plan` as `timing.tasks`; its `verify` and `impl` groups are `null` with the coverage reason `quick task: no verify` and `quick task: no impl`; the phases in `timing.activeMinutes.byPhase` are `gather`, `estimate`, `code`, `tests`, `review` and `end` |
-| `reviewMode` | `per-task` or `final-only` (optional: a record without it is a change from before the key, or a quick change, and reads as `per-task`): the mode the change's first apply recorded |
+| `reviewMode` | `per-task` or `final-only` (optional: a full change's record without it, from before the key, reads as `per-task`; a quick change has none, and the retrospective's input gives it null): the mode the change's first apply recorded |
 | `runtime` | the runtime that ran the change, `claude-code` or `codex` (optional: a record without it was made by `claude-code`). Transcripts are read for `claude-code` only: in `codex` every transcript group is `null` and its coverage entry is `{ "none": "transcripts: transcripts of runtime codex are not read" }` |
 | `generator` | `{ plugin: "adf", version, plugins: { <name>: <version> } }`: the core's version and every enabled plugin's, from their manifests |
 | `sources` | see below |
