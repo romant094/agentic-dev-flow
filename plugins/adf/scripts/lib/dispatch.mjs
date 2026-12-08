@@ -584,8 +584,10 @@ export const CLASS_FINDING = /^F[1-9][0-9]*$/
 // Which skeletons, in order, make up the rules of a dispatch. A task review answers the task's
 // acceptance items (`acceptance`). `proof`: the flow ran the test-first proof before the review,
 // so the review reads its result instead of running it. `classes`: the fix's Open findings field
-// holds an F<n>, so the fix states its defect class.
-export function ruleSkeletons({ role, check, round, subject }, { testFirst = false, dispositions = false, proof = false, classes = false } = {}) {
+// holds an F<n>, so the fix states its defect class. `finalOnly`: a final review in review mode
+// final-only, which reads every task; `unproved`: a test-first task of it has no kept proof, so
+// the reviewer runs that proof.
+export function ruleSkeletons({ role, check, round, subject }, { testFirst = false, dispositions = false, proof = false, classes = false, finalOnly = false, unproved = false } = {}) {
   if (role === 'verify') return ['verify', `verify-${check}`]
   // The review stage's replies are the JSON its skeletons name, so `reply` is not among them.
   if (role === 'ai-review') return round >= 2 ? ['ai-review', 'ai-review-round'] : ['ai-review']
@@ -600,6 +602,7 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
   else if (role === 'fix' && classes) parts.push('defect-class')
   if (['review', 're-review', 'final-review', 'merge-review'].includes(role)) parts.push('reviewer')
   if (role === 'merge-review') parts.push('merge-review')
+  if (role === 'final-review' && finalOnly) parts.push('final-only', ...(unproved ? ['final-test-first'] : []))
   if (role === 're-review') parts.push('re-review')
   if (role === 'review') parts.push('acceptance')
   if (role === 'review' && testFirst) parts.push(proof ? 'test-first-proof' : 'test-first')
@@ -610,7 +613,7 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
 }
 
 // skeletons: { name: text }; fields: [[label, value]] in display order (empty values dropped).
-export function renderPrompt({ plan, change, skeletons, fields, question, tokens, testFirst, dispositions, proof, classes, questionOptional = false }) {
+export function renderPrompt({ plan, change, skeletons, fields, question, tokens, testFirst, dispositions, proof, classes, finalOnly = false, unproved = false, questionOptional = false }) {
   if (question === undefined && QUESTION_REQUIRED.includes(plan.role) && !questionOptional) {
     refuse(`${plan.role} needs --question-file: the question is the part the orchestrator writes`)
   }
@@ -626,7 +629,7 @@ export function renderPrompt({ plan, change, skeletons, fields, question, tokens
     schema: Object.hasOwn(SCHEMA_ROLES, plan.role) ? join('${CLAUDE_PLUGIN_ROOT}', 'schema', SCHEMA_ROLES[plan.role].schema) : '',
     base: tokens['<base>'] ?? ''
   }
-  const rules = ruleSkeletons(plan, { testFirst, dispositions, proof, classes }).map((n) => fill(skeletons[n], values, tokens))
+  const rules = ruleSkeletons(plan, { testFirst, dispositions, proof, classes, finalOnly, unproved }).map((n) => fill(skeletons[n], values, tokens))
   const fieldText = fields
     .filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
     .map(([label, v]) => (Array.isArray(v) ? `${label}:\n${v.map((x) => `  - ${x}`).join('\n')}` : `${label}: ${v}`))

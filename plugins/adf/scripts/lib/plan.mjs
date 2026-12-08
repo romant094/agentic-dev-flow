@@ -923,6 +923,15 @@ export function frozenGroups(planText, { state, ticked, frozen = [] }) {
   return s.groups.filter((g) => g.done && (s.single || g.state === 'merged')).map((g) => g.letter)
 }
 
+// The tasks a final review reads, ascending: every plan task in round 0 (`round` null), else the
+// plan tasks whose `> Implements` item is one of the apply round's tasks.md items
+// (lib/ledger.mjs applyRound).
+export function roundTasks(planText, round) {
+  const tasks = parsePlanTasks(planText)
+  const picked = round ? tasks.filter((t) => round.tasks.includes(t.implements)) : tasks
+  return picked.map((t) => t.number).sort((a, b) => a - b)
+}
+
 // tasks.md and plan.md with one fix task of apply round `round` appended. The item goes under the
 // round's own tasks.md group (`## <n>. Apply round <round>`, new on the round's first task; `item`
 // names its number after that), the task after the plan's last with its back-reference, and, when

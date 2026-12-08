@@ -403,6 +403,14 @@ it.
 says. Once it committed, run `group-merge` again, as in `per-task`. No `re-review <G>` follows:
 the scripts refuse it.
 
+**The final review in final-only.** When every group is merged and every task ticked, dispatch
+`final-review` with the two commands of the finish part. Its prompt adds every task of the plan,
+or of the apply round, with its Files and acceptance items, the implementers' concerns and the
+test-first proofs. Its skeletons `final-only` and `final-test-first` carry what the reviewer does.
+The acceptance findings of its reply and the proof findings enter its loop. Its fix loop is
+`dispatch.mjs round` with neither flag: `fix r<k>`, then `re-review r<k>`, and each fix states the
+defect class of each finding. After five rounds, `round` says `escalate-to-developer`.
+
 <!-- part: groups | when a group's tasks are complete: work added during apply, a delta edited after propose, a bench pass, merging and pushing a group, wave 2 and a blocked group -->
 **Work added during apply is recorded against the plan.**
 
