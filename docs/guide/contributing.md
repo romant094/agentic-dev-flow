@@ -52,7 +52,7 @@ npm test
 
 `npm test` runs these steps in order:
 
-1. The unit and end-to-end specs, with `node --test`: `plugins/*/scripts/__tests__/*.spec.mjs` and `scripts/parity/__tests__/*.spec.mjs`. `test/env.mjs` removes the variables that select a runtime, so the specs run the same in both.
+1. The unit and end-to-end specs, with `node --test`: `plugins/*/scripts/__tests__/*.spec.mjs`, `scripts/parity/__tests__/*.spec.mjs` and `test/__tests__/*.spec.mjs`. `test/env.mjs` removes the variables that select a runtime, so the specs run the same in both.
 2. `scripts/check-lessons.mjs` checks the rule tables under `docs/`. Each cited file must exist and hold the cited phrase.
 3. `scripts/check-release.mjs` checks the package version in `.claude-plugin/marketplace.json`. Each plugin's version must equal the one in its `plugin.json`. A release tag on `HEAD` must equal the package version. `CHANGELOG.md` must have a section for the package version. Every pinned tag in `README.md` and in the guide must equal `v<package version>`. The generated Codex manifests must match `scripts/manifests.mjs --check`.
 4. `scripts/check-guide.mjs` checks this guide. Every command, plugin, extension point and registry key must appear in backticks on some page. Every file under `skills/`, `commands/`, `contract/` and `hooks/` must match a `sources:` entry of some page. Every `sources:` entry must match a file. Every link must resolve.
