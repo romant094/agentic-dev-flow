@@ -317,3 +317,132 @@ The developer is away; these are the controller's calls, made after iterations 2
   the projects directory, but the dash-encoded project key under it (which holds the user name) can still
   reach `prose.none` of a thrown transcript read. Add the encoded key (`encodeKeys` in
   `lib/transcripts.mjs`) as one more scrub pair, with a test. It is its own small step, first.
+
+## Result
+
+Built on the branch `feat/33-review-mode`. Nothing is released.
+
+### What each step became
+
+- **The scrub key.** The copy of `attempts.jsonl` that archive commits replaces each checkout's
+  transcript key, its path with every separator as a dash, with `<key>`. The metrics reasons get
+  the same scrub. Commit `fa63f41`.
+- **The setting and its record.** `reviewMode` in `adf/settings.json` takes `per-task` or
+  `final-only`; null reads as `per-task`. The first apply preflight of a change writes a scripted
+  `review-mode` ledger record: from the settings, by default, or `in-flight` for a change whose
+  apply started before the record. Every later script reads the record. `preflight.mjs` and
+  `apply-status.mjs` report the mode. Commit `89457b6`.
+- **The refusals and the part.** In `final-only`, `dispatch.mjs` refuses each task review, task
+  fix, merge review and group fix loop by name, before anything is recorded, and so does the tree
+  guard's snapshot. A done `impl` says `next: tick`. `apply.md` has a sixth part, `final-only`,
+  listed only in that mode. Commit `2a5f13d`.
+- **The tick and the proof.** In `final-only`, `tasks.mjs tick --plan-task` ticks a task on its
+  last accepted `impl` result. With `testFirstShares` a list, the tick of a test-first task runs
+  the proof and returns it; a false proof does not refuse the tick. Commit `2c501e6`.
+- **The merge review, #31 option 1.** `group-merge` returns `mergeReview`, `required` or `skip`,
+  with its reason. A merge needs no review in `final-only`, for an empty group, and for a group of
+  one task whose task loop is clean and with no resolver. `group-finish` refuses a required merge
+  review whose loop is not clean. Commit `7168540`.
+- **The final review.** In `final-only`, its prompt carries every task of the plan, or of the
+  apply round, with its Files and acceptance items, the implementers' concerns and the test-first
+  proofs. Its reply answers each acceptance item; a null test is a finding of its task. A proof
+  whose new test passes without the code adds a `critical` finding. Commit `2ece43c`.
+- **Apply complete.** `apply-status.mjs` reports the final review's loop as `final`, and apply is
+  complete only once it is clean, in both modes. The report names the review mode. Commit
+  `6ee31bb`.
+- **Init.** `/adf:init` asks for the review mode in step 9 and records it. Commits `ce621b2`,
+  `c15b869`.
+- **The metrics and the retro.** The metrics record names `reviewMode`. In `final-only`,
+  `lateCaught` is gated by the final loop's last result, `prematureDone` has no value and
+  `efficiency.roundsPerTask` is null. The wave-1 fan-out also counts a group whose merge commit is
+  on the change branch. The retro input names the mode of each change. Commit `6580ec9`.
+- **The final fix wave.** `group-finish` refuses a recorded merge review whose loop is not clean.
+  A kept proof that stopped reaches the final review as not run by the flow. `reply.mjs check`
+  refuses what `final-only` skips. The Paused line names what keeps the final loop from clean. The
+  metrics record drops a mode that is no review mode. A merge whose review rule cannot be read
+  names its merge commit. The not-at-base remedy is corrected, and the review mode wording
+  matches the code. Commits `f7dbe68`, `4f3199a`, and the commit of this record.
+
+### What a project sets after the next release
+
+Run `/adf:init` once to choose the review mode. Without it, apply runs `per-task`, as before. A
+change whose apply started before the release stays `per-task`.
+
+### Checks run
+
+`npm test` runs the unit tests, `check-lessons`, `check-release` and `check-guide`. All pass, with
+the 5 expected skips, after each step and after the final fix wave, with one exception: commit
+`ce621b2` was pushed with one failing test, because a pipe into `tail` hid the suite's exit code
+from the gate. Commit `c15b869` fixed it, with no rewrite of history. Each part of `apply.md` stays
+under 16 384 bytes, and the `dispatch` part gets no new text. The parity replay spec passes. The
+diff against `main` holds no host path and no usage project name.
+
+### Decided during the build
+
+The plan's rulings that changed the design's text:
+
+- Ruling 1: `REVIEW_MODES` and `modeRefusal` live in `lib/dispatch.mjs`, and `lib/review-mode.mjs`
+  re-exports the modes: `lib/dispatch.mjs` cannot import `lib/review-mode.mjs` without a cycle.
+- Ruling 2: the `in-flight` source is any `attempts.jsonl` event of an apply role; the write is the
+  last check of the apply preflight; a recorded mode that is no review mode reads as `per-task`.
+- Ruling 3: `final-only` also refuses `re-review <G>` with no round, and `replyContext` refuses the
+  same names, since `reply.mjs check` reaches it without `dispatch.mjs`.
+- Ruling 4: `applyInstructions` lists and delivers the `final-only` part only when the record names
+  that mode; it reads the ledger and throws on a line that does not parse.
+- Ruling 5: an acceptance answer of the final review names its `task`; the script requires it in
+  `final-only` and refuses it in a task review.
+- Ruling 6: in `final-only` a task is test-first when it has a RED and a GREEN step (`lib/plan.mjs`
+  `testFirst`); a test-first task with no kept proof brings the skeleton `final-test-first`.
+- Ruling 7: the final review's tasks are every plan task in round 0, and the tasks of the round's
+  items in an apply round (`lib/plan.mjs` `roundTasks`).
+- Ruling 8: `group-merge` and `group-finish` map the group number to its row of the Execution
+  Graph; a number with no row is `required`, and `group-finish` refuses it.
+- Ruling 9: the report's head names `**Review mode:**` after `**Schema:**`, and the Paused block
+  names the final review once no task is left.
+- Ruling 10: `lateCaught` and `prematureDone` keep their cited signatures; the retro input gives a
+  quick change's `reviewMode` as null.
+- Ruling 11: the fan-out's `performed` adds each required group whose merge commit is on the change
+  branch, on top of iteration 32's count per run.
+- Ruling 14: the scrub replaces every form of the encoded key of each root. A root of one short
+  segment would also replace that text elsewhere, an accepted cost.
+- Ruling 15: the init step is 9, and the steps after it are renumbered with their
+  cross-references.
+
+Rulings of the controller:
+
+- R1: the parity replay rule `review-mode-record`, class `older-origin`, explains
+  `ledger-invented:review-mode`, and the spec leaves that key out of its "ledgers agree" check.
+  This overrides plan Ruling 19, which expected no parity change.
+- R2: at `group-finish`, a recorded group loop must be clean, whatever the merge review rule says;
+  `required` adds the case where no loop is recorded.
+
+Rulings of the final review:
+
+- A kept proof with an `error`, or with no result of the commit run, is not run by the flow: the
+  final review gets its commit, its test and its error, and the skeleton `final-test-first`.
+- The not-at-base remedy is: commit it on the change branch, merge the base into the change branch,
+  or remove it. A commit to the base does not move the fork point. Carried from iteration 30.
+- `apply-status.mjs` `final` carries `reason`, the `notClean` sentence, in state `rule` or `fix`.
+
+Deferred:
+
+- `lib/review-mode.mjs` has no pure `modeOf(records)` for a caller that holds the records, and its
+  header does not note the `investigate` role in the in-flight check.
+- The parity spec does not assert the class `older-origin` for `ledger-invented:review-mode`.
+- The resolver `fix <G>` computes `next: re-review` in both modes; the part text states its route.
+- `lib/tasks.mjs` and `lib/tdd-proof.mjs` each hold the done statuses, and `lib/tasks.mjs` repeats
+  the RED and GREEN check of `lib/plan.mjs` `testFirst`.
+- `lib/tdd-proof.mjs` exports no `proofTarget(impl)` for `scripts/dispatch.mjs` and for a check of
+  a kept proof by its commit and test.
+- `finishGroup` parses `plan.md` twice; the `clean()` test helper is repeated in two specs.
+- No test covers `finalAcceptance` of an apply round in `lib/reply.mjs`, `withProofFindings` with
+  no proofs, or the re-review refusal "of Task <n>".
+- A comment line in `lib/archive.mjs` and report lines in `skills/init/SKILL.md` are over 100
+  characters.
+
+### #31
+
+Option 4 is the review mode. Option 1, no merge review for a clean one-task group, lands in
+`per-task`. Options 2 and 3, size-based scaling, wait for the retro's waiting item `lite-path`. The
+benchmark case costs 3 review dispatches in `final-only` (the final review and two sweep passes) in
+place of 7.
