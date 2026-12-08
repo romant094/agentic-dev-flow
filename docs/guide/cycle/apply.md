@@ -5,6 +5,7 @@
 - plugins/adf/scripts/guard.mjs
 - plugins/adf/scripts/lib/apply-status.mjs
 - plugins/adf/scripts/lib/dispatch.mjs
+- plugins/adf/scripts/lib/groups.mjs
 - plugins/adf/scripts/lib/guard.mjs
 - plugins/adf/scripts/lib/review-mode.mjs
 - plugins/adf/schema/instructions/apply.md
@@ -55,7 +56,7 @@ It stops and reports in these cases:
 2. Show the progress: the tasks complete, the tasks remaining, and the test-first tasks.
 3. Dispatch an implementer and reviewers for each task, into the worktree of its task group. The main session never implements a task. Each implementer and fixer prompt quotes the commands of the key `checks` in `adf/settings.json`, so the agent runs the project's own commands. The review of a task answers each acceptance item of the plan with the test that exercises it, and a script checks each test it names. An item with no test is a finding: one for the fix loop in a test-first task, a deferred minor one in another. A fix states, for each open finding of a review (an `F<n>`), its defect class and every place of that class, and fixes each place in the task's files. A place outside them comes back as a concern. The re-review checks every place and repeats the search; a place the fix missed keeps the finding open, and the next fix sees it.
 4. Tick each task when its review loop is clean. In review mode `final-only`, a task is ticked on its implementer's result, done with a passing test run. A task with no code whose check only you can run, such as a bench pass, is ticked on the file that records your result.
-5. Merge each group when every task of it is complete. A scoped review checks the merge.
+5. Merge each group when every task of it is complete. A scoped review checks the merge, unless the group committed nothing, or it has one task whose review loop is clean and no merge conflict needed a resolver. In review mode `final-only`, no merge review runs.
 6. Run the final review, the reuse sweep and the whole suite.
 
 A blocked group keeps its worktree and pauses apply. Independent groups continue.

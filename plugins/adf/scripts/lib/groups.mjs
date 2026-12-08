@@ -6,15 +6,19 @@
 // Each worktree made here is provisioned once git made it, and torn down before git removes it
 // (lib/provision.mjs); a refused teardown leaves the worktree. A refused provisioning leaves the
 // worktree made, and the result says so with `ok: false`.
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { attemptsFile, parseEvents, readLog } from './attempts.mjs'
 import { requireBranches } from './branches.mjs'
 import { changeDir, META_FILE, readChangeMeta } from './changes.mjs'
+import { parseGraph } from './dispatch.mjs'
 import { mainCheckout } from './installed.mjs'
+import { notClean, subjectState } from './loop.mjs'
 import { planInputs } from './plan.mjs'
 import { baseRef } from './plan-symbols.mjs'
 import { prepareWorktree } from './prepare.mjs'
 import { provisionWorktree, teardownWorktree } from './provision.mjs'
+import { reviewModeOf } from './review-mode.mjs'
 import { callRole } from './roles.mjs'
 import { gitIn, WORKTREES_DIR } from './workspace.mjs'
 import { CHANGES_DIR, COMMIT_SCOPE } from './layout.mjs'
@@ -75,10 +79,49 @@ export function addGroup(changeRoot, { change, group }, { core } = {}) {
   return withProvision({ root: path, branch: groupBranch, from: branch }, p, { change, kind: 'group', changeRoot })
 }
 
+// Whether a group's merge needs its own scoped review, #31 option 1: the first rule that applies.
+//   1. review mode `final-only`: skip; the final review reads every merge;
+//   2. `empty`, the group committed nothing: skip; there is nothing to review;
+//   3. no row of the plan's Execution Graph is numbered `group`: required;
+//   4. the group has one task, T<t>, whose review loop is clean, and attempts.jsonl holds no event
+//      named `fix <G>`, the resolver of a merge conflict: skip; the task review read every line
+//      the merge brings;
+//   5. else required: a resolver `fix <G>` is recorded, the group has another number of tasks, or
+//      T<t>'s review loop is not clean.
+// Returns { mergeReview: 'required' | 'skip', reason }. group-merge returns it; group-finish
+// refuses a required merge review whose loop is not clean.
+export function mergeReviewOf(changeRoot, { change, group, empty = false }) {
+  const skip = (reason) => ({ mergeReview: 'skip', reason })
+  const required = (reason) => ({ mergeReview: 'required', reason })
+  if (reviewModeOf(changeRoot, change) === 'final-only') return skip('review mode final-only: the final review reads every merge')
+  if (empty) return skip('the group committed nothing: there is nothing to review')
+  const row = graphRow(changeRoot, change, group)
+  if (!row) return required(`group ${group} is not in the plan's Execution Graph`)
+  const { letter, tasks } = row
+  const resolver = parseEvents(readLog(attemptsFile(changeRoot, change))).some((e) => e.name === `fix ${letter}`)
+  const [t] = tasks
+  const clean = tasks.length === 1 && subjectState(changeRoot, change, `T${t}`).state === 'clean'
+  if (clean && !resolver) return skip(`group ${letter} has one task, T${t}, whose review loop is clean, and no resolver fix ${letter} is recorded`)
+  if (resolver) return required(`a resolver fix ${letter} is recorded`)
+  if (tasks.length !== 1) return required(`group ${letter} has ${tasks.length} tasks`)
+  return required(`T${t}'s review loop is not clean`)
+}
+
+// The row of the plan's Execution Graph numbered `group` (lib/dispatch.mjs parseGraph), or
+// undefined; a change with no plan.md has none.
+function graphRow(changeRoot, change, group) {
+  const file = join(changeDir(changeRoot, change), 'plan.md')
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  return parseGraph(text).find((g) => g.number === Number(group))
+}
+
 // A conflict leaves the merge in progress for the subagent that resolves it. A merge that is
 // made, by this call or by the resolver's commit, reports the merge commit and its first parent:
 // the range of the merge review. Called again once the resolver committed, it merges nothing and
-// reports the same pair, with `already` true.
+// reports the same pair, with `already` true. Every result with `merged` true carries
+// `mergeReview` and its `reason` (mergeReviewOf): `required`, the merge is done only when a
+// scoped merge review leaves the group's loop clean, which group-finish checks; `skip`, the group
+// is finished at once.
 //
 // A group whose tasks committed nothing, such as a developer's bench pass (#48), has a branch that
 // never moved since addGroup made it. It is merged as an empty merge commit, HEAD's tree with the
@@ -89,8 +132,8 @@ export function addGroup(changeRoot, { change, group }, { core } = {}) {
 // it as second parent. A rerun of group-merge heals a one-parent merge an earlier version made:
 // its tip is then behind HEAD, and the merge made is a two-parent one. The result says
 // `empty: true` (the group contributed nothing, see contributedNothing), and the empty range
-// needs no merge review. A branch that moved and is in the change branch without a merge commit
-// (a fast-forward by hand) is still refused.
+// needs no merge review: its `mergeReview` is `skip`. A branch that moved and is in the change
+// branch without a merge commit (a fast-forward by hand) is still refused.
 export function mergeGroup(changeRoot, { change, group }) {
   const { git, branch, groupBranch } = names(changeRoot, change, group)
   if (attempt(git, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD')) {
@@ -100,15 +143,16 @@ export function mergeGroup(changeRoot, { change, group }) {
   if (dirty !== '') throw new Error(`the change worktree has uncommitted changes:\n${dirty}`)
   const tip = attempt(git, 'rev-parse', '--verify', '--quiet', `refs/heads/${groupBranch}`)
   if (!tip) throw new Error(`branch ${groupBranch} does not exist`)
+  const made = (merge) => ({ ...merge, ...mergeReviewOf(changeRoot, { change, group, empty: merge.empty === true }), prepare: prepareMerged(changeRoot) })
   if (attempt(git, 'merge-base', '--is-ancestor', tip, 'HEAD') !== null) {
     const found = mergeOf(git, tip)
-    if (found) return { merged: true, already: true, into: branch, branch: groupBranch, commit: found.mergeCommit, ...found, conflicts: [], ...(found.empty ? { empty: true } : {}), prepare: prepareMerged(changeRoot) }
+    if (found) return made({ merged: true, already: true, into: branch, branch: groupBranch, commit: found.mergeCommit, ...found, conflicts: [], ...(found.empty ? { empty: true } : {}) })
     if (!neverMoved(git, groupBranch)) throw new Error(`${groupBranch} is already in ${branch} without a merge commit; there is no merge to review`)
     const firstParent = git('rev-parse', 'HEAD')
     const second = firstParent === tip ? markEmpty(git, groupBranch, group, change, tip) : tip
     const empty = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-p', second, '-m', `Merge branch '${groupBranch}' into ${branch}`)
     git('merge', '--ff-only', '--quiet', empty)
-    return { merged: true, already: false, empty: true, into: branch, branch: groupBranch, commit: empty, mergeCommit: empty, firstParent, conflicts: [], prepare: prepareMerged(changeRoot) }
+    return made({ merged: true, already: false, empty: true, into: branch, branch: groupBranch, commit: empty, mergeCommit: empty, firstParent, conflicts: [] })
   }
   try {
     git('merge', '--no-ff', '--no-edit', groupBranch)
@@ -119,7 +163,7 @@ export function mergeGroup(changeRoot, { change, group }) {
   }
   const mergeCommit = git('rev-parse', 'HEAD')
   const firstParent = git('rev-parse', 'HEAD^1')
-  return { merged: true, already: false, into: branch, branch: groupBranch, commit: mergeCommit, mergeCommit, firstParent, conflicts: [], ...(contributedNothing(git, firstParent, tip) ? { empty: true } : {}), prepare: prepareMerged(changeRoot) }
+  return made({ merged: true, already: false, into: branch, branch: groupBranch, commit: mergeCommit, mergeCommit, firstParent, conflicts: [], ...(contributedNothing(git, firstParent, tip) ? { empty: true } : {}) })
 }
 
 // The merge brought the group's inputs into the change worktree: the recipe's steps whose inputs
@@ -164,12 +208,17 @@ function neverMoved(git, groupBranch) {
   return rows.length === 1 && rows[0].startsWith('branch: Created from')
 }
 
-// Only a merged group is removed; a blocked group keeps its worktree and branch.
-export function removeGroup(changeRoot, { change, group }, { core } = {}) {
-  const { git, groupBranch, path } = names(changeRoot, change, group)
+// A group branch the change branch does not hold is refused: a blocked group keeps its worktree.
+function requireMerged(git, groupBranch) {
   if (attempt(git, 'merge-base', '--is-ancestor', groupBranch, 'HEAD') === null) {
     throw new Error(`${groupBranch} is not merged into the change branch; a blocked group keeps its worktree`)
   }
+}
+
+// Only a merged group is removed; a blocked group keeps its worktree and branch.
+export function removeGroup(changeRoot, { change, group }, { core } = {}) {
+  const { git, groupBranch, path } = names(changeRoot, change, group)
+  requireMerged(git, groupBranch)
   let teardown = null
   if (isWorktree(git, path)) {
     teardown = teardownWorktree(changeRoot, { worktree: path, kind: 'group', change, branch: groupBranch }, core)
@@ -201,10 +250,23 @@ export function pushChange(changeRoot, change, core, extra = {}) {
   return push
 }
 
-// After the merge review passed: remove the group's worktree and branch, then push the change
-// branch (pushChange).
+// Once the merge needs no review, or its review passed: remove the group's worktree and branch,
+// then push the change branch (pushChange). An unmerged group is refused first. Then the gate:
+// when mergeReviewOf says `required`, the group's loop (its letter) must be clean, and a group
+// with no row in the Execution Graph is refused. `empty` is read from the merge commit of the
+// group branch's tip, as group-merge reads it on a rerun.
 export function finishGroup(changeRoot, { change, group }, core) {
   requireBranches(changeRoot)
+  const { git, groupBranch } = names(changeRoot, change, group)
+  requireMerged(git, groupBranch)
+  const tip = git('rev-parse', '--verify', '--quiet', `refs/heads/${groupBranch}`)
+  const { mergeReview, reason } = mergeReviewOf(changeRoot, { change, group, empty: mergeOf(git, tip)?.empty === true })
+  if (mergeReview === 'required') {
+    const letter = graphRow(changeRoot, change, group)?.letter
+    if (!letter) throw new Error(`group ${group} is not finished: ${reason}`)
+    const state = subjectState(changeRoot, change, letter)
+    if (state.state !== 'clean') throw new Error(`group ${letter} is not finished: its merge review is required (${reason}), and ${notClean(state, change)}`)
+  }
   const removed = removeGroup(changeRoot, { change, group }, { core })
   return { removed, push: pushChange(changeRoot, change, core, { group: Number(group) }) }
 }

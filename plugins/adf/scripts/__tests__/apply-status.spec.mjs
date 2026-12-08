@@ -40,6 +40,10 @@ function tick(change, item) {
   commitTick(change, 'add-x', item)
 }
 
+// A clean review of `subject`: a one-task group whose task loop is clean needs no merge review.
+const clean = (change, name, subject) =>
+  recordReply(change, 'add-x', { name, file: `${name}.json`, result: { subject, findings: [], open: [], toRule: [], deferred: [], unverifiable: [], result: 'clean' } })
+
 test('a merged group, a blocked one and the wave-2 group waiting on it', () => {
   const { change } = host({ 'plan.md': PLAN, 'tasks.md': TASKS })
   appendRecord(change, 'add-x', 'session', { phase: 'apply' }, { env })
@@ -49,6 +53,7 @@ test('a merged group, a blocked one and the wave-2 group waiting on it', () => {
   commitIn(b.root, 'src/t2.ts', 'two\n')
   tick(change, '1.1')
   mergeGroup(change, { change: 'add-x', group: 1 })
+  clean(change, 'T1 review', 'T1')
   finishGroup(change, { change: 'add-x', group: 1 }, core)
   appendRecord(change, 'add-x', 'debt', { what: 'a stub', reason: 'later' }, { env })
   appendRecord(change, 'add-x', 'handoff', { merged: 'A', remaining: '1.2, 2.1', next: 'fix B', blocked: 'B' }, { env })
@@ -82,6 +87,7 @@ test('every group merged and every task ticked renders the Complete block', () =
     const g = addGroup(change, { change: 'add-x', group: n })
     commitIn(g.root, `src/t${n}.ts`, `${n}\n`)
     mergeGroup(change, { change: 'add-x', group: n })
+    clean(change, `T${n} review`, `T${n}`)
     finishGroup(change, { change: 'add-x', group: n }, core)
   }
   for (const item of ['1.1', '1.2', '2.1']) tick(change, item)
@@ -145,6 +151,7 @@ test('a handoff is written from the state, blocks a started group with its reaso
   commitIn(a.root, 'src/t1.ts', 'one\n')
   tick(change, '1.1')
   mergeGroup(change, { change: 'add-x', group: 1 })
+  clean(change, 'T1 review', 'T1')
   finishGroup(change, { change: 'add-x', group: 1 }, core)
   assert.throws(() => handoff('--next', 'x', '--block', 'A', '--reason', 'r'), /is merged/)
   assert.throws(() => handoff('--next', 'x', '--block', 'Z', '--reason', 'r'), /not in the plan/)
@@ -181,6 +188,7 @@ test('an open sweep finding is shown and keeps apply from complete until the dev
     const g = addGroup(change, { change: 'add-x', group: n })
     commitIn(g.root, `src/t${n}.ts`, `${n}\n`)
     mergeGroup(change, { change: 'add-x', group: n })
+    clean(change, `T${n} review`, `T${n}`)
     finishGroup(change, { change: 'add-x', group: n }, core)
   }
   for (const item of ['1.1', '1.2', '2.1']) tick(change, item)
