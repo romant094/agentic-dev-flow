@@ -26,12 +26,17 @@
 //
 // `reviewMode` is the mode the change's first apply preflight recorded (lib/review-mode.mjs
 // reviewModeOf), `per-task` with no record.
+//
+// The final review's loop (lib/loop.mjs subjectState, subject `final`) is reported as `final`:
+// { state, open }, counted from the apply round's start. Apply is complete only when every item
+// is ticked, every group merged and removed, the sweep has no open finding, and `final.state` is
+// `clean`, in both review modes.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeDir } from './changes.mjs'
 import { groupState, pushPath } from './groups.mjs'
 import { appendRecord, applyRound, readRecords, unresolvedDebt } from './ledger.mjs'
-import { sweepState } from './loop.mjs'
+import { subjectState, sweepState } from './loop.mjs'
 import { DEFAULT_CAP, parsePlan, parseTaskItems, schedule, testFirst } from './plan.mjs'
 import { tickMessage } from './tasks.mjs'
 import { reviewModeOf } from './review-mode.mjs'
@@ -123,7 +128,10 @@ export function applyStatus(root, change, { tracks = 'tasks.md', cap = DEFAULT_C
   const debt = unresolvedDebt(records)
   const kept = groups.filter((g) => g.kept).map((g) => g.n)
   const sweep = sweepState(root, change)
-  const complete = remaining.length === 0 && kept.length === 0 && (sched.single || groups.every((g) => g.state === 'merged')) && sweep.open.length === 0 && !sweep.error
+  const finalLoop = subjectState(root, change, 'final')
+  const final = { state: finalLoop.state, open: finalLoop.open }
+  const complete =
+    remaining.length === 0 && kept.length === 0 && (sched.single || groups.every((g) => g.state === 'merged')) && sweep.open.length === 0 && !sweep.error && final.state === 'clean'
   const pushText = read(pushPath(root, change))
   let push = null
   try {
@@ -160,6 +168,7 @@ export function applyStatus(root, change, { tracks = 'tasks.md', cap = DEFAULT_C
     },
     round: round && { round: round.round, base: round.base, checks: round.checks, tasks: round.tasks, group: round.group, frozen: round.frozen },
     reviewMode: reviewModeOf(root, change),
+    final,
     complete
   }
 }
@@ -226,13 +235,22 @@ export function pushLine(push) {
 }
 
 // The apply command's report. The Complete block is filled in whole; the Paused block leaves the
-// issue and the options to the orchestrator, marked `<...>`, and names any blocked group.
+// issue and the options to the orchestrator, marked `<...>`, and names any blocked group, an
+// open sweep finding, and, once no task is left, a final review that is not clean.
 export function renderReport(status, { schemaName, items = [] }) {
   const text = (id) => items.find((i) => i.id === id)?.text ?? ''
   const session = status.completedThisSession.length
     ? status.completedThisSession.map((id) => `- [x] ${id} ${text(id)}`.trimEnd())
     : ['- (none)']
-  const head = (title) => [`## Implementation ${title}`, '', `**Change:** ${status.change}`, `**Schema:** ${schemaName}`, `**Progress:** ${status.progress.done}/${status.progress.total} tasks complete`, '']
+  const head = (title) => [
+    `## Implementation ${title}`,
+    '',
+    `**Change:** ${status.change}`,
+    `**Schema:** ${schemaName}`,
+    `**Review mode:** ${status.reviewMode}`,
+    `**Progress:** ${status.progress.done}/${status.progress.total} tasks complete`,
+    ''
+  ]
   if (status.complete) {
     const s = status.suite
     const suite = s.state === 'not-run' ? `not run: ${s.reason ?? 'no reason recorded'}` : (SUITE_LINE[s.state] ?? `${s.state} (no passing test record)`)
@@ -254,6 +272,14 @@ export function renderReport(status, { schemaName, items = [] }) {
   })
   if (status.sweep?.error) blocked.push(`- the reuse sweep: ${status.sweep.error}`)
   for (const f of status.sweep?.open ?? []) blocked.push(`- sweep finding ${f.id}: ${f.introduced} repeats ${f.existing}; consolidate it, or the developer dismisses it`)
+  const final = status.final
+  if (status.remaining.length === 0 && final && final.state !== 'clean') {
+    blocked.push(
+      final.state === 'unreviewed'
+        ? '- the final review: no accepted final review is recorded'
+        : `- the final review is not clean (${final.state}): open ${final.open.join(', ') || 'none'}; fix them in a round, or rule on each`
+    )
+  }
   return [
     ...head('Paused'),
     '### Completed This Session',

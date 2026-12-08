@@ -409,7 +409,8 @@ or of the apply round, with its Files and acceptance items, the implementers' co
 test-first proofs. Its skeletons `final-only` and `final-test-first` carry what the reviewer does.
 The acceptance findings of its reply and the proof findings enter its loop. Its fix loop is
 `dispatch.mjs round` with neither flag: `fix r<k>`, then `re-review r<k>`, and each fix states the
-defect class of each finding. After five rounds, `round` says `escalate-to-developer`.
+defect class of each finding. After five rounds, `round` says `escalate-to-developer`. As in
+`per-task`, apply is not complete until `apply-status.mjs` reports `final` clean.
 
 <!-- part: groups | when a group's tasks are complete: work added during apply, a delta edited after propose, a bench pass, merging and pushing a group, wave 2 and a blocked group -->
 **Work added during apply is recorded against the plan.**
@@ -524,6 +525,9 @@ branch, and the script reads the range:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" attempt --change <change> --name "final-review" --root <root>
 node "${CLAUDE_PLUGIN_ROOT}/scripts/dispatch.mjs" prompt --change <change> --role final-review --question-file <file> --root <root>
 ```
+
+`apply-status.mjs` reports the final review's loop as `final`, and apply is not complete until it
+is clean, in both review modes.
 
 Once the final review's fixes are in, issue the two sweep dispatches `sweep p1` and `sweep p2` in parallel, their prompts alike but for the
 name and the reply file, once per apply round, before the whole-suite run; a consolidation's re-sweep is a dispatch of its own, below.

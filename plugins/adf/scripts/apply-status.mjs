@@ -12,8 +12,8 @@
 //     lastHandoff, push, suite: { state, commit, reason? },
 //     sweep: { ran, open: [{ id, introduced, existing, why }], cleared: [{ id, by }], missing?,
 //              error? },
-//     round: { round, base, checks, tasks, group, frozen } | null, reviewMode, complete,
-//     report? }
+//     round: { round, base, checks, tasks, group, frozen } | null, reviewMode,
+//     final: { state, open }, complete, report? }
 //
 //   apply-status.mjs handoff --change <name> --next "<dispatch>" [--block <G> --reason "<why>"]
 //                    [--root <change worktree>]
@@ -30,7 +30,9 @@
 // on different HEADs. In an apply round (`plan.mjs reopen`) `round` names it, the sweep's
 // findings are the round's, and the groups it froze count as merged. `reviewMode` is the mode
 // the change's first apply preflight recorded, `per-task` or `final-only`; `per-task` with no
-// record.
+// record. `final` is the final review's loop (lib/loop.mjs subjectState): `state` unreviewed,
+// rule, fix or clean, and the `open` findings, counted from the apply round's start; `complete`
+// stays false until it is clean, in both review modes.
 //
 // Group numbers are graph rows, the first row 1. `state` is merged, running, blocked or
 // pending (done or pending for a single-group graph). `blocked` is read from the last
