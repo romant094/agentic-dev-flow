@@ -10,11 +10,12 @@ export { lastScanRound }
 const passed = (record) => record !== null && [record.build, record.tests].every((s) => s === null || s === undefined || s.status === 0) && record.tests != null
 
 // `step` names a step of the skill: isolate, baseline, scan, plan, apply, converge, residual,
-// decide, rulings, rescan or review. `round` is the round the loop command runs for (null outside
+// decide, staged, rulings, rescan or review. `round` is the round the loop command runs for (null outside
 // the loop); `scanRound` is the round the next `scan` call takes.
 export function status(root, change) {
   const out = (step, round = null, scanRound = lastScanRound(root, change) + 1) => ({ ok: true, step, round, scanRound })
   if (!existsSync(join(depsSdd(root, change), 'isolated.json'))) return out('isolate')
+  if (existsSync(join(depsSdd(root, change), 'staged.json'))) return out('staged')
   if (!passed(readRecord(root, change, 'baseline.json'))) return out('baseline')
   const converged = roundsOf(root, change, 'converge')
   const c = Math.max(0, ...converged)

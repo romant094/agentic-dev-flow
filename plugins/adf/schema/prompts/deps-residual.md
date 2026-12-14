@@ -18,8 +18,9 @@ For each item, in this order:
    release notes. List each change in `breaking`, with the project files it touches in `files`.
    Leave `breaking` empty when the item has no `target`.
 3. List the options. Each option has a `kind`, a `what` and an `effort` (`small` or `large`):
-   - `major`: update to `target`.
-   - `override`: pin a fixed version for a transitive package.
+   - `major`: update to `target`. Only for an item whose `direct` is true.
+   - `override`: pin a fixed version for an item whose `direct` is false. For such an item
+     with a fix in a higher major, this is the option that reaches `target`.
    - `patch`: patch the package in place.
    - `fork`: use a fork that carries the fix.
    - `replace`: replace the package.

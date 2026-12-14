@@ -8,6 +8,7 @@ import { CHANGES_DIR } from '../layout.mjs'
 import { depsOf, readSettings } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
 import { changedPaths, depsSdd, PNP_FILES, readRecord, step, writeRecord } from './exec.mjs'
+import { refuseMain } from './isolate.mjs'
 import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD } from './manager.mjs'
 
 // Halves the list: a passing half stays applied and is good, a failing single entry is bad.
@@ -45,6 +46,32 @@ function setOverride(pkg, path, name, target) {
   node[last] = { ...(node[last] ?? {}), [name]: target }
 }
 
+// Makes the updates of the list on top of the tree: the manager's command for each entry, the
+// override fields, and one install after the overrides. A set runs only for a direct entry
+// (I4). Returns the failed step or null.
+export function updateEntries(root, manager, label, list, run) {
+  const pkgFile = join(root, 'package.json')
+  const commands = COMMANDS[manager]
+  let overrides = false
+  for (const [i, entry] of list.entries()) {
+    if (entry.kind === 'override') {
+      const pkg = JSON.parse(readText(pkgFile))
+      setOverride(pkg, OVERRIDE_FIELD[manager], entry.package, entry.target)
+      writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
+      overrides = true
+      continue
+    }
+    if (entry.kind !== 'refresh' && entry.direct === false) throw new Refusal(`${entry.key} is transitive: a ${entry.kind} would add it as a direct dependency; rule override, replace or fork`)
+    const ran = run(`${label}-update-${i + 1}`, entry.kind === 'refresh' ? commands.refresh(entry.package) : commands.set(entry.package, entry.target))
+    if (ran.status !== 0) return ran
+  }
+  if (overrides) {
+    const ran = run(`${label}-install`, commands.install)
+    if (ran.status !== 0) return ran
+  }
+  return null
+}
+
 export function applyBatch(root, change, round, entries, { runner, label: prefix = `r${round}` } = {}) {
   const settings = readSettings(root)
   const chosen = chooseManager(root, depsOf(settings).packageManager)
@@ -67,24 +94,11 @@ export function applyBatch(root, change, round, entries, { runner, label: prefix
   // as they were before THIS try and reinstalls with the lock file. Returns the failed step or null.
   const attempt = (label, list) => {
     const before = { pkg: readText(pkgFile), lock: readText(lockFile) }
-    let failed = null
+    let failed = updateEntries(root, manager, label, list, run)
     const check = (record) => {
       if (record.status !== 0) failed = record
       return failed === null
     }
-    let overrides = false
-    for (const [i, entry] of list.entries()) {
-      if (entry.kind === 'override') {
-        const pkg = JSON.parse(readText(pkgFile))
-        setOverride(pkg, OVERRIDE_FIELD[manager], entry.package, entry.target)
-        writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
-        overrides = true
-      } else {
-        const command = entry.kind === 'refresh' ? commands.refresh(entry.package) : commands.set(entry.package, entry.target)
-        if (!check(run(`${label}-update-${i + 1}`, command))) break
-      }
-    }
-    if (failed === null && overrides) check(run(`${label}-install`, commands.install))
     if (failed === null && build !== null) check(run(`${label}-build`, build))
     if (failed === null) check(run(`${label}-tests`, suite))
     if (failed === null) return null
@@ -120,6 +134,7 @@ export function commitMessage(good, ids) {
 }
 
 export function apply(root, change, round, { runner } = {}) {
+  refuseMain(root)
   if (!existsSync(join(depsSdd(root, change), 'isolated.json'))) throw new Refusal('the worktree is not isolated: run deps.mjs isolate first')
   const plan = readRecord(root, change, `plan-r${round}.json`)
   if (plan === null) throw new Refusal(`no plan record plan-r${round}.json: run deps.mjs plan --round ${round} first`)

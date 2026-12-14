@@ -30,7 +30,14 @@
 //   deps.mjs decide --change <c> --file <json> --root <worktree>
 //       records the developer's rulings, { rulings: [{ key, kind, note }] }, in deps/decisions.json
 //   deps.mjs apply --rulings --change <c> --root <worktree>
-//       carries the rulings out in one batch, the build and the suite; writes deps/apply-rulings.json
+//       carries the rulings out in one batch, the build and the suite; writes deps/apply-rulings.json.
+//       With a staged update: the build and the suite on the working tree, and one commit of the
+//       update and the session's edits
+//   deps.mjs stage --change <c> --root <worktree>
+//       the update of the major and override rulings with no build and no suite, so the session
+//       can edit the code first; writes staged.json: { ok, keys, steps, next }
+//   deps.mjs unstage --change <c> --root <worktree>
+//       restores package.json and the lock file from staged.json and installs: { ok, keys, install }
 //   deps.mjs converge --change <c> --round <n> --root <worktree>
 //       compares scan-r<n> with scan-r<n+1>: { ok, next: round|residual|done, open, closed, introduced }
 //   deps.mjs review-context --change <c> --root <worktree>
@@ -59,7 +66,7 @@ import { commitRecords } from './lib/deps/exec.mjs'
 import { isolate } from './lib/deps/isolate.mjs'
 import { plan } from './lib/deps/plan.mjs'
 import { report } from './lib/deps/report.mjs'
-import { applyRulings, decide, residualCheck, residualInput } from './lib/deps/residual.mjs'
+import { applyRulings, decide, residualCheck, residualInput, stage, unstage } from './lib/deps/residual.mjs'
 import { scan } from './lib/deps/scan.mjs'
 import { status } from './lib/deps/status.mjs'
 import { isMain } from './lib/main.mjs'
@@ -75,6 +82,8 @@ export const USAGE = `usage:
   deps.mjs plan --change <name> --round <n> --root <worktree>
   deps.mjs apply --change <name> --round <n> --root <worktree>
   deps.mjs apply --rulings --change <name> --root <worktree>
+  deps.mjs stage --change <name> --root <worktree>
+  deps.mjs unstage --change <name> --root <worktree>
   deps.mjs residual-input --change <name> --root <worktree>
   deps.mjs residual-check --change <name> --file <reply json> --root <worktree>
   deps.mjs decide --change <name> --file <json> --root <worktree>
@@ -96,7 +105,7 @@ const OPTIONS = {
   rulings: { type: 'boolean' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'], 'review-context': ['change'], report: ['change'], commit: ['change'], status: ['change'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], stage: ['change'], unstage: ['change'], converge: ['change', 'round'], 'review-context': ['change'], report: ['change'], commit: ['change'], status: ['change'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
@@ -164,6 +173,16 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, runtim
       if (!values.change) usage('report needs --change <name>')
       try {
         return report(root, values.change, { env, ...(today ? { today } : {}) })
+      } catch (error) {
+        if (error instanceof Refusal) return { ok: false, refusal: error.message }
+        throw error
+      }
+    }
+    case 'stage':
+    case 'unstage': {
+      if (!values.change) usage(`${command} needs --change <name>`)
+      try {
+        return (command === 'stage' ? stage : unstage)(root, values.change, { runner })
       } catch (error) {
         if (error instanceof Refusal) return { ok: false, refusal: error.message }
         throw error

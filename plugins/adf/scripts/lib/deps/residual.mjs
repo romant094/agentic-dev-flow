@@ -2,18 +2,19 @@
 // judges them (`deps-residual`), the developer rules on each, and `applyRulings` carries the
 // rulings out through the same batch runner as the loop.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { commitPaths } from '../commit.mjs'
 import { dispatchFields, DEPS_ROLES, withPreamble } from '../dispatch.mjs'
 import { parseReply, readSchema, validateJson } from '../json-schema.mjs'
-import { CHANGES_DIR } from '../layout.mjs'
+import { CHANGES_DIR, ROOT } from '../layout.mjs'
 import { renderSkeleton } from '../scope.mjs'
 import { depsOf, getSetting, readSettings } from '../settings.mjs'
-import { applyBatch } from './apply.mjs'
+import { applyBatch, updateEntries } from './apply.mjs'
 import { Refusal } from './baseline.mjs'
 import { changedPaths, depsSdd, PNP_FILES, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
-import { chooseManager, LOCKFILES } from './manager.mjs'
+import { refuseMain } from './isolate.mjs'
+import { chooseManager, COMMANDS, LOCKFILES } from './manager.mjs'
 import { lastPlanRound, lastScanRound, rulingSites } from './sites.mjs'
 
 const SCHEMA_DIR = join(import.meta.dirname, '..', '..', '..', 'schema')
@@ -72,6 +73,15 @@ export function residualInput(root, change, { runtime = 'claude-code' } = {}) {
   return { ok: true, file, name: RESIDUAL_NAME, ...agent.fields, worktree: root, replyFile, items: items.length, next: `dispatch ${RESIDUAL_NAME} read-only with ${file}; then deps.mjs residual-check --change ${change} --file ${replyFile}` }
 }
 
+// Why a kind cannot be carried out for an item, or null. A major update of a transitive package
+// would add it as a direct dependency, and npm refuses an override of a direct one (EOVERRIDE).
+function kindRefusal(item, kind) {
+  if (kind === 'major' && item.direct === false) return `${item.key} is transitive: a major update would add it as a direct dependency; offer override with the major target, or replace or fork of its parent`
+  if (kind === 'override' && item.direct === true) return `${item.key} is a direct dependency: npm refuses an override of it (EOVERRIDE); offer major`
+  if (kind === 'override' && item.why === 'override-ambiguous') return `${item.key}: yarn resolutions pin every installed version of ${item.package}; offer replace, fork, patch or debt`
+  return null
+}
+
 // The rules the schema cannot state, for a reply that passed it.
 function checkReply(reply, items) {
   const errors = []
@@ -85,6 +95,11 @@ function checkReply(reply, items) {
     if (!kinds.includes(r.recommend)) errors.push(`${r.key} recommends ${r.recommend}, which is not one of its options (${kinds.join(', ')})`)
     if (r.options.some((o) => o.kind === 'major' && o.effort === 'large') && r.recommend === 'major') errors.push(`${r.key} recommends a large major update; it is a rebuild, so recommend another option`)
     if (kinds.includes('not_affected') && r.justification === undefined) errors.push(`${r.key} has a not_affected option and no justification`)
+    const item = byKey.get(r.key)
+    for (const kind of new Set(kinds)) {
+      const wrong = item ? kindRefusal(item, kind) : null
+      if (wrong) errors.push(wrong)
+    }
   }
   for (const key of byKey.keys()) if (!seen.has(key)) errors.push(`item ${key} is not judged`)
   return errors
@@ -122,6 +137,7 @@ export function decide(root, change, { file }) {
   }
   if (input === null || !Array.isArray(input.rulings)) return { ok: false, errors: ['the file must hold { "rulings": [...] }'] }
   const items = residualItems(root, change)
+  const byKey = new Map(items.map((i) => [i.key, i]))
   const judged = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i.options.map((o) => o.kind)]))
   const keys = new Set(items.map((i) => i.key))
   const errors = []
@@ -135,31 +151,98 @@ export function decide(root, change, { file }) {
     seen.add(r.key)
     const allowed = judged.get(r.key) ?? KINDS
     if (!allowed.includes(r.kind)) errors.push(`${r.key}: kind ${r.kind} is not one of ${allowed.join(', ')}`)
+    else if (kindRefusal(byKey.get(r.key), r.kind)) errors.push(kindRefusal(byKey.get(r.key), r.kind))
     if (typeof r.note !== 'string') errors.push(`${r.key}: note must be a string`)
   }
   for (const key of keys) if (!seen.has(key)) errors.push(`${key} has no ruling`)
   if (errors.length > 0) return { ok: false, errors }
   const rulings = input.rulings.map(({ key, kind, note }) => ({ key, kind, note }))
+  // New rulings run again: the apply record of the earlier ones goes.
+  rmSync(join(recordsDir(root, change), 'apply-rulings.json'), { force: true })
   writeRecord(root, change, 'decisions.json', { rulings })
   return { ok: true, rulings, next: `deps.mjs apply --rulings --change ${change}` }
 }
 
 const CODE_KINDS = new Set(['patch', 'fork', 'replace'])
+const STAGED = 'staged.json'
 
-export function applyRulings(root, change, { runner } = {}) {
+const stagedFile = (root, change) => join(depsSdd(root, change), STAGED)
+const readStaged = (root, change) => (existsSync(stagedFile(root, change)) ? JSON.parse(readFileSync(stagedFile(root, change), 'utf8')) : null)
+
+// The checks every rulings command shares: a change worktree, isolated, with rulings. Returns
+// the rulings, the residual items by key, the settings and the manager.
+function rulingsContext(root, change) {
+  refuseMain(root)
   if (!existsSync(join(depsSdd(root, change), 'isolated.json'))) throw new Refusal('the worktree is not isolated: run deps.mjs isolate first')
   const decisions = readRecord(root, change, 'decisions.json')
   if (decisions === null) throw new Refusal('no decisions.json: run deps.mjs decide first')
-  const items = new Map(residualItems(root, change).map((i) => [i.key, i]))
   const settings = readSettings(root)
-  const manager = chooseManager(root, depsOf(settings).packageManager).manager
+  const chosen = chooseManager(root, depsOf(settings).packageManager)
+  if (!chosen.manager) throw new Refusal(chosen.refusal ?? chosen.ask.question)
+  return { decisions, items: new Map(residualItems(root, change).map((i) => [i.key, i])), settings, manager: chosen.manager }
+}
+
+// The update entries of the major and override rulings.
+function rulingEntries(decisions, items) {
   const entries = []
   for (const r of decisions.rulings) {
     const item = items.get(r.key)
     if (!item || (r.kind !== 'major' && r.kind !== 'override')) continue
     if (item.target === null) throw new Refusal(`${r.key} has no target version: a ${r.kind} ruling needs one`)
-    entries.push({ key: r.key, keys: item.keys, package: item.package, target: item.target, kind: r.kind })
+    const wrong = kindRefusal(item, r.kind)
+    if (wrong) throw new Refusal(`${wrong}; run deps.mjs decide again`)
+    entries.push({ key: r.key, keys: item.keys, package: item.package, version: item.version, target: item.target, kind: r.kind, direct: item.direct })
   }
+  return entries
+}
+
+// The files the session changed: tracked changes and new files outside the flow's directory.
+function sessionFiles(root) {
+  const out = spawnSync('git', ['status', '--porcelain', '-z', '--untracked-files=all'], { cwd: root, encoding: 'utf8' })
+  if (out.status !== 0) throw new Refusal(`git status failed in ${root}: ${out.stderr.trim()}`)
+  const parts = out.stdout.split('\0')
+  const files = []
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] === '') continue
+    files.push(parts[i].slice(3))
+    // A rename or a copy is followed by its old path.
+    if (/^[RC]/.test(parts[i])) i += 1
+  }
+  return files.filter((f) => f !== '' && !f.startsWith(`${ROOT}/`))
+}
+
+const commitRulings = (root, change, { manager, applied, items, extra = [] }) => {
+  const ids = [...new Set([...applied].flatMap((k) => items.get(k)?.ids ?? []))].sort()
+  const records = ['apply-rulings.json', 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
+  const only = ['package.json', LOCKFILES[manager], ...changedPaths(root, PNP_FILES), ...extra, ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
+  return commitPaths(root, { only, message: `fix(deps): apply the rulings for ${ids.join(', ')}` }).commit
+}
+
+// A staged update and the session's edits: the build and the suite on the working tree, and one
+// commit of all of it. A failure leaves the tree as it is for the session to fix.
+function applyStaged(root, change, staged, { decisions, items, settings, manager, runner }) {
+  const steps = []
+  const build = depsOf(settings).buildCommand ?? null
+  for (const [name, command] of [['staged-build', build], ['staged-tests', settings.wholeSuiteCommand]]) {
+    if (!command) continue
+    const ran = step(root, change, name, command, { runner })
+    steps.push(ran)
+    if (ran.status !== 0) return { ok: false, steps, refusal: `${name} failed: exit ${ran.status}, log ${ran.log}; the staged update and the edits stay in the tree: fix the code and run deps.mjs apply --rulings again, or deps.mjs unstage` }
+  }
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, bad: [], commit: null }
+  writeRecord(root, change, 'apply-rulings.json', record)
+  const applied = new Set([...staged.keys, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
+  const commit = commitRulings(root, change, { manager, applied, items, extra: sessionFiles(root) })
+  rmSync(stagedFile(root, change), { force: true })
+  return { ok: true, ...record, commit }
+}
+
+export function applyRulings(root, change, { runner } = {}) {
+  const context = rulingsContext(root, change)
+  const { decisions, items, settings, manager } = context
+  const staged = readStaged(root, change)
+  if (staged) return applyStaged(root, change, staged, { ...context, runner })
+  const entries = rulingEntries(decisions, items)
   const touches = entries.length > 0 || decisions.rulings.some((r) => CODE_KINDS.has(r.kind))
   if (touches) {
     // The session's code for a patch, fork or replace ruling is already committed: a failure here
@@ -177,12 +260,55 @@ export function applyRulings(root, change, { runner } = {}) {
   const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
   if (applied.size === 0 || broken || !touches) {
     writeRecord(root, change, 'apply-rulings.json', record)
-    return { ok: batch.bad.length === 0 && !broken, ...record, ...(broken ? { refusal: `${broken.name} failed: log ${broken.log}` } : {}) }
+    const failed = batch.bad.length > 0 ? `the rulings failed: ${batch.bad.map((b) => `${b.key} (log ${b.log})`).join(', ')}; rule on these keys again with deps.mjs decide` : null
+    const refusal = broken ? `${broken.name} failed: log ${broken.log}` : failed
+    return { ok: batch.bad.length === 0 && !broken, ...record, ...(refusal ? { refusal } : {}) }
   }
-  const ids = [...new Set([...applied].flatMap((k) => items.get(k)?.ids ?? []))].sort()
   writeRecord(root, change, 'apply-rulings.json', record)
-  const records = ['apply-rulings.json', 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
-  const only = ['package.json', LOCKFILES[manager], ...changedPaths(root, PNP_FILES), ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
-  const made = commitPaths(root, { only, message: `fix(deps): apply the rulings for ${ids.join(', ')}` })
-  return { ok: batch.bad.length === 0, ...record, commit: made.commit }
+  return { ok: batch.bad.length === 0, ...record, commit: commitRulings(root, change, { manager, applied, items }) }
+}
+
+// The update of the major and override rulings, with no build and no suite, so the session can
+// edit the code for it before apply --rulings: writes staged.json { at, keys, snapshot }.
+export function stage(root, change, { runner } = {}) {
+  const { decisions, items, manager } = rulingsContext(root, change)
+  if (readStaged(root, change)) throw new Refusal('an update is staged already: edit the code and run deps.mjs apply --rulings, or deps.mjs unstage')
+  const entries = rulingEntries(decisions, items)
+  if (entries.length === 0) throw new Refusal('no major or override ruling to stage')
+  const snapshot = { pkg: readFileSync(join(root, 'package.json'), 'utf8'), lock: readFileSync(join(root, LOCKFILES[manager]), 'utf8') }
+  const steps = []
+  const run = (name, command) => {
+    const ran = step(root, change, name, command, { runner })
+    steps.push(ran)
+    return ran
+  }
+  const failed = updateEntries(root, manager, 'stage', entries, run)
+  if (failed !== null) {
+    restore(root, manager, snapshot, run, 'stage-restore')
+    return { ok: false, steps, refusal: `${failed.name} failed: exit ${failed.status}, log ${failed.log}; package.json and the lock file are restored` }
+  }
+  const keys = entries.map((e) => e.key)
+  mkdirSync(depsSdd(root, change), { recursive: true })
+  writeFileSync(stagedFile(root, change), `${JSON.stringify({ at: new Date().toISOString(), keys, snapshot }, null, 2)}\n`)
+  return { ok: true, keys, steps, next: `edit the code for the update, commit nothing, then deps.mjs apply --rulings --change ${change}` }
+}
+
+function restore(root, manager, snapshot, run, name) {
+  writeFileSync(join(root, 'package.json'), snapshot.pkg)
+  writeFileSync(join(root, LOCKFILES[manager]), snapshot.lock)
+  const ran = run(name, COMMANDS[manager].ci)
+  if (ran.status !== 0) throw new Refusal(`the clean install of the restored files failed: exit ${ran.status}, log ${ran.log}`)
+  return ran
+}
+
+// Restores package.json and the lock file from staged.json and installs them. The session's code
+// edits stay.
+export function unstage(root, change, { runner } = {}) {
+  refuseMain(root)
+  const staged = readStaged(root, change)
+  if (staged === null) throw new Refusal('nothing is staged: no staged.json')
+  const { manager } = chooseManager(root, depsOf(readSettings(root)).packageManager)
+  const install = restore(root, manager, staged.snapshot, (name, command) => step(root, change, name, command, { runner }), 'unstage-install')
+  rmSync(stagedFile(root, change), { force: true })
+  return { ok: true, keys: staged.keys, install }
 }

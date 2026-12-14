@@ -85,6 +85,7 @@ provision` no more for the change.
    | `scan`, `plan`, `apply`, `converge` | step 6, at that call, for `round` |
    | `residual` | step 7 |
    | `decide` | step 8 |
+   | `staged` | step 9, at the code edits of the staged update, then `apply --rulings` |
    | `rulings` | step 9, at `apply --rulings` |
    | `rescan` | step 9, at the scan, for `scanRound` |
    | `review` | step 10; step 11 when `adf/changes/<name>/review.md` is committed and `review.mjs check --file <it>` gives `verdict` `PASS` |
@@ -203,17 +204,25 @@ provision` no more for the change.
 
    On `ok: false`, correct the file from `errors`, and run `decide` again.
 
-9. **Carry out the rulings.** Write the code of each ruling of kind `patch`, `fork`, `replace`
-   or `major`, and commit it with `commit.mjs`: `apply --rulings` builds and tests HEAD first.
+9. **Carry out the rulings.** For a `patch`, `fork` or `replace` ruling, write its code and
+   commit it with `commit.mjs`: `apply --rulings` builds and tests HEAD first. For a `major` or
+   `override` ruling whose update needs code edits, run `stage` first: it makes the update and
+   runs no build. Then edit the code, commit nothing, and run `apply --rulings`: it builds and
+   tests the working tree and commits the update with the edits.
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/commit.mjs" --root <root> --only <path> [--only <path> ...] --message "<type>(<scope>): <what and why>"
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" stage --change <name> --root <root>
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" apply --rulings --change <name> --root <root>
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" scan --change <name> --round <m> --root <root>
    ```
 
-   Here `<m>` is the `rescanRound` of the `apply --rulings` result, or `scanRound` of `deps.mjs status`. On `ok: false`, show `refusal` and the failed log, fix the code, commit, and run
-   `apply --rulings` again.
+   Here `<m>` is the `rescanRound` of the `apply --rulings` result, or `scanRound` of `deps.mjs
+   status`. On `ok: false`, show `refusal`:
+   - after a `stage`: fix the code from the failed log, and run `apply --rulings` again. To drop
+     the staged update, run `deps.mjs unstage --change <name> --root <root>`.
+   - a refusal that names the rulings that failed: go back to step 8 for those keys.
+   - else: fix the code from the failed log, commit, and run `apply --rulings` again.
 
 10. **Review.** Record the phase `deps-verify`, and commit the records: the review refuses a
     dirty tree. Run the whole suite and the build, then write the dependency context of the

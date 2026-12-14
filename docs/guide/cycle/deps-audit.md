@@ -65,7 +65,9 @@ One read-only agent, `deps-residual`, judges the residual. A script writes its p
 
 You rule on each item, one question each. The options are `major`, `override`, `patch`, `fork`, `replace`, `not_affected` and `debt`. The recommendation comes first. A major update that needs a rebuild of the system is `debt`, and it can be its own [/adf:propose](propose.md).
 
-The session writes the code of each `patch`, `fork`, `replace` and `major` ruling and commits it. Then `apply --rulings` builds and tests, makes the updates, and a new scan shows whether each finding is closed. A gate finding that is still open goes back to the rulings once. After that, you rule `debt`.
+A `major` ruling is for a direct dependency: a major update of a transitive package would add it as a new direct dependency, so the options for it are `override` with the major target, or `replace` or `fork` of its parent. An `override` is for a transitive package, because npm refuses an override of a direct one.
+
+The session writes the code of each `patch`, `fork` and `replace` ruling and commits it. Then `apply --rulings` builds and tests, makes the updates, and a new scan shows whether each finding is closed. A `major` or `override` update that needs code edits is staged: `deps.mjs stage` makes the update and runs no build, the session edits the code and commits nothing, and `apply --rulings` builds and tests the working tree and commits the update with the edits. On a failure the tree stays as it is for the session to fix; `deps.mjs unstage` drops the staged update. Rulings whose update failed go back to the rulings. A gate finding that is still open goes back to the rulings once. After that, you rule `debt`.
 
 ## The records and the logs
 
@@ -86,6 +88,8 @@ Each step writes one JSON record under `adf/changes/<name>/deps/`. `deps.mjs com
 The full output of each command that a script runs goes to `adf/changes/<name>/deps/logs/`. The flow ignores the logs, and `/adf:init` and `/adf:update` add the ignore line. A record holds the log path, the exit code and the last lines of a failure.
 
 After the loop, the whole suite and the build run once more. Then the change has one review round, as in [/adf:quick](quick.md), and the reviewer gets the dependency context: the changelog ranges, the plan and the dependency changes that no plan entry names. At the end, `report` writes the policy and the summary into `deps.md`. It writes `vex.json` and one debt entry for each `debt` ruling and each open Medium or Low runtime finding, with a due date. It refuses a gate finding that has no ruling. Then the archive steps run as for a quick change.
+
+The commands that install or update refuse the main checkout: they run only in the change's worktree.
 
 Run `/adf:deps-audit <name>` again to resume. `deps.mjs status` reads the records and names the step to resume at, so the session infers nothing from the files.
 

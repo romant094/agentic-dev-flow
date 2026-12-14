@@ -1,7 +1,7 @@
 // Covers lib/deps/residual.mjs through the deps.mjs commands: residual-input, residual-check,
 // decide and apply --rulings.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -213,5 +213,127 @@ describe('deps.mjs apply --rulings', () => {
     const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: () => ({ status: 0 }) })
     assert.equal(out.ok, false)
     assert.match(out.refusal, /decide/)
+  })
+})
+
+const rulingsOf = (rulings) => {
+  const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
+  writeFileSync(file, JSON.stringify({ rulings }))
+  return file
+}
+const decideIn = (change, rulings) => run(['decide', '--change', 'add-x', '--file', rulingsOf(rulings), '--root', change])
+const MAJOR = [{ key: 'minimist@1.0.0', kind: 'major', note: 'go' }, { key: 'lodash@1.0.0', kind: 'debt', note: 'later' }, { key: 'pkg-c@1.0.0', kind: 'not_affected', note: 'n' }]
+// A manager stub: a set command edits package.json and the lock file; `fails` names the commands
+// that exit 1.
+const manager = (calls, fails = []) => (command, { cwd }) => {
+  calls.push(command)
+  const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
+  if (set) {
+    const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
+    pkg.dependencies[set[1]] = `^${set[2]}`
+    writeFileSync(join(cwd, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
+    writeFileSync(join(cwd, 'package-lock.json'), 'lock1\n')
+  }
+  return { status: fails.includes(command) ? 1 : 0, stdout: '', stderr: '' }
+}
+
+describe('a transitive item and a direct item', () => {
+  const both = () => setup({ residual: [entry('qs', { direct: false }), entry('minimist')] }).change
+  const check = (change, items) => run(['residual-check', '--change', 'add-x', '--file', reply(change, items), '--root', change])
+
+  it('residual-check refuses a major option for a transitive item', async () => {
+    const out = await check(both(), [judged('qs@1.0.0'), judged('minimist@1.0.0')])
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /qs@1\.0\.0 is transitive/)
+  })
+
+  it('residual-check refuses an override option for a direct item', async () => {
+    const override = { options: [option('override'), option('debt')], recommend: 'debt' }
+    const out = await check(both(), [judged('qs@1.0.0', override), judged('minimist@1.0.0', override)])
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /minimist@1\.0\.0 is a direct dependency/)
+    assert.doesNotMatch(out.errors.join('\n'), /qs@1\.0\.0/)
+  })
+
+  it('decide refuses a major ruling on a transitive item', async () => {
+    const out = await decideIn(both(), [{ key: 'qs@1.0.0', kind: 'major', note: '' }, { key: 'minimist@1.0.0', kind: 'debt', note: '' }])
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /qs@1\.0\.0 is transitive/)
+  })
+})
+
+describe('deps.mjs stage, apply --rulings and unstage', () => {
+  it('stage updates without a build, the session edits, and apply --rulings commits it all', async () => {
+    const { change } = setup()
+    const calls = []
+    assert.equal((await decideIn(change, MAJOR)).ok, true)
+    const head = git(change, 'rev-parse', 'HEAD')
+    const staged = await run(['stage', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(staged.ok, true, staged.refusal)
+    assert.deepEqual(staged.keys, ['minimist@1.0.0'])
+    assert.deepEqual(calls, ['npm install minimist@^2.0.0'])
+    assert.equal(git(change, 'rev-parse', 'HEAD'), head)
+    assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), true)
+    assert.equal((await run(['status', '--change', 'add-x', '--root', change])).step, 'staged')
+
+    writeFileSync(join(change, 'src/a.js'), "import m from 'minimist'\nexport default m\n")
+    writeFileSync(join(change, 'src/b.js'), 'export const b = 1\n')
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(out.ok, true, out.refusal)
+    assert.deepEqual(out.steps.map((s) => s.name), ['staged-build', 'staged-tests'])
+    assert.deepEqual(out.good, ['minimist@1.0.0'])
+    assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
+    const files = git(change, 'show', 'HEAD', '--name-only', '--format=').split('\n')
+    for (const f of ['package.json', 'package-lock.json', 'src/a.js', 'src/b.js', 'adf/changes/add-x/deps/apply-rulings.json', 'adf/changes/add-x/deps/decisions.json']) assert.ok(files.includes(f), f)
+    assert.equal(git(change, 'status', '--porcelain'), '')
+    assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), false)
+  })
+
+  it('a failing suite after stage leaves the tree for the session to fix', async () => {
+    const { change } = setup()
+    await decideIn(change, MAJOR)
+    const calls = []
+    await run(['stage', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    const head = git(change, 'rev-parse', 'HEAD')
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls, ['npm test']) })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /staged-tests\.log/)
+    assert.equal(git(change, 'rev-parse', 'HEAD'), head)
+    assert.equal(JSON.parse(readFileSync(join(change, 'package.json'), 'utf8')).dependencies.minimist, '^2.0.0')
+    assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), true)
+  })
+
+  it('unstage restores package.json and the lock file and installs them', async () => {
+    const { change } = setup()
+    await decideIn(change, MAJOR)
+    const calls = []
+    await run(['stage', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    const out = await run(['unstage', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(out.ok, true, out.refusal)
+    assert.equal(calls.at(-1), 'npm ci')
+    assert.equal(git(change, 'status', '--porcelain', '--', 'package.json', 'package-lock.json'), '')
+    assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), false)
+  })
+})
+
+describe('deps.mjs apply --rulings, the failures', () => {
+  it('rulings that all fail give a refusal that names the logs', async () => {
+    const { change } = setup()
+    await decideIn(change, MAJOR)
+    const calls = []
+    const fails = (command, opts) => manager(calls, JSON.parse(readFileSync(join(opts.cwd, 'package.json'), 'utf8')).dependencies.minimist === '^2.0.0' ? ['npm test'] : [])(command, opts)
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: fails })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /the rulings failed: minimist@1\.0\.0 \(log adf\/changes\/add-x\/deps\/logs\/rulings-apply-tests\.log\)/)
+    assert.match(out.refusal, /deps\.mjs decide/)
+  })
+
+  it('a second decide removes the apply record of the first, so the rulings run again', async () => {
+    const { change } = setup()
+    await decideIn(change, MAJOR.map((r) => ({ ...r, kind: 'debt' })))
+    await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager([]) })
+    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), true)
+    assert.equal((await decideIn(change, MAJOR)).ok, true)
+    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), false)
   })
 })

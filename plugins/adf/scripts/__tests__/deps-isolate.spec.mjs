@@ -60,6 +60,21 @@ describe('deps.mjs isolate', () => {
   })
 })
 
+describe('deps.mjs in the main checkout', () => {
+  it('isolate, apply, stage and unstage refuse the main checkout and touch nothing', async () => {
+    const { root } = setup()
+    write(join(root, '.superpowers/sdd/add-x/deps/isolated.json'), '{}')
+    const { calls, runner } = stub()
+    for (const argv of [['isolate'], ['apply', '--round', '1'], ['apply', '--rulings'], ['stage'], ['unstage']]) {
+      const out = await run([...argv, '--change', 'add-x', '--root', root], { runner })
+      assert.equal(out.ok, false, argv.join(' '))
+      assert.match(out.refusal, /main checkout/, argv.join(' '))
+    }
+    assert.deepEqual(calls, [])
+    assert.equal(readFileSync(join(root, 'node_modules/pkg-a/index.js'), 'utf8'), 'a1')
+  })
+})
+
 describe('deps.mjs isolate, a re-run', () => {
   it('a failed re-isolate leaves no stale isolated.json', async () => {
     const { change } = setup()

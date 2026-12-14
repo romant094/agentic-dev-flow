@@ -1,8 +1,10 @@
 // The isolated install of a change worktree: the worktree gets its own node_modules, so an update
 // never writes through a link into the main checkout.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { depsOf, readSettings } from '../settings.mjs'
+import { Refusal } from './baseline.mjs'
 import { depsSdd, step } from './exec.mjs'
 import { chooseManager, COMMANDS } from './manager.mjs'
 
@@ -38,7 +40,18 @@ const present = (path) => {
   }
 }
 
+// Refuses the main checkout: a command that installs or updates runs only in a change worktree,
+// whose git directory is not the common one.
+export function refuseMain(root) {
+  const read = (flag) => spawnSync('git', ['rev-parse', '--path-format=absolute', flag], { cwd: root, encoding: 'utf8' })
+  const dir = read('--git-dir')
+  const common = read('--git-common-dir')
+  if (dir.status !== 0 || common.status !== 0) return
+  if (realpathSync(dir.stdout.trim()) === realpathSync(common.stdout.trim())) throw new Refusal(`${root} is the main checkout; deps.mjs installs and updates only in the change's worktree, so pass that worktree as --root`)
+}
+
 export function isolate(root, change, { runner } = {}) {
+  refuseMain(root)
   const chosen = chooseManager(root, depsOf(readSettings(root)).packageManager)
   if (!chosen.manager) return { ok: false, removed: [], report: chosen.refusal ?? chosen.ask.question }
   // A stale record must not outlive a failed re-isolate.
