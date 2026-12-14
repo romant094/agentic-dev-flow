@@ -23,6 +23,7 @@
 //
 //   aggregates.<metric>.<stat>        stat n, mean, median, perTask, perKloc, iqr, cv
 //   aggregates.quick.<metric>.<stat>  the same over the quick changes; the plain keys are the full ones
+//   aggregates.deps.<metric>.<stat>   the same over the dependency audit changes
 //   delta.<metric>.<stat>             the current value less the previous window's
 //   coverage.records, coverage.changes, candidates.records
 //   changes.<name>.values.<metric>    one change's value of a metric
@@ -302,7 +303,7 @@ function changeInput(c, record, events, { ledger, review }, put) {
     generator: c.generator ?? null,
     gaps: Object.fromEntries(Object.entries(c.coverage ?? {}).filter(([, v]) => v?.none).map(([group, v]) => [group, v.none])),
     cycle: cycleOf(record),
-    reviewMode: record?.reviewMode ?? (cycleOf(record) === 'quick' ? null : 'per-task'),
+    reviewMode: record?.reviewMode ?? (cycleOf(record) === 'full' ? 'per-task' : null),
     summary: record ? pick(record, ['impl', 'replies', 'tests', 'outliers']) : null,
     signals,
     refusals,
@@ -331,7 +332,7 @@ function changeInput(c, record, events, { ledger, review }, put) {
   return out
 }
 
-// The window's changes by cycle, `{ full: [...], quick: [...] }`, each `{ change, activeMinutes,
+// The window's changes by cycle, `{ full: [...], quick: [...], deps: [...] }`, each `{ change, activeMinutes,
 // turns, tokens, usd }` from the sidecar; a cycle with no change is left out.
 export function cyclesOf(changes) {
   const out = {}
@@ -347,9 +348,10 @@ export function input(sidecar, { root, home = defaultHome() } = {}) {
   const put = (key, value) => {
     if (value !== null && value !== undefined && (typeof value === 'string' || num(value))) values[key] = value
   }
-  const { quick, ...full } = sidecar.aggregates ?? {}
+  const { quick, deps, ...full } = sidecar.aggregates ?? {}
   for (const [metric, agg] of Object.entries(full)) for (const stat of STATS) put(`aggregates.${metric}.${stat}`, agg[stat])
   for (const [metric, agg] of Object.entries(quick ?? {})) for (const stat of STATS) put(`aggregates.quick.${metric}.${stat}`, agg[stat])
+  for (const [metric, agg] of Object.entries(deps ?? {})) for (const stat of STATS) put(`aggregates.deps.${metric}.${stat}`, agg[stat])
   for (const kind of ['improved', 'worsened', 'unchanged']) for (const row of sidecar.delta?.[kind] ?? []) put(`delta.${row.metric}.${row.stat}`, round4(row.current - row.previous))
   put('coverage.records', sidecar.coverage?.records)
   put('coverage.changes', sidecar.coverage?.changes)

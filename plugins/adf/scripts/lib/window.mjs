@@ -510,7 +510,7 @@ function valueOf(m, c) {
 
 const round4 = (v) => (num(v) === null ? null : Number(v.toFixed(4)))
 
-// A record's cycle: `quick` or, with none named, `full`.
+// A record's cycle: `quick`, `deps` or, with none named, `full`.
 export const cycleOf = (record) => record?.cycle ?? 'full'
 
 // What the retrospective shows per change of a cycle: the active minutes, the model turns, the
@@ -575,7 +575,7 @@ export function delta(prev, cur) {
   const now = cur?.aggregates ?? cur ?? {}
   const out = { improved: [], worsened: [], unchanged: [], notCompared: [] }
   for (const key of [...new Set([...Object.keys(now), ...Object.keys(before)])].sort()) {
-    if (key === 'quick') continue // the quick changes' aggregates are not compared
+    if (key === 'quick' || key === 'deps') continue // the quick and dependency audit changes' aggregates are not compared
     const direction = DIRECTION[key]
     const [b, c] = [before[key], now[key]]
     if (!direction) {
@@ -752,10 +752,11 @@ export function buildSidecar(root, { mode = 'window', change, from, to, ref = in
   })
 
   // The aggregates are computed from the same inputs the values came from, over the full
-  // changes; the quick changes have aggregates of their own, null when the window has none.
+  // changes; the quick and dependency audit changes have aggregates of their own, null when the window has none.
   const inputs = changes.map((c) => ({ change: c.change, cycle: c.cycle, record: records.get(c.archiveDir).record, coverage: c.coverage, git: c.git, tasks: c.tasks, sharedBranch: c.sharedBranch, sharedSession: c.sharedSession }))
   const quickInputs = inputs.filter((c) => c.cycle === 'quick')
-  const aggregates = { ...aggregate(inputs.filter((c) => c.cycle === 'full')), quick: quickInputs.length > 0 ? aggregate(quickInputs) : null }
+  const depsInputs = inputs.filter((c) => c.cycle === 'deps')
+  const aggregates = { ...aggregate(inputs.filter((c) => c.cycle === 'full')), quick: quickInputs.length > 0 ? aggregate(quickInputs) : null, deps: depsInputs.length > 0 ? aggregate(depsInputs) : null }
   const versions = new Map()
   for (const c of changes) {
     const key = c.generator ? `${c.generator.plugin} ${c.generator.version}` : null

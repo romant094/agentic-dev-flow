@@ -55,13 +55,13 @@ function changesTable(changes) {
   ]
 }
 
-const CYCLES = [['full', 'Full cycle'], ['quick', 'Quick cycle']]
+const CYCLES = [['full', 'Full cycle'], ['quick', 'Quick cycle'], ['deps', 'Dependency audit']]
 
-// The cost of each change per cycle, under `### Full cycle` and `### Quick cycle`. A window with
-// no quick change shows no such headings: it reads as it did before the quick cycle.
+// The cost of each change per cycle, under `### Full cycle`, `### Quick cycle` and `### Dependency
+// audit`. A window with no quick and no dependency audit change shows no such headings.
 function cycleSections(changes) {
   const by = cyclesOf(changes)
-  if (!by.quick) return []
+  if (!by.quick && !by.deps) return []
   return CYCLES.filter(([cycle]) => by[cycle]).flatMap(([cycle, title]) => [
     `### ${title}`,
     '',

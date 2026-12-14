@@ -711,3 +711,14 @@ test('renderRetro: the cycle headings appear only when a quick change is in the 
   assert.match(both, /### Quick cycle\n\n[^#]*\| q \| 2 \| 4 \| 200 \| n\/a \|/)
   assert.ok(both.indexOf('### Full cycle') < both.indexOf('### Quick cycle'))
 })
+
+test('the retro shows a Dependency audit section only when a deps change exists', () => {
+  const base = { date: DATE, mode: 'window', ref: 'develop', fetchedAt: null, asOf: '2026-10-19T12:00:00.000Z', scope: {}, previous: null, cutoff: null, coverage: { records: 2, changes: 2 }, delta: null }
+  const figures = (n) => ({ activeMinutes: n, turns: n * 2, tokens: n * 100, usd: null })
+  const row = (change, cycle, n) => ({ change, cycle, mergedAt: '2026-10-02T10:00:00Z', tasks: 1, git: { diffLines: 1, fixesAfter: 0 }, record: 'record', figures: figures(n) })
+  const computed = { nothingFound: true, findings: [], decisions: [], removalCandidate: { name: 'none', reason: 'x', basis: [] }, improvements: [] }
+  assert.doesNotMatch(renderRetro({ ...base, changes: [row('a', 'full', 1)] }, computed), /### Dependency audit/)
+  const out = renderRetro({ ...base, changes: [row('a', 'full', 1), row('d', 'deps', 3)] }, computed)
+  assert.match(out, /### Dependency audit\n\n[^#]*\| d \| 3 \| 6 \| 300 \| n\/a \|/)
+  assert.ok(out.indexOf('### Full cycle') < out.indexOf('### Dependency audit'))
+})
