@@ -19,8 +19,9 @@ const GUIDE = /^[a-z0-9][a-z0-9-]*\.(md|json)$/
 // that the proposal's `## Scope sources` is the rendering of the change's scope.json, when it
 // has one (lib/scope.mjs). `quick-plan` checks the plan of a quick change's quick.md;
 // `quick-summary` checks its `## Summary`, which no artifact lists: the end of a quick change
-// runs it, when the summary is written.
-export const GATES = ['scope-sources', 'specs-validate', 'specs-capabilities', 'specs-against-main', 'specs-base', 'tasks-lint', 'plan-symbols', 'plan-lint', 'quick-plan', 'quick-summary']
+// runs it, when the summary is written. `deps-summary` is the same for a deps change's deps.md:
+// its `## Policy` and `## Summary` hold text.
+export const GATES = ['scope-sources', 'specs-validate', 'specs-capabilities', 'specs-against-main', 'specs-base', 'tasks-lint', 'plan-symbols', 'plan-lint', 'quick-plan', 'quick-summary', 'deps-summary']
 
 const SECTION = /^##[ \t]+(.+?)[ \t]*$/
 const STEP = /^\d+\.[ \t]+/
@@ -85,6 +86,13 @@ export function checkQuickSummary(text) {
   return body === ''
     ? { ok: false, findings: [{ message: 'quick.md "## Summary" is empty; write what was wrong, what changed, the tests run and the review result' }] }
     : { ok: true, findings: [] }
+}
+
+// The deps-summary gate over the text of a deps.md: the errors, none when `## Policy` and
+// `## Summary` both hold text. The template's comments do not count.
+export function checkDepsSummary(text) {
+  const empty = (name) => (section(text, name) ?? []).join('\n').replace(/<!--[\s\S]*?-->/g, '').trim() === ''
+  return ['Policy', 'Summary'].filter(empty).map((name) => `deps.md "## ${name}" is empty; deps.mjs report writes it`)
 }
 
 // `skippable: true` lets a change skip an artifact apply needs, with a reason (`changes.mjs skip
@@ -182,11 +190,12 @@ export function loadSchemaDir(dir = SCHEMA_DIR) {
   return { ...schema, dir }
 }
 
-// The schema of a cycle: `full` (the core's; `adf`, the name it had, reads as `full`) or `quick`.
+// The schema of a cycle: `full` (the core's; `adf`, the name it had, reads as `full`) `quick` or `deps`.
 export function loadSchema(name = 'full') {
   if (name === 'full' || name === 'adf') return loadSchemaDir(SCHEMA_DIR)
   if (name === 'quick') return loadSchemaDir(join(SCHEMA_DIR, 'quick'))
-  throw new Error(`unknown schema "${name}"; known: full, quick`)
+  if (name === 'deps') return loadSchemaDir(join(SCHEMA_DIR, 'deps'))
+  throw new Error(`unknown schema "${name}"; known: full, quick, deps`)
 }
 
 // The schema a named change was created with, read from its metadata; `full` when it names none.

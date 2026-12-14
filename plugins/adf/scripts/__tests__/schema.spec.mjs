@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildOrder, checkQuickPlan, checkQuickSummary, GATES, loadSchema, loadSchemaDir, SCHEMA_DIR, validateSchema } from '../lib/schema.mjs'
+import { buildOrder, checkQuickPlan, checkDepsSummary, checkQuickSummary, GATES, loadSchema, loadSchemaDir, SCHEMA_DIR, validateSchema } from '../lib/schema.mjs'
 import { STEPS } from '../lib/archive.mjs'
 import { STEPS as RETRO_STEPS } from '../lib/retro-run.mjs'
 import { checkRecord } from '../lib/review-state.mjs'
@@ -85,8 +85,8 @@ test('the shipped schema gates specs, tasks and plan with the checks propose use
     plan: ['plan-symbols', 'plan-lint']
   })
   const quick = loadSchema('quick').artifacts.flatMap((a) => a.gates ?? [])
-  // quick-summary guards no artifact: the end of a quick change runs it.
-  assert.deepEqual([...new Set([...Object.values(gates).flat(), ...quick, 'quick-summary'])].sort(), [...GATES].sort())
+  // quick-summary and deps-summary guard no artifact: the end of the change runs them.
+  assert.deepEqual([...new Set([...Object.values(gates).flat(), ...quick, 'quick-summary', 'deps-summary'])].sort(), [...GATES].sort())
 })
 
 test('full and adf load the core schema, quick loads its own, any other name throws', () => {
@@ -98,7 +98,21 @@ test('full and adf load the core schema, quick loads its own, any other name thr
   assert.deepEqual(quick.artifacts.map((a) => a.id), ['quick'])
   assert.equal(quick.apply, undefined)
   assert.deepEqual(validateSchema(quick, quick.dir), [])
-  assert.throws(() => loadSchema('other'), { message: 'unknown schema "other"; known: full, quick' })
+  assert.throws(() => loadSchema('other'), { message: 'unknown schema "other"; known: full, quick, deps' })
+})
+
+test('the deps schema loads and has one artifact deps.md with no gate', () => {
+  const deps = loadSchema('deps')
+  assert.equal(deps.name, 'deps')
+  assert.deepEqual(deps.artifacts.map((a) => a.generates), ['deps.md'])
+  assert.deepEqual(deps.artifacts[0].gates, [])
+  assert.deepEqual(validateSchema(deps, deps.dir), [])
+})
+
+test('checkDepsSummary refuses an empty Summary or Policy', () => {
+  assert.equal(checkDepsSummary('## Goal\n\ng\n\n## Policy\n\n<!-- c -->\n\n## Summary\n\n').length, 2)
+  assert.equal(checkDepsSummary('## Goal\n\ng\n\n## Policy\n\nruntime High\n\n## Summary\n\n').length, 1)
+  assert.deepEqual(checkDepsSummary('## Goal\n\ng\n\n## Policy\n\nruntime High\n\n## Summary\n\ndone\n'), [])
 })
 
 const STEP = (n, files = '`a.mjs`') => `${n}. Do it\n   **Files:** ${files}\n   **Check:** run\n`

@@ -130,7 +130,9 @@ async function changePhase(out, { phase, change, root, env, schema, git, recordM
   }
   out.base = readBase(root, change)
   schema ??= schemaOf(root, change)
-  if (schema.name === 'quick' && ['apply', 'verify', 'review'].includes(phase)) return stop(`${change} is a quick change; it has no apply, verify or review stage: run /adf:quick ${change}`)
+  if (['quick', 'deps'].includes(schema.name) && ['apply', 'verify', 'review'].includes(phase)) {
+    return stop(`${change} is a ${schema.name} change; it has no apply, verify or review stage: run /adf:${schema.name === 'deps' ? 'deps-audit' : 'quick'} ${change}`)
+  }
 
   const apply = applyInstructions(root, change, schema)
   out.progress = apply.progress
@@ -218,10 +220,11 @@ function archiveGate(out, { change, root, schema, git }) {
   out.progress = applyInstructions(root, change, schema).progress
   // A quick change has no review artifact: its review gate is the record review.md itself, the
   // file the archive's check reads.
-  const quick = schema.name === 'quick'
+  const quick = ['quick', 'deps'].includes(schema.name)
+  const command = schema.name === 'deps' ? 'deps-audit' : quick ? 'quick' : 'review'
   const reviewed = quick ? existsSync(join(changeDir(root, change), 'review.md')) : changeStatus(root, change, schema).artifacts.find((a) => a.id === 'review')?.status === 'done'
   out.state = reviewed ? 'ready' : 'blocked'
-  if (out.state === 'blocked') return { refusal: `archive needs review done first; run /adf:${quick ? 'quick' : 'review'} ${change} to write it.` }
+  if (out.state === 'blocked') return { refusal: `archive needs review done first; run /adf:${command} ${change} to write it.` }
   if (out.archive.started) return {}
   let status
   try {
