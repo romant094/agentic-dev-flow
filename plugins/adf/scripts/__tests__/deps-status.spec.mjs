@@ -61,17 +61,27 @@ describe('deps.mjs status', () => {
   })
 
   describe('after a converge that went to the residual', () => {
-    const base = { 'baseline.json': PASS, 'scan-r1.json': {}, 'scan-r2.json': {}, 'converge-r1.json': conv(1, 'residual') }
+    const gate = { round: 2, manager: 'npm', findings: [{ key: 'a@1.0.0#G', package: 'a', version: '1.0.0', ids: ['G'], class: 'runtime-high', gate: true }] }
+    const REPLY = { items: [{ key: 'a@1.0.0' }] }
+    const RULED = { rulings: [{ key: 'a@1.0.0', kind: 'debt', note: '' }] }
+    const base = { 'baseline.json': PASS, 'scan-r1.json': gate, 'scan-r2.json': gate, 'converge-r1.json': conv(1, 'residual') }
 
+    it('no open gate site is review', async () => {
+      assert.equal((await at(audit({ ...base, 'scan-r2.json': { round: 2, findings: [] } }))).step, 'review')
+    })
     it('no reply is residual', async () => assert.equal((await at(audit(base))).step, 'residual'))
-    it('a checked reply and no ruling is decide', async () => assert.equal((await at(audit({ ...base, 'residual.json': {} }))).step, 'decide'))
-    it('rulings and no apply is rulings', async () => assert.equal((await at(audit({ ...base, 'residual.json': {}, 'decisions.json': {} }))).step, 'rulings'))
+    it('a checked reply and no ruling is decide', async () => assert.equal((await at(audit({ ...base, 'residual.json': REPLY }))).step, 'decide'))
+    it('rulings and no apply is rulings', async () => assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED }))).step, 'rulings'))
     it('rulings carried out and no rescan is rescan', async () => {
-      const out = await at(audit({ ...base, 'residual.json': {}, 'decisions.json': {}, 'apply-rulings.json': { rescanRound: 3 } }))
+      const out = await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 } }))
       assert.deepEqual(out, { ok: true, step: 'rescan', round: null, scanRound: 3 })
     })
+    it('a rescan with a gate site that has no ruling is residual again', async () => {
+      const fresh = { round: 3, manager: 'npm', findings: [{ key: 'n@1.0.0#N', package: 'n', version: '1.0.0', ids: ['N'], class: 'runtime-high', gate: true }] }
+      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': fresh }))).step, 'residual')
+    })
     it('the rescan done is review', async () => {
-      assert.equal((await at(audit({ ...base, 'residual.json': {}, 'decisions.json': {}, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': {} }))).step, 'review')
+      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': {} }))).step, 'review')
     })
   })
 })

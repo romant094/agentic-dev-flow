@@ -55,11 +55,11 @@ Then scripts repeat one round until the result is final:
 3. `apply` runs the updates of the round in one batch through the project's package manager, then the build and the whole suite. On a failure it restores `package.json` and the lock file, and bisects the batch to find each update that fails. It commits the good updates.
 4. A new `scan`, and `converge` compares it with the last. The next step is `round`, `residual` or `done`.
 
-A round continues while the gate holds findings and the last round closed at least one. It stops for the residual after `deps.maxRounds` rounds. A finding that an update brought in enters the next plan. With `done`, the residual and the rulings are skipped.
+A round continues while the gate holds findings and the last round closed at least one, or while a `refresh` left its finding open: the next round tries the override. It stops for the residual after `deps.maxRounds` rounds. A finding that an update brought in enters the next plan. With `done`, the residual and the rulings are skipped.
 
 ## The residual and the rulings
 
-The residual is what the loop could not close: a major update, a finding with no fixed version and an update that failed the tests.
+The residual is every gate finding that the last scan still holds: a major update, a finding with no fixed version, an update that failed the tests, a loop update still open at the end of the loop, and a finding that an update brought in after the last plan. `residual-input`, `decide`, `report` and `status` read the same list.
 
 One read-only agent, `deps-residual`, judges the residual. A script writes its prompt: each finding, its plan entry, the advisory text, the changelog range of a major update and the places in the project that import the package. The agent replies in `schema/deps-residual.schema.json`: whether the vulnerable code is reachable, what a major update breaks, the options and one recommendation. A script checks the reply. An invalid reply goes back once. After a second refusal, you rule with no recommendation.
 

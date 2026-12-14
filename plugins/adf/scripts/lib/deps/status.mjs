@@ -1,17 +1,11 @@
 // Where a dependency audit stands, from its records: the step a resume starts at. A script reads
 // the records, so the session infers nothing from the files.
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { depsSdd, readRecord, recordsDir } from './exec.mjs'
+import { depsSdd, readRecord } from './exec.mjs'
+import { lastScanRound, roundsOf, rulingSites } from './sites.mjs'
 
-// The round numbers of the records named `<prefix>-r<n>.json`.
-const roundsOf = (root, change, prefix) => {
-  const dir = recordsDir(root, change)
-  if (!existsSync(dir)) return []
-  const pattern = new RegExp(`^${prefix}-r(\\d+)\\.json$`)
-  return readdirSync(dir).map((f) => pattern.exec(f)).filter(Boolean).map((m) => Number(m[1]))
-}
-export const lastScanRound = (root, change) => Math.max(0, ...roundsOf(root, change, 'scan'))
+export { lastScanRound }
 
 const passed = (record) => record !== null && [record.build, record.tests].every((s) => s === null || s === undefined || s.status === 0) && record.tests != null
 
@@ -27,11 +21,16 @@ export function status(root, change) {
   const last = c > 0 ? readRecord(root, change, `converge-r${c}.json`) : null
   if (last?.next === 'done') return out('review')
   if (last?.next === 'residual') {
-    if (readRecord(root, change, 'decisions.json') === null) return out(readRecord(root, change, 'residual.json') === null ? 'residual' : 'decide')
     const applied = readRecord(root, change, 'apply-rulings.json')
-    if (applied === null) return out('rulings')
-    const rescan = applied.rescanRound
+    const rescan = applied?.rescanRound
     if (Number.isInteger(rescan) && readRecord(root, change, `scan-r${rescan}.json`) === null) return out('rescan', null, rescan)
+    const sites = rulingSites(root, change)
+    const ruled = new Set((readRecord(root, change, 'decisions.json')?.rulings ?? []).map((r) => r.key))
+    if (sites.some((s) => !ruled.has(s.key))) {
+      const judged = new Set((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => i.key))
+      return out(sites.every((s) => judged.has(s.key)) ? 'decide' : 'residual')
+    }
+    if (sites.length > 0 && applied === null) return out('rulings')
     return out('review')
   }
   const n = c + 1

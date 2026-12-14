@@ -12,7 +12,7 @@ const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }),
 const entry = (name, over = {}) => ({
   key: `${name}@1.0.0`, keys: [`${name}@1.0.0#GHSA-${name}`], package: name, version: '1.0.0', target: '2.0.0', kind: 'major', direct: true, class: 'runtime-high', gate: true, ...over
 })
-const finding = (name) => ({ key: `${name}@1.0.0#GHSA-${name}`, ids: [`GHSA-${name}`], gate: true, advisory: name === 'minimist' ? 'Prototype pollution\n\nDetails.' : null })
+const finding = (name) => ({ key: `${name}@1.0.0#GHSA-${name}`, package: name, version: '1.0.0', ids: [`GHSA-${name}`], class: 'runtime-high', gate: true, advisory: name === 'minimist' ? 'Prototype pollution\n\nDetails.' : null })
 
 function setup({ residual = [entry('minimist'), entry('lodash', { kind: 'none', target: null }), entry('pkg-c', { kind: 'bump', target: '1.0.1', broke: 'adf/changes/add-x/deps/logs/r1-bisect-1-tests.log' })] } = {}) {
   const h = host()

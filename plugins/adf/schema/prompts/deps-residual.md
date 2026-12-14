@@ -4,8 +4,10 @@ dependency findings of the change `{{change}}`.
 
 The input file `{{inputFile}}` lists each item as JSON under `## Items`. An item is a package
 version that has a known vulnerability and that the update loop could not fix. `why` tells the
-reason: `major` (the fix is in a higher major version), `none` (no fixed version exists) or
-`broke-tests` (the update failed the build or the suite; `log` is its log). `imports` lists
+reason: `major` (the fix is in a higher major version), `none` (no fixed version exists),
+`broke-tests` (the update failed the build or the suite; `log` is its log), `loop-exhausted`
+(the update loop ended with the finding still open) or `introduced` (an update brought the
+finding in after the last plan). `imports` lists
 where the project loads the package. `advisory` holds the advisory text, or `null`.
 
 For each item, in this order:

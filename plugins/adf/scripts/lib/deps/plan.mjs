@@ -42,9 +42,21 @@ export function targetOf(finding) {
   return target
 }
 
+// The versions installed at the top level, by package name, from the lock file; null when the
+// lock file says nothing usable.
+export function installedTop(root, manager) {
+  return null
+}
+
+// direct(name, version): the root manifest names the package.
+export function directSite({ pkg = {} }) {
+  const names = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
+  return (name) => names.has(name)
+}
+
 // `broken` maps a site key to the log of an earlier apply that it broke.
 export function planFindings(scan, { pkg = {}, hold = [], previous = null, broken = new Map() } = {}) {
-  const direct = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
+  const direct = { has: directSite({ pkg }) }
   const tried = new Set((previous?.entries ?? []).filter((e) => e.kind === 'refresh' || e.kind === 'override').map((e) => e.key))
   const groups = new Map()
   for (const f of scan.findings.filter((x) => !x.rule)) {

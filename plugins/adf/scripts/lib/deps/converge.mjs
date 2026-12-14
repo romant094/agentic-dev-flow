@@ -26,10 +26,16 @@ export function converge(root, change, round, { maxRounds }) {
     }
   }
   // A round cannot close a finding whose site this round's plan put in the residual.
-  const parked = new Set((readRecord(root, change, `plan-r${round}.json`)?.residual ?? []).flatMap((e) => e.keys ?? []))
+  const plan = readRecord(root, change, `plan-r${round}.json`)
+  const parked = new Set((plan?.residual ?? []).flatMap((e) => e.keys ?? []))
+  // A refresh that did not close its finding has not had its override round yet (Ruling 7).
+  const broke = new Set((readRecord(root, change, `apply-r${round}.json`)?.bad ?? []).map((b) => b.key))
+  const refreshing = new Set((plan?.loop ?? []).filter((e) => e.kind === 'refresh' && !broke.has(e.key)).flatMap((e) => e.keys ?? []))
   let next = 'round'
   if (open.length === 0) next = residual ? 'residual' : 'done'
-  else if (closed.length === 0 || round + 1 > maxRounds || open.every((k) => parked.has(k))) next = 'residual'
+  else if (round + 1 > maxRounds) next = 'residual'
+  else if (open.some((k) => refreshing.has(k))) next = 'round'
+  else if (closed.length === 0 || open.every((k) => parked.has(k))) next = 'residual'
   writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced })
   return { ok: true, next, open, closed, introduced }
 }

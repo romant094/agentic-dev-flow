@@ -217,6 +217,31 @@ describe('deps.mjs converge', () => {
     }
   })
 
+  it('an open refresh entry starts the override round even when nothing closed', async () => {
+    const change = records({ before: ['t@1'], after: ['t@1'] })
+    const refresh = { key: 't', keys: ['t@1'], kind: 'refresh' }
+    write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify({ round: 1, entries: [refresh], loop: [refresh], residual: [] }))
+    assert.equal((await go(change)).next, 'round')
+  })
+
+  it('an open refresh entry that broke the tests is no reason for another round', async () => {
+    const change = records({ before: ['t@1'], after: ['t@1'] })
+    const refresh = { key: 't', keys: ['t@1'], kind: 'refresh' }
+    write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify({ round: 1, entries: [refresh], loop: [refresh], residual: [] }))
+    write(join(change, 'adf/changes/add-x/deps/apply-r1.json'), JSON.stringify({ round: 1, good: [], bad: [{ key: 't', log: 'l' }] }))
+    assert.equal((await go(change)).next, 'residual')
+  })
+
+  it('the round limit wins over an open refresh entry', async () => {
+    const change = host().change
+    const deps = join(change, 'adf/changes/add-x/deps')
+    const refresh = { key: 't', keys: ['t@1'], kind: 'refresh' }
+    write(join(deps, 'scan-r3.json'), JSON.stringify(scanOf(3, 't@1')))
+    write(join(deps, 'scan-r4.json'), JSON.stringify(scanOf(4, 't@1')))
+    write(join(deps, 'plan-r3.json'), JSON.stringify({ round: 3, entries: [refresh], loop: [refresh], residual: [] }))
+    assert.equal((await go(change, 3)).next, 'residual')
+  })
+
   it('round 3 of 3 goes to the residual', async () => {
     const change = host().change
     const deps = join(change, 'adf/changes/add-x/deps')

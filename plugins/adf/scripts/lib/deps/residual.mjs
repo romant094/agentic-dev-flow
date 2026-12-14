@@ -2,7 +2,7 @@
 // judges them (`deps-residual`), the developer rules on each, and `applyRulings` carries the
 // rulings out through the same batch runner as the loop.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { commitPaths } from '../commit.mjs'
 import { dispatchFields, DEPS_ROLES, withPreamble } from '../dispatch.mjs'
@@ -12,9 +12,9 @@ import { renderSkeleton } from '../scope.mjs'
 import { depsOf, getSetting, readSettings } from '../settings.mjs'
 import { applyBatch } from './apply.mjs'
 import { Refusal } from './baseline.mjs'
-import { lastScanRound } from './status.mjs'
 import { depsSdd, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
 import { chooseManager, LOCKFILES } from './manager.mjs'
+import { lastPlanRound, lastScanRound, rulingSites } from './sites.mjs'
 
 const SCHEMA_DIR = join(import.meta.dirname, '..', '..', '..', 'schema')
 export const RESIDUAL_SCHEMA = join(SCHEMA_DIR, DEPS_ROLES['deps-residual'].schema)
@@ -40,40 +40,14 @@ export function importSites(root, name) {
     .slice(0, MAX_IMPORTS)
 }
 
-// The number of the last plan record, or 0.
-function lastRound(root, change) {
-  const dir = recordsDir(root, change)
-  if (!existsSync(dir)) return 0
-  const rounds = readdirSync(dir).map((f) => /^plan-r(\d+)\.json$/.exec(f)).filter(Boolean).map((m) => Number(m[1]))
-  return rounds.length === 0 ? 0 : Math.max(...rounds)
-}
-
-// The residual entries of the last plan, each with the ids of its findings and its import sites.
-// The scan record keeps no advisory text, so `advisory` is the text it keeps, or null.
+// The sites that need a ruling (sites.mjs), each with its import sites and the advisory text the
+// scan keeps, or null.
 export function residualItems(root, change) {
-  const round = lastRound(root, change)
-  if (round === 0) return []
-  const plan = readRecord(root, change, `plan-r${round}.json`)
-  const scan = readRecord(root, change, `scan-r${round}.json`)
-  return plan.residual.map((e) => {
-    const findings = (scan?.findings ?? []).filter((f) => e.keys.includes(f.key))
-    const ids = [...new Set(findings.flatMap((f) => f.ids))].sort()
+  const scan = readRecord(root, change, `scan-r${lastScanRound(root, change)}.json`)
+  return rulingSites(root, change).map((site) => {
+    const findings = (scan?.findings ?? []).filter((f) => site.keys.includes(f.key))
     const text = findings.map((f) => f.advisory ?? null).find((a) => typeof a === 'string' && a !== '') ?? null
-    const item = {
-      key: e.key,
-      keys: e.keys,
-      package: e.package,
-      version: e.version,
-      target: e.target,
-      kind: e.kind,
-      why: e.broke ? 'broke-tests' : e.kind === 'major' ? 'major' : 'none',
-      ...(e.broke ? { log: e.broke } : {}),
-      ids,
-      class: e.class,
-      advisory: text === null ? null : text.slice(0, MAX_ADVISORY),
-      imports: importSites(root, e.package)
-    }
-    return item
+    return { ...site, advisory: text === null ? null : text.slice(0, MAX_ADVISORY), imports: importSites(root, site.package) }
   })
 }
 
@@ -198,7 +172,7 @@ export function applyRulings(root, change, { runner } = {}) {
     }
   }
   const batch = touches ? applyBatch(root, change, 'rulings', entries, { runner, label: 'rulings-apply' }) : { steps: [], good: [], bad: [] }
-  const record = { round: lastRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
   const broken = entries.length === 0 ? batch.steps.find((st) => st.status !== 0) : undefined
   const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
   if (applied.size === 0 || broken || !touches) {

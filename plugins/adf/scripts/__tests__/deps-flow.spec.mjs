@@ -1,7 +1,9 @@
 // The whole dependency audit loop through deps.mjs on a fixture project: check, isolate, baseline,
 // two rounds of scan, plan, apply and converge, status at two points, and the residual input.
+// Also covers sites.mjs: the sites that need a ruling when the loop ends.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
@@ -18,39 +20,69 @@ const fetcher = async (url) => {
   throw new Error(`unexpected ${url}`)
 }
 
-// osv-scanner answers osv-r1, osv-r2, osv-r3 in call order. A package manager command edits
+// osv-scanner answers the texts of `osv` in call order. A package manager command edits
 // package.json and the lock file as the real one would; every install, build and suite passes.
-function stub() {
+function stub(osv = ['osv-r1.json', 'osv-r2.json', 'osv-r3.json'].map(fixture)) {
   const calls = []
   let scans = 0
   const runner = (command, { cwd }) => {
     calls.push(command)
     if (command.startsWith('osv-scanner')) {
       scans += 1
-      return { status: 1, stdout: fixture(`osv-r${scans}.json`), stderr: '' }
+      return { status: 1, stdout: osv[scans - 1], stderr: '' }
     }
-    const lock = join(cwd, 'package-lock.json')
+    const lockPath = join(cwd, 'package-lock.json')
     const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
-    if (set) {
-      const pkgPath = join(cwd, 'package.json')
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-      pkg.dependencies[set[1]] = `^${set[2]}`
-      writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+    if (set || /^npm (update|install$)/.test(command)) {
+      const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+      if (set) {
+        const pkgPath = join(cwd, 'package.json')
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+        pkg.dependencies[set[1]] = `^${set[2]}`
+        writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+        lock.packages[`node_modules/${set[1]}`] = { version: set[2] }
+      }
+      lock.log.push(command)
+      writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
     }
-    if (set || /^npm (update|install$)/.test(command)) writeFileSync(lock, `${readFileSync(lock, 'utf8')}${command}\n`)
     return { status: 0, stdout: '', stderr: '' }
   }
   return { runner, calls, scans: () => scans }
 }
 
+// An osv-scanner JSON text: one High finding per [name, version, fixed].
+const osvOf = (...found) =>
+  JSON.stringify({
+    results: [{
+      source: { path: '/p/package-lock.json', type: 'lockfile' },
+      packages: found.map(([name, version, fixed]) => ({
+        package: { name, version, ecosystem: 'npm' },
+        vulnerabilities: [{ id: `GHSA-${name}`, aliases: [], affected: [{ package: { name, ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }] }],
+        groups: [{ ids: [`GHSA-${name}`], max_severity: '7.5' }]
+      }))
+    }]
+  })
+
+// A host project whose lock file installs `top` at the top level.
+function project({ dependencies = {}, top = {}, deps = {} } = {}) {
+  const { change } = host()
+  commitIn(change, 'package.json', `${JSON.stringify({ name: 'h', dependencies }, null, 2)}\n`, 'pkg')
+  const packages = { '': { name: 'h', dependencies }, ...Object.fromEntries(Object.entries(top).map(([n, v]) => [`node_modules/${n}`, { version: v }])) }
+  commitIn(change, 'package-lock.json', `${JSON.stringify({ lockfileVersion: 3, packages, log: [] }, null, 2)}\n`, 'lock')
+  commitIn(change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: 'npm', ...deps } }), 'settings')
+  return change
+}
+
 const cli = (root, runner) => (...argv) => run([...argv.slice(0, 1), ...(argv[0] === 'check' ? [] : ['--change', CHANGE]), ...argv.slice(1), '--root', root], { runner, fetcher, today: TODAY, delayMs: 0, which: () => '/usr/bin/osv-scanner' })
+const rulingsFile = (rulings) => {
+  const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
+  writeFileSync(file, JSON.stringify({ rulings }))
+  return file
+}
 
 describe('the dependency audit loop', () => {
   it('the loop closes what scripts can and hands the rest to the residual', async () => {
-    const { change } = host()
-    commitIn(change, 'package.json', `${JSON.stringify({ name: 'h', dependencies: { minimist: '^1.2.0' } }, null, 2)}\n`, 'pkg')
-    commitIn(change, 'package-lock.json', 'lock0\n', 'lock')
-    commitIn(change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: 'npm' } }), 'settings')
+    const change = project({ dependencies: { minimist: '^1.2.0' }, top: { minimist: '1.2.0', 'pkg-t': '1.0.0', 'pkg-m': '1.0.0' } })
     mkdirSync(join(change, 'src'), { recursive: true })
     commitIn(change, 'src/use.js', "import m from 'pkg-m'\nexport default m\n", 'use')
     const { runner, scans } = stub()
@@ -103,5 +135,71 @@ describe('the dependency audit loop', () => {
     const pkg = JSON.parse(readFileSync(join(change, 'package.json'), 'utf8'))
     assert.deepEqual(pkg.overrides, { 'pkg-t': '1.0.5' })
     assert.equal(pkg.dependencies.minimist, '^1.2.6')
+  })
+
+  it('a transitive finding that refresh cannot close gets the override round and ends done', async () => {
+    const change = project({ top: { 'pkg-t': '1.0.0' } })
+    const open = osvOf(['pkg-t', '1.0.0', '1.0.5'])
+    const { runner } = stub([open, open, osvOf()])
+    const d = cli(change, runner)
+    await d('isolate')
+    await d('baseline')
+    await d('scan', '--round', '1')
+    assert.deepEqual((await d('plan', '--round', '1')).loop.map((e) => e.kind), ['refresh'])
+    await d('apply', '--round', '1')
+    await d('scan', '--round', '2')
+    const c1 = await d('converge', '--round', '1')
+    assert.deepEqual([c1.next, c1.closed], ['round', []])
+    assert.deepEqual((await d('plan', '--round', '2')).loop.map((e) => e.kind), ['override'])
+    await d('apply', '--round', '2')
+    await d('scan', '--round', '3')
+    assert.equal((await d('converge', '--round', '2')).next, 'done')
+    assert.equal((await d('status')).step, 'review')
+  })
+
+  it('a loop entry still open at the round limit is a residual item, ruled and reported', async () => {
+    const change = project({ top: { 'pkg-t': '1.0.0' }, deps: { maxRounds: 1 } })
+    const open = osvOf(['pkg-t', '1.0.0', '1.0.5'])
+    const { runner } = stub([open, open, open])
+    const d = cli(change, runner)
+    await d('isolate')
+    await d('baseline')
+    await d('scan', '--round', '1')
+    await d('plan', '--round', '1')
+    await d('apply', '--round', '1')
+    await d('scan', '--round', '2')
+    assert.equal((await d('converge', '--round', '1')).next, 'residual')
+    assert.equal((await d('status')).step, 'residual')
+
+    const input = await d('residual-input')
+    assert.equal(input.items, 1)
+    const items = JSON.parse(/## Items\n\n```json\n([\s\S]*?)\n```/.exec(readFileSync(input.file, 'utf8'))[1])
+    assert.deepEqual(items.map((i) => [i.key, i.why, i.target]), [['pkg-t@1.0.0', 'loop-exhausted', '1.0.5']])
+
+    const decided = await d('decide', '--file', rulingsFile([{ key: 'pkg-t@1.0.0', kind: 'debt', note: 'later' }]))
+    assert.equal(decided.ok, true, JSON.stringify(decided))
+    assert.equal((await d('apply', '--rulings')).ok, true)
+    await d('scan', '--round', '3')
+    assert.equal((await d('status')).step, 'review')
+    const reported = await d('report')
+    assert.equal(reported.ok, true, reported.refusal)
+    assert.equal(reported.gate, 'Gate: 1 open')
+  })
+
+  it('a gate finding that the last scan brought in is a residual item', async () => {
+    const change = project({ top: { 'pkg-t': '1.0.0' }, deps: { maxRounds: 1 } })
+    const { runner } = stub([osvOf(['pkg-t', '1.0.0', '1.0.5']), osvOf(['pkg-n', '1.0.0', '2.0.0'])])
+    const d = cli(change, runner)
+    await d('isolate')
+    await d('baseline')
+    await d('scan', '--round', '1')
+    await d('plan', '--round', '1')
+    await d('apply', '--round', '1')
+    await d('scan', '--round', '2')
+    assert.equal((await d('converge', '--round', '1')).next, 'residual')
+    const input = await d('residual-input')
+    const items = JSON.parse(/## Items\n\n```json\n([\s\S]*?)\n```/.exec(readFileSync(input.file, 'utf8'))[1])
+    assert.deepEqual(items.map((i) => [i.key, i.why, i.kind, i.target, i.direct]), [['pkg-n@1.0.0', 'introduced', 'major', '2.0.0', false]])
+    assert.equal((await d('decide', '--file', rulingsFile([{ key: 'pkg-n@1.0.0', kind: 'debt', note: 'later' }]))).ok, true)
   })
 })

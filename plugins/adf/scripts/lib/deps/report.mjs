@@ -7,6 +7,7 @@ import { appendRecord, listRecords } from '../ledger.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
 import { readRecord, recordsDir, writeRecord } from './exec.mjs'
+import { rulingSites } from './sites.mjs'
 
 const CLASSES = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
 const DUE_DAYS = { 'runtime-medium': 90, 'runtime-low': 180, dev: 180 }
@@ -79,7 +80,7 @@ export function report(root, change, { today = today10(), env = process.env } = 
   const decisions = readRecord(root, change, 'decisions.json')
   const rulings = decisions?.rulings ?? []
   const ruled = new Map(rulings.map((r) => [r.key, r]))
-  const unruled = [...new Set(last.findings.filter((f) => f.gate && !ruled.has(site(f))).map(site))]
+  const unruled = rulingSites(root, change).filter((s) => !ruled.has(s.key)).map((s) => s.key)
   if (unruled.length > 0) throw new Refusal(`the last scan has gate findings with no ruling: ${unruled.join(', ')}; run deps.mjs decide first`)
 
   const unclosed = rulings.filter((r) => FIX_KINDS.has(r.kind) && last.findings.some((f) => f.gate && site(f) === r.key))
