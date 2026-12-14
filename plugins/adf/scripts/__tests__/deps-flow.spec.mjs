@@ -50,7 +50,7 @@ describe('the dependency audit loop', () => {
     const { change } = host()
     commitIn(change, 'package.json', `${JSON.stringify({ name: 'h', dependencies: { minimist: '^1.2.0' } }, null, 2)}\n`, 'pkg')
     commitIn(change, 'package-lock.json', 'lock0\n', 'lock')
-    commitIn(change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: 'npm', maxRounds: 2 } }), 'settings')
+    commitIn(change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: 'npm' } }), 'settings')
     mkdirSync(join(change, 'src'), { recursive: true })
     commitIn(change, 'src/use.js', "import m from 'pkg-m'\nexport default m\n", 'use')
     const { runner, scans } = stub()

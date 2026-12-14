@@ -25,9 +25,11 @@ export function converge(root, change, round, { maxRounds }) {
       if (keys.some((k) => present.has(k))) residual = true
     }
   }
+  // A round cannot close a finding whose site this round's plan put in the residual.
+  const parked = new Set((readRecord(root, change, `plan-r${round}.json`)?.residual ?? []).flatMap((e) => e.keys ?? []))
   let next = 'round'
   if (open.length === 0) next = residual ? 'residual' : 'done'
-  else if (closed.length === 0 || round + 1 > maxRounds) next = 'residual'
+  else if (closed.length === 0 || round + 1 > maxRounds || open.every((k) => parked.has(k))) next = 'residual'
   writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced })
   return { ok: true, next, open, closed, introduced }
 }

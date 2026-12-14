@@ -208,6 +208,15 @@ describe('deps.mjs converge', () => {
     assert.equal((await go(change)).next, 'done')
   })
 
+  it('only open findings that the plan put in the residual go to the residual under the cap', async () => {
+    const plan = (kind, residual) => ({ round: 1, entries: [{ key: 'b@1', keys: ['b@1'], kind }], loop: residual ? [] : [{ key: 'b@1' }], residual: residual ? [{ key: 'b@1', keys: ['b@1'], kind }] : [] })
+    for (const [kind, residual, next] of [['major', true, 'residual'], ['none', true, 'residual'], ['refresh', false, 'round']]) {
+      const change = records({ before: ['a@1', 'b@1'], after: ['b@1'] })
+      write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify(plan(kind, residual)))
+      assert.equal((await go(change)).next, next, kind)
+    }
+  })
+
   it('round 3 of 3 goes to the residual', async () => {
     const change = host().change
     const deps = join(change, 'adf/changes/add-x/deps')
