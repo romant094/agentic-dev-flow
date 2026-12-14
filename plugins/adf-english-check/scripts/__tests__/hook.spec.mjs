@@ -453,7 +453,7 @@ test('update.mjs commit checks the files its record lists, under the --worktree 
   assert.equal(hook(`node /p/scripts/update.mjs apply --to v0.2.0 --root ${r.root}`, '/').code, 0)
 })
 
-test('suite.mjs, settings.mjs, dup.mjs and plan.mjs check what they commit only with --commit', (t) => {
+test('suite.mjs, settings.mjs, deps.mjs, dup.mjs and plan.mjs check what they commit only with --commit', (t) => {
   const r = repo()
   t.after(() => rmSync(r.root, { recursive: true, force: true }))
   // settings.json is out of the default scope and plan.md is in the default exclusion.
@@ -472,6 +472,9 @@ test('suite.mjs, settings.mjs, dup.mjs and plan.mjs check what they commit only 
   const record = `node /p/scripts/settings.mjs set --key formatCommand --value null --root ${r.root}`
   assert.match(hook(`${record} --commit`, '/').stderr, /adf\/settings\.json:1: /)
   assert.equal(hook(record, '/').code, 0)
+  const deps = `node /p/scripts/deps.mjs settings --set '{"maxRounds":2}' --root ${r.root}`
+  assert.match(hook(`${deps} --commit`, '/').stderr, /adf\/settings\.json:1: /)
+  assert.equal(hook(deps, '/').code, 0)
   const mark = `node /p/scripts/dup.mjs mark --change x --file adf/changes/x/notes.md --existing a --why b --reason c --root ${r.root}`
   assert.match(hook(`${mark} --commit`, '/').stderr, /adf\/changes\/x\/notes\.md:1: /)
   assert.equal(hook(mark, '/').code, 0)
