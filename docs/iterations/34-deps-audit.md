@@ -101,7 +101,6 @@ Every step writes a JSON record under `adf/changes/<name>/deps/`. Each record ha
 | `apply-r<N>.json` | `deps.mjs apply` | the batch, each step's exit code and log path, the bisect, the commit |
 | `residual.json` | `deps.mjs residual-check` | the model's checked reply on the residual |
 | `decisions.json` | `deps.mjs decide` | the developer's ruling on each residual finding |
-| `verify.json` | `deps.mjs verify-check` | the model's checked verification |
 | `vex.json` | `deps.mjs report` | OpenVEX statements for the `not_affected` rulings |
 
 `deps.md` is the change's one artifact: goal, scope and, at the end, the summary that
@@ -185,21 +184,23 @@ change.
 
 - The JSON records hold the state and the decisions, and are committed.
 - Each command that a script runs (`osv-scanner`, install, build, tests) writes its full stdout
-  and stderr to `adf/changes/<name>/deps/logs/r<N>-<step>.log`. The record holds the log path,
-  the exit code and the last 40 lines of a failure. The logs are not committed; `.gitignore`
-  gets the line, and `runlog.mjs collect` packs them.
+  and stderr to `.superpowers/sdd/<name>/deps/logs/r<N>-<step>.log`. The record holds the log
+  path, the exit code and the last 40 lines of a failure. `.superpowers/` is ignored already, so
+  the logs are not committed, and `runlog.mjs collect` packs that directory.
 - `ledger.mjs session` records the phases `deps-scan`, `deps-fix`, `deps-residual`,
   `deps-decide`, `deps-verify` and `end`. A resume starts at the first open phase and the last
   record `r<N>`.
 
 ### D7. Verification by one agent
 
-After the last scan, one read-only agent, `deps-verify`, reads the diff of the branch, the
-changelogs of each updated package across its version range, and the records. It replies in
-`schema/deps-verify.schema.json`: behaviour that changed with no test that covers it (such as a
-new default), code edits of a major update that look incomplete, and dependency changes that no
-plan entry names. Each item has a severity. A blocking item goes back to the session to fix, then
-`apply` and `scan` run again. This step takes the place of the quick review and always runs.
+After the last scan, the change runs the review stage's one round, as a quick change does.
+Archive requires a PASS `review.md`, so the verification is that round, not a second mechanism.
+`deps.mjs review-context` adds a section to the reviewer's payload: each updated package and its
+version range, the lock-file changes that no plan entry names, and what to check: behaviour that
+changed with no test that covers it (such as a new default), code edits of a major update that
+look incomplete, and unplanned dependency changes. The findings use the existing review schema; a
+blocking finding goes back to the session to fix, then `deps.mjs tests` runs the build and the
+suite again. This round always runs.
 
 ### D8. Settings
 
@@ -260,7 +261,7 @@ finding again, and a `check` warns of the expired entries.
 5. `deps.mjs plan`: fixed versions, update kind, parent or override per manager.
 6. `deps.mjs apply` with the batch, the restore and the bisect; `converge`.
 7. `residual-input`, `residual-check`, `decide`, `apply --rulings`, and the agent `deps-residual`.
-8. `verify-input`, `verify-check` and the agent `deps-verify`.
+8. The review round of a `deps` change with the dependency context.
 9. `report`: `deps.md` summary, `vex.json`, debt entries; metrics group `deps` in `/adf:retro`.
 10. `skills/deps-audit/SKILL.md`, the Codex runtime map, the guide page, the roadmap row.
 11. Tests for each operation on fixtures (lock files of the three managers, `osv-scanner`
