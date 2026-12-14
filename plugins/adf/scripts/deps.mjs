@@ -38,6 +38,8 @@
 //   deps.mjs report --change <c> --root <worktree>
 //       writes deps.md's Policy and Summary, vex.json for the not_affected rulings and the due-dated
 //       debt in the ledger; refuses a gate finding with no ruling: { ok, gate, summary, vex, debts }
+//   deps.mjs status --change <c> --root <worktree>
+//       where a resume starts, from the records: { ok, step, round, scanRound }
 //   deps.mjs settings --set '<json patch>' [--commit] [--root <dir>]
 //       merges the patch over the `deps` settings key; --commit commits the settings file alone:
 //       { ok, deps, commit? }
@@ -55,6 +57,7 @@ import { plan } from './lib/deps/plan.mjs'
 import { report } from './lib/deps/report.mjs'
 import { applyRulings, decide, residualCheck, residualInput } from './lib/deps/residual.mjs'
 import { scan } from './lib/deps/scan.mjs'
+import { status } from './lib/deps/status.mjs'
 import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
 import { depsOf, readSettings, recordDeps, setMessage, SETTINGS_FILE } from './lib/settings.mjs'
@@ -74,6 +77,7 @@ export const USAGE = `usage:
   deps.mjs converge --change <name> --round <n> --root <worktree>
   deps.mjs review-context --change <name> --root <worktree>
   deps.mjs report --change <name> --root <worktree>
+  deps.mjs status --change <name> --root <worktree>
   deps.mjs settings --set <json patch> [--commit] [--root <dir>]`
 
 export class UsageError extends Error {}
@@ -87,7 +91,7 @@ const OPTIONS = {
   rulings: { type: 'boolean' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'], 'review-context': ['change'], report: ['change'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'], 'review-context': ['change'], report: ['change'], status: ['change'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
@@ -142,6 +146,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, runtim
         throw error
       }
     }
+    case 'status':
+      if (!values.change) usage('status needs --change <name>')
+      return status(root, values.change)
     case 'review-context':
       if (!values.change) usage('review-context needs --change <name>')
       return writeReviewContext(root, values.change)

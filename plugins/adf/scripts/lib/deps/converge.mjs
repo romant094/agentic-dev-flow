@@ -1,6 +1,6 @@
 // The decision after a round: did the updates close gate findings, and is another round worth it.
 import { Refusal } from './baseline.mjs'
-import { readRecord } from './exec.mjs'
+import { readRecord, writeRecord } from './exec.mjs'
 
 const gateKeys = (scan) => new Set(scan.findings.filter((f) => f.gate).map((f) => f.key))
 
@@ -28,5 +28,6 @@ export function converge(root, change, round, { maxRounds }) {
   let next = 'round'
   if (open.length === 0) next = residual ? 'residual' : 'done'
   else if (closed.length === 0 || round + 1 > maxRounds) next = 'residual'
+  writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced })
   return { ok: true, next, open, closed, introduced }
 }

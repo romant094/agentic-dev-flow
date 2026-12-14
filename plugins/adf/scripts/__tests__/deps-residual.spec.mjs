@@ -162,6 +162,8 @@ describe('deps.mjs apply --rulings', () => {
     assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
     assert.equal(JSON.parse(git(change, 'show', 'HEAD:package.json')).dependencies.minimist, '^2.0.0')
     assert.match(git(change, 'show', 'HEAD', '--name-only', '--format='), /apply-rulings\.json/)
+    assert.equal(out.rescanRound, 2)
+    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings.json')).rescanRound, 2)
     assert.equal(git(change, 'status', '--porcelain'), '')
   })
 

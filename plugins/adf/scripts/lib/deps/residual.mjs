@@ -12,6 +12,7 @@ import { renderSkeleton } from '../scope.mjs'
 import { depsOf, getSetting, readSettings } from '../settings.mjs'
 import { applyBatch } from './apply.mjs'
 import { Refusal } from './baseline.mjs'
+import { lastScanRound } from './status.mjs'
 import { depsSdd, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
 import { chooseManager, LOCKFILES } from './manager.mjs'
 
@@ -197,7 +198,7 @@ export function applyRulings(root, change, { runner } = {}) {
     }
   }
   const batch = touches ? applyBatch(root, change, 'rulings', entries, { runner, label: 'rulings-apply' }) : { steps: [], good: [], bad: [] }
-  const record = { round: lastRound(root, change), steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
+  const record = { round: lastRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
   const broken = entries.length === 0 ? batch.steps.find((st) => st.status !== 0) : undefined
   const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
   if (applied.size === 0 || broken || !touches) {

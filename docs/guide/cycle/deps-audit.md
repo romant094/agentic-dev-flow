@@ -77,6 +77,7 @@ Each step writes one JSON record under `adf/changes/<name>/deps/`, and the recor
 | `scan-r<n>.json` | Each finding: package, version, advisory, scope, CVSS, KEV, EPSS, class and gate. |
 | `plan-r<n>.json` | The fix of each finding. |
 | `apply-r<n>.json` | The batch, the good and the bad updates, the commit. |
+| `converge-r<n>.json` | The decision after round `n`: `next`, and the open, closed and introduced findings. |
 | `residual.json` | The checked reply of the agent. |
 | `decisions.json` | Your rulings. |
 | `apply-rulings.json` | The result of the rulings' update. |
@@ -86,7 +87,7 @@ The full output of each command that a script runs goes to `adf/changes/<name>/d
 
 After the loop, the whole suite and the build run once more. Then the change has one review round, as in [/adf:quick](quick.md), and the reviewer gets the dependency context: the changelog ranges, the plan and the dependency changes that no plan entry names. At the end, `report` writes the policy and the summary into `deps.md`. It writes `vex.json` and one debt entry for each `debt` ruling and each open Medium or Low runtime finding, with a due date. It refuses a gate finding that has no ruling. Then the archive steps run as for a quick change.
 
-Run `/adf:deps-audit <name>` again to resume. The command finds the first open step from the ledger and the records.
+Run `/adf:deps-audit <name>` again to resume. `deps.mjs status` reads the records and names the step to resume at, so the session infers nothing from the files.
 
 ## Settings
 

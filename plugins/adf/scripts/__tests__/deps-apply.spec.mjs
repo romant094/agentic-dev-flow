@@ -171,6 +171,13 @@ describe('deps.mjs converge', () => {
     assert.deepEqual(out, { ok: true, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [] })
   })
 
+  it('writes the decision to converge-r<n>.json', async () => {
+    const change = records({ before: ['a@1', 'b@1'], after: ['b@1'] })
+    await go(change)
+    const saved = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/converge-r1.json'), 'utf8'))
+    assert.deepEqual(saved, { round: 1, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [] })
+  })
+
   it('nothing closed goes to the residual', async () => {
     assert.equal((await go(records({ before: ['a@1'], after: ['a@1'] }))).next, 'residual')
   })

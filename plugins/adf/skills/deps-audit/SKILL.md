@@ -69,24 +69,29 @@ provision` no more for the change.
 
    Otherwise, a name that `find` lists is a change in flight; `<root>` is its root. Run
    `changes.mjs status --change <name> --root <root>`. A `schemaName` other than `deps` is
-   another cycle: say so, name its next command, and stop. For a `deps` change, find the first
-   open step with `ledger.mjs list --change <name> --root <root>` and the records in
-   `<root>/adf/changes/<name>/deps/`:
+   another cycle: say so, name its next command, and stop. For a `deps` change, run:
 
-   - No `isolated.json` in `<root>/.superpowers/sdd/<name>/deps/`: resume at step 3.
-   - `deps` is not `done` in `status`: resume at step 4.
-   - No `baseline.json`: resume at step 5.
-   - The last `scan-r<n>.json` has no `scan-r<n+1>.json` after its `apply-r<n>.json`: resume at
-     step 6, at that round.
-   - A `converge` for the last round gave `next` `residual`, and no `decisions.json`: resume at
-     step 7.
-   - `decisions.json` and no `apply-rulings.json`: resume at step 9.
-   - `adf/changes/<name>/review.md` is committed, and `review.mjs check --file <it>` gives
-     `verdict` `PASS`: resume at step 11.
-   - Otherwise: resume at step 10.
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" status --change <name> --root <root>
+   ```
 
-   Before you go on at a resume point, record its phase as the step states it, with `ledger.mjs
-   session --change <name> --phase <phase> --root <root>`.
+   Resume at the step that `step` names. `round` is the round for the loop call, and
+   `scanRound` is the round for the next `scan`:
+
+   | `step` | Resume at |
+   |---|---|
+   | `isolate` | step 3, at the provision and the isolation |
+   | `baseline` | step 4 when `deps` is not `done` in `changes.mjs status`, else step 5 |
+   | `scan`, `plan`, `apply`, `converge` | step 6, at that call, for `round` |
+   | `residual` | step 7 |
+   | `decide` | step 8 |
+   | `rulings` | step 9, at `apply --rulings` |
+   | `rescan` | step 9, at the scan, for `scanRound` |
+   | `review` | step 10; step 11 when `adf/changes/<name>/review.md` is committed and `review.mjs check --file <it>` gives `verdict` `PASS` |
+
+   On a resume at step 5 or later, run the `forge.mjs open` call of step 4 first: it reuses an
+   open merge request. Before you go on at a resume point, record its phase as the step states it,
+   with `ledger.mjs session --change <name> --phase <phase> --root <root>`.
 
    A name that neither call lists is a new change. Without a name, name it
    `deps-audit-<YYYYMMDD>` in local time. Say the name.
@@ -98,7 +103,7 @@ provision` no more for the change.
    ```
 
    If `ok` is false, show `refusal` and create nothing. If `workspace.exists`, the change is in
-   flight: resume it as in step 2. Then get the branch, as quick step 5 does:
+   flight: run `deps.mjs status` as in step 2, and resume there. A new change gets its branch, as quick step 5 does:
    `workspace.mjs suggest --change <name> --type fix`, one question for the base (`bases`) and
    the branch name (`branch`), and an explicit answer. Then:
 
@@ -108,8 +113,8 @@ provision` no more for the change.
 
    If it refuses, show `refusal` or `error` and stop. `root` is the worktree. Every later step
    passes `--change <name> --root <root>`, and runs git with `git -C <root>`. Say: "Working on
-   `<branch>` in `<root>`, base `<base>`." Then provision the worktree once, show its `report`,
-   isolate it, and record the phase:
+   `<branch>` in `<root>`, base `<base>`." Then provision the worktree and isolate it. Run the provision only here, as the pair with
+   `isolate`: step 3 is the only place that runs it. Show its `report`, and record the phase:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.mjs" provision --change <name> --root <root>
@@ -179,7 +184,7 @@ provision` no more for the change.
    ```
 
    On `ok: false`, send `errors` to the same agent once. After a second refusal, go to step 8
-   with no recommendation.
+   with the items of `file` from the input and no recommendation.
 
 8. **Rule on each item.** Record the phase `deps-decide`. For each item of `items`, ask the
    developer one question: show the `reachable` and `reachableWhy`, the `breaking` changes and
@@ -207,9 +212,8 @@ provision` no more for the change.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" scan --change <name> --round <m> --root <root>
    ```
 
-   Here `<m>` is the round after the last scan record. On `ok: false`, show `refusal` and the failed log, fix the code, commit, and run
-   `apply --rulings` again. A gate finding that is still open after its fix ruling goes back to
-   step 8 once. After that, ask the developer to rule `debt`.
+   Here `<m>` is the `rescanRound` of the `apply --rulings` result, or `scanRound` of `deps.mjs status`. On `ok: false`, show `refusal` and the failed log, fix the code, commit, and run
+   `apply --rulings` again.
 
 10. **Review.** Record the phase `deps-verify`. Run the whole suite and the build, then write the
     dependency context of the reviewer. Run `review-context` right before `review.mjs input`:
@@ -232,7 +236,7 @@ provision` no more for the change.
     ```
 
     On a refusal that names a gate finding with no ruling, or a fix that did not close one, go
-    back to step 8 once. After that, ask the developer to rule `debt`. Show the `report`. Commit
+    back to step 8 once for it. After that, the developer rules `debt`. Show the `report`. Commit
     `deps.md` and the records under `adf/changes/<name>/deps/` with `commit.mjs`. Then run the
     archive's steps as quick step 9 states them, from `archive.mjs next`. The `merge` step is
     skipped, as for a quick change. An archive refusal names `/adf:deps-audit <name>`: run this
