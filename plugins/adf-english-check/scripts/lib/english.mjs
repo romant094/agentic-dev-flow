@@ -270,6 +270,8 @@ export const CORE_COMMIT_SCRIPTS = {
     if (args[0] === 'set') return [`${FLOW_ROOT}/settings.json`]
     return null
   },
+  // deps.mjs settings --set <json> --commit: the flow's settings.
+  'deps.mjs': (args) => (args[0] === 'settings' && args.includes('--commit') ? [`${FLOW_ROOT}/settings.json`] : null),
   // settings.mjs set --key <k> --value <json> --commit: the flow's settings.
   'settings.mjs': (args) => (args[0] === 'set' && args.includes('--commit') ? [`${FLOW_ROOT}/settings.json`] : null),
   // dup.mjs mark --file <path> --commit: the marked file.

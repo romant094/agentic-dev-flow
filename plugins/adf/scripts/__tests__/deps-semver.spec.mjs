@@ -1,0 +1,33 @@
+// lib/deps/semver.mjs: precedence, the kind of a step, the lowest fixed version of an OSV range.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { compare, kindOf, lowestFixed, parse } from '../lib/deps/semver.mjs'
+
+test('compare orders by semver 2.0 precedence', () => {
+  assert.equal(compare('1.2.3', '1.10.0'), -1)
+  assert.equal(compare('1.0.0-rc.1', '1.0.0'), -1)
+  assert.equal(compare('v2.0.0', '2.0.0'), 0)
+  assert.equal(compare('1.0.0-alpha.2', '1.0.0-alpha.10'), -1)
+  assert.equal(compare('1.0.0-alpha', '1.0.0-alpha.1'), -1)
+})
+
+test('parse drops build metadata and refuses a non-version', () => {
+  assert.deepEqual(parse('v1.2.3-rc.1+build.5'), { major: 1, minor: 2, patch: 3, pre: ['rc', '1'] })
+  assert.equal(parse('latest'), null)
+})
+
+test('kindOf names the step, and a 0.x minor step is major', () => {
+  assert.equal(kindOf('1.2.3', '1.2.9'), 'patch')
+  assert.equal(kindOf('1.2.3', '1.4.0'), 'minor')
+  assert.equal(kindOf('1.2.3', '2.0.1'), 'major')
+  assert.equal(kindOf('0.3.1', '0.4.0'), 'major')
+})
+
+test('lowestFixed picks the fix of the range that holds the installed version', () => {
+  assert.equal(lowestFixed('4.17.15', [{ introduced: '0' }, { fixed: '4.17.21' }]), '4.17.21')
+  const two = [{ introduced: '0' }, { fixed: '1.2.6' }, { introduced: '1.3.0' }, { fixed: '1.3.2' }]
+  assert.equal(lowestFixed('1.3.0', two), '1.3.2')
+  assert.equal(lowestFixed('1.2.0', two), '1.2.6')
+  assert.equal(lowestFixed('1.2.7', two), null)
+  assert.equal(lowestFixed('1.0.0', [{ introduced: '0' }, { last_affected: '2.0.0' }]), null)
+})
