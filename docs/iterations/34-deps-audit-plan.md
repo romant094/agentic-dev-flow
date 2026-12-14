@@ -26,7 +26,7 @@
 
 ## Rulings on what the design leaves open, and on drift since 19fdab8
 
-1. **Logs go under `.superpowers/sdd/<change>/deps/logs/`, not `adf/changes/<name>/deps/logs/`.** `.superpowers/` is ignored already, `/adf:update` never adds `.gitignore` lines, and `runlog.mjs collect` copies the whole `.superpowers/sdd/<change>/` tree. So no `.gitignore` change. The committed JSON records stay under `adf/changes/<name>/deps/`.
+1. **Logs go under `adf/changes/<name>/deps/logs/`, and the flow ignores them** (the developer's decision, 2026-12-14). `host-files.mjs` `IGNORED` gains `adf/changes/*/deps/logs/`; `/adf:init` adds it as today, and `/adf:update apply` now calls `ignoreLocalDirs` in the update worktree and commits `.gitignore` when it added a line. `apply` runs from `<clones.new>` (`skills/update/SKILL.md:102`), so the new list reaches a project on the update to this release. `runlog.mjs collect` copies `adf/changes/<name>/` whole, ignored files included, so it packs the logs. The committed JSON records sit next to them in `adf/changes/<name>/deps/`.
 2. **The verification agent is the review stage's one round** (D7). Archive requires a PASS `review.md` from `review-state.mjs` for every change. The `deps` cycle runs the quick review path; `deps.mjs review-context` writes `.superpowers/sdd/<change>/deps/review-context.md` (the changelog ranges, the plan, the unplanned dependency changes), and `review.mjs input` appends it to the reviewer's payload for a `deps` change. The reviewer's findings use the existing `review-findings.schema.json`. No `deps-verify.schema.json`.
 3. **One review round for `deps`**, as for quick: `review-state.mjs` reads the cycle with `oneRoundCycle(root, change)` (`quick` or `deps`), and for `deps` the tests record is `.superpowers/sdd/<change>/deps/tests.json`, written by `deps.mjs tests` in the shape of `quick/tests.json` (`{ command, commit, status, output }`), with the whole suite and the build.
 4. **Debt has no due date** (`contract/debt-format.md`). An open Medium or Low runtime finding and a `debt` ruling become a ledger `debt` record (`what`, `reason`) written by `deps.mjs report`; `what` ends with `(due YYYY-MM-DD)`. Archive's `unplaced` then makes the session place each one, as for any change.
@@ -46,10 +46,10 @@
 ## Review Focus
 
 1. A project whose baseline build already fails: `baseline` stops with the log path, and nothing is updated (Task 4, `baseline refuses a failing build and writes no scan`).
-2. An update batch in which one of four updates breaks the tests: bisect isolates exactly that one, the other three are committed, and `package.json` and the lock file equal the committed ones after the run (Task 7, `bisect commits the good updates and sends the bad one to the residual`).
-3. A round whose updates bring in a new vulnerable transitive package: `converge` returns `round`, and the next plan holds the new finding (Task 7, `a new finding from an update enters the next round`).
+2. An update batch in which one of four updates breaks the tests: bisect isolates exactly that one, the other three are committed, and `package.json` and the lock file equal the committed ones after the run (Task 8, `bisect commits the good updates and sends the bad one to the residual`).
+3. A round whose updates bring in a new vulnerable transitive package: `converge` returns `round`, and the next plan holds the new finding (Task 8, `a new finding from an update enters the next round`).
 4. The main checkout's `node_modules` after `isolate` and `apply` in a worktree provisioned with links: no entry of main changed (Task 4, `isolate leaves the main checkout's node_modules as it was`).
-5. An `exclude` or `accept` entry whose `until` is in the past: the finding is back in the gate, and `check` warns (Task 5, `an expired accept entry puts the finding back`).
+5. An `exclude` or `accept` entry whose `until` is in the past: the finding is back in the gate, and `check` warns (Task 6, `an expired accept entry puts the finding back`).
 
 ---
 
@@ -205,8 +205,9 @@
     ```js
     export const depsSdd = (root, change) => join(sddDir(root, change), 'deps')
     export const recordsDir = (root, change) => join(root, CHANGES_DIR, change, 'deps')
+    export const logsDir = (root, change) => join(recordsDir(root, change), 'logs')
     export const defaultRunner = (command, { cwd }) => spawnSync(command, { cwd, shell: true, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
-    // Runs one command, writes its full output to logs/<name>.log, returns the step record.
+    // Runs one command, writes its full output to logsDir/<name>.log, returns the step record.
     export function step(root, change, name, command, { cwd = root, runner = defaultRunner } = {})
       // -> { name, command, status, log: '<path relative to root>', tail: string[] } ; tail = last 40 lines when status !== 0, else []
     export function writeRecord(root, change, file, value)   // JSON, two spaces, final newline, under recordsDir
@@ -214,17 +215,37 @@
     ```
   - `lib/deps/isolate.mjs`: `isolate(root, change, { runner }) -> { ok, removed: string[], install: step }`: finds `node_modules` at the root and at each workspace directory (from `package.json` `workspaces`, array or `{ packages }`, glob `*` one segment), removes each with `rmSync(path, { recursive: true, force: true })` after `lstatSync` (a link is unlinked, never followed), runs `COMMANDS[m].ci`, writes `.superpowers/sdd/<change>/deps/isolated.json` `{ at, manager, status }`. A failed install is `ok: false` with the step.
   - `deps.mjs baseline --change <c> --root <wt>`: `buildCommand` then `wholeSuiteCommand` through `step`; writes `adf/changes/<c>/deps/baseline.json` `{ commit, build: step, tests: step }`; `ok` false when either failed, with `report: "the project fails before any update: <name> exit <n>, log <path>; fix the project first"`. Refuses without `isolated.json`.
-  - `deps.mjs tests --change <c> --root <wt>`: build and suite at HEAD; writes `.superpowers/sdd/<c>/deps/tests.json` `{ command: '<build> && <suite>', commit, status, output }` (`status` is the first non-zero, else 0; `output` the tail) for `review-state` (Task 9).
+  - `deps.mjs tests --change <c> --root <wt>`: build and suite at HEAD; writes `.superpowers/sdd/<c>/deps/tests.json` `{ command: '<build> && <suite>', commit, status, output }` (`status` is the first non-zero, else 0; `output` the tail) for `review-state` (Task 10).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `deps-exec.spec.mjs`: `step` with a stub runner returning status 2 and 100 lines writes the full text to `.superpowers/sdd/c/deps/logs/build.log` and returns 40 lines of tail; status 0 → `tail: []`.
+  - `deps-exec.spec.mjs`: `step` with a stub runner returning status 2 and 100 lines writes the full text to `adf/changes/c/deps/logs/build.log` and returns 40 lines of tail; status 0 → `tail: []`.
   - `deps-isolate.spec.mjs`: `isolate leaves the main checkout's node_modules as it was`: a `host()` repo with `package.json` (`workspaces: ['packages/*']`), main `node_modules/pkg-a/index.js` and `packages/w/node_modules/pkg-b/index.js`; in the change worktree make `node_modules` a link to main's and `packages/w/node_modules/pkg-b` a link to main's entry (as `adf-npm-workspaces` does); run `isolate` with a stub runner that records the command and creates `node_modules/.installed`; assert main's two files still exist with the same content, the worktree's `node_modules` is a real directory holding `.installed`, the runner got `npm ci` with `cwd` the worktree, and `isolated.json` exists. `baseline refuses a failing build and writes no scan`: stub runner status 1 for the build → `ok: false`, report names the log, no `scan-r1.json` exists, the suite command never ran. `baseline refuses without isolate`.
 - [ ] **Step 2: Run** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" node --import ./test/env.mjs --test plugins/adf/scripts/__tests__/deps-exec.spec.mjs plugins/adf/scripts/__tests__/deps-isolate.spec.mjs`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Add `'deps.mjs'` to `CORE_COMMIT_SCRIPTS` (it commits from Task 7 on; `flow-regression.spec.mjs:365-379` reads it). Bump `adf-english-check` patch, its marketplace entry, run `node scripts/manifests.mjs`. `CHANGELOG.md` `### Changed`: `- \`adf-english-check\` knows \`deps.mjs\` as a core script that commits.`
+- [ ] **Step 3: Implement.** Add `'deps.mjs'` to `CORE_COMMIT_SCRIPTS` (it commits from Task 8 on; `flow-regression.spec.mjs:365-379` reads it). Bump `adf-english-check` patch, its marketplace entry, run `node scripts/manifests.mjs`. `CHANGELOG.md` `### Changed`: `- \`adf-english-check\` knows \`deps.mjs\` as a core script that commits.`
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/deps plugins/adf/scripts/deps.mjs plugins/adf/scripts/__tests__/deps-exec.spec.mjs plugins/adf/scripts/__tests__/deps-isolate.spec.mjs plugins/adf-english-check .claude-plugin/marketplace.json CHANGELOG.md && git commit -m "feat(adf): deps.mjs isolates the worktree install and proves the baseline, every command logged" && git push`.
 
-### Task 5: `deps.mjs scan`
+### Task 5: The logs line in `.gitignore`, also on `/adf:update`
+
+**Files:**
+- Modify: `plugins/adf/scripts/lib/host-files.mjs:22` (`IGNORED`)
+- Modify: `plugins/adf/scripts/lib/update.mjs:604-612` (`applyUpdate`), `:18` (import `ignoreLocalDirs`)
+- Modify: `plugins/adf/skills/update/SKILL.md` (the apply step names the `.gitignore` line in its report), `docs/guide/concepts/host-files.md`, `docs/guide/update.md`
+- Test: `plugins/adf/scripts/__tests__/registry.spec.mjs:319`, `update-apply.spec.mjs`
+
+**Interfaces:**
+- Consumes: `logsDir` (Task 4).
+- Produces:
+  - `IGNORED = [\`${WORKTREES_DIR}/\`, '.superpowers/', 'docs/superpowers/', '.adf/*', 'adf/changes/*/deps/logs/']`.
+  - `applyUpdate`: after the writes loop, `const ignore = ignoreLocalDirs(worktree)`; when `ignore.added.length > 0`, push `'.gitignore'` into `written` (before the record is written, so `commitUpdate` stages it too), and return `gitignore: ignore.added` in the result.
+
+- [ ] **Step 1: Write the failing tests.** `registry.spec.mjs:319`: the expected list gains `'adf/changes/*/deps/logs/'` after `'.adf/*'`. A new `registry.spec.mjs` test `the deps logs line ignores a log and no record`: after `ignoreLocalDirs(root)`, `git check-ignore -q adf/changes/x/deps/logs/r1-scan.log` succeeds and `git check-ignore -q adf/changes/x/deps/scan-r1.json` fails; a second call adds nothing. `update-apply.spec.mjs`: `apply adds the missing ignore lines and commits .gitignore` (mirror an existing apply test: a host whose `.gitignore` lacks the line; after `applyUpdate`, `result.gitignore` holds it, `written` includes `.gitignore`, and the update commit's tree has the line); `apply leaves .gitignore alone when every line is present` (`written` has no `.gitignore`).
+- [ ] **Step 2: Run** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" node --import ./test/env.mjs --test plugins/adf/scripts/__tests__/registry.spec.mjs plugins/adf/scripts/__tests__/update-apply.spec.mjs`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces block, the skill line and the two guide pages. `CHANGELOG.md` `### Changed`: `- \`/adf:update\` adds the \`.gitignore\` lines the flow needs and that the project lacks, as \`/adf:init\` does. This release adds \`adf/changes/*/deps/logs/\`.`
+- [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
+- [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/host-files.mjs plugins/adf/scripts/lib/update.mjs plugins/adf/skills/update/SKILL.md docs/guide plugins/adf/scripts/__tests__/registry.spec.mjs plugins/adf/scripts/__tests__/update-apply.spec.mjs CHANGELOG.md && git commit -m "feat(adf): ignore the deps logs, and /adf:update adds the missing ignore lines" && git push`.
+
+### Task 6: `deps.mjs scan`
 
 **Files:**
 - Create: `plugins/adf/scripts/lib/deps/scan.mjs`, `plugins/adf/scripts/lib/deps/enrich.mjs`, `plugins/adf/schema/deps/scan.schema.json`
@@ -255,7 +276,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/deps plugins/adf/schema/deps/scan.schema.json plugins/adf/scripts/deps.mjs plugins/adf/scripts/__tests__/deps-scan.spec.mjs plugins/adf/scripts/__tests__/fixtures/deps && git commit -m "feat(adf): deps.mjs scan classifies each finding by KEV, malware, scope and CVSS" && git push`.
 
-### Task 6: `deps.mjs plan`
+### Task 7: `deps.mjs plan`
 
 **Files:**
 - Create: `plugins/adf/scripts/lib/deps/plan.mjs`, `plugins/adf/schema/deps/plan.schema.json`
@@ -263,7 +284,7 @@
 - Test: `plugins/adf/scripts/__tests__/deps-plan.spec.mjs`
 
 **Interfaces:**
-- Consumes: `lowestFixed`, `kindOf`, `compare` (Task 3); `scan-r<n>.json` (Task 5); `readRecord`, `writeRecord` (Task 4).
+- Consumes: `lowestFixed`, `kindOf`, `compare` (Task 3); `scan-r<n>.json` (Task 6); `readRecord`, `writeRecord` (Task 4).
 - Produces:
   - `planFindings(scan, { pkg, hold, previous }) -> Entry[]`, `pkg` the root `package.json` object, `previous` the plan of round n−1 or null. For each finding with `gate` true, or with a `patch`/`minor` fix available (D1: Medium, Low and dev close when cheap):
     - `target`: the highest `lowestFixed` over its ids' ranges (every id of the group must be fixed), or null.
@@ -279,7 +300,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/deps/plan.mjs plugins/adf/schema/deps/plan.schema.json plugins/adf/scripts/deps.mjs plugins/adf/scripts/__tests__/deps-plan.spec.mjs && git commit -m "feat(adf): deps.mjs plan picks the fix of each finding: refresh, bump, override, major or none" && git push`.
 
-### Task 7: `deps.mjs apply` and `converge`
+### Task 8: `deps.mjs apply` and `converge`
 
 **Files:**
 - Create: `plugins/adf/scripts/lib/deps/apply.mjs`, `plugins/adf/scripts/lib/deps/converge.mjs`
@@ -287,7 +308,7 @@
 - Test: `plugins/adf/scripts/__tests__/deps-apply.spec.mjs`
 
 **Interfaces:**
-- Consumes: `step`, `writeRecord` (Task 4); `COMMANDS`, `OVERRIDE_FIELD` (Task 3); `plan-r<n>.json` (Task 6); `commitPaths` (`lib/commit.mjs`); `scan` (Task 5).
+- Consumes: `step`, `writeRecord` (Task 4); `COMMANDS`, `OVERRIDE_FIELD` (Task 3); `plan-r<n>.json` (Task 7); `commitPaths` (`lib/commit.mjs`); `scan` (Task 6).
 - Produces:
   - `applyBatch(root, change, round, entries, { runner }) -> { ok, steps, good: key[], bad: [{ key, log }] }`:
     1. `snapshot = { pkg: read package.json, lock: read lock file }`.
@@ -323,7 +344,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/deps plugins/adf/scripts/deps.mjs plugins/adf/scripts/__tests__/deps-apply.spec.mjs && git commit -m "feat(adf): deps.mjs apply updates in one batch, bisects a failure, and converge decides the next round" && git push`.
 
-### Task 8: The residual, the rulings and their execution
+### Task 9: The residual, the rulings and their execution
 
 **Files:**
 - Create: `plugins/adf/scripts/lib/deps/residual.mjs`, `plugins/adf/schema/deps-residual.schema.json`, `plugins/adf/schema/prompts/deps-residual.md`
@@ -348,7 +369,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/deps/residual.mjs plugins/adf/schema/deps-residual.schema.json plugins/adf/schema/prompts/deps-residual.md plugins/adf/scripts/lib/dispatch.mjs plugins/adf/scripts/deps.mjs plugins/adf/scripts/__tests__/deps-residual.spec.mjs && git commit -m "feat(adf): the deps residual: one agent judges, the developer rules, deps.mjs applies the rulings" && git push`.
 
-### Task 9: The review round of a `deps` change
+### Task 10: The review round of a `deps` change
 
 **Files:**
 - Modify: `plugins/adf/scripts/lib/review-state.mjs:56-58,237,684-744` (one-round cycles and their tests record)
@@ -369,7 +390,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/review-state.mjs plugins/adf/scripts/lib/review.mjs plugins/adf/scripts/lib/deps/context.mjs plugins/adf/scripts/deps.mjs plugins/adf/scripts/__tests__/review-state.spec.mjs plugins/adf/scripts/__tests__/review.spec.mjs plugins/adf/scripts/__tests__/deps-context.spec.mjs && git commit -m "feat(adf): a deps change gets one review round with the dependency context" && git push`.
 
-### Task 10: `deps.mjs report` and archive
+### Task 11: `deps.mjs report` and archive
 
 **Files:**
 - Create: `plugins/adf/scripts/lib/deps/report.mjs`
@@ -391,7 +412,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/lib/deps/report.mjs plugins/adf/scripts/deps.mjs plugins/adf/scripts/lib/archive.mjs plugins/adf/scripts/__tests__/deps-report.spec.mjs plugins/adf/scripts/__tests__/archive.spec.mjs && git commit -m "feat(adf): deps.mjs report writes the summary, the VEX and the due-dated debt; archive knows a deps change" && git push`.
 
-### Task 11: Metrics and retro
+### Task 12: Metrics and retro
 
 **Files:**
 - Modify: `plugins/adf/schema/metrics.schema.json:22`, `plugins/adf/contract/metrics-format.md:33`
@@ -407,7 +428,7 @@
 - [ ] **Step 4: Run** the command of Step 2. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/schema/metrics.schema.json plugins/adf/contract/metrics-format.md plugins/adf/scripts/lib/metrics.mjs plugins/adf/scripts/lib/window.mjs plugins/adf/scripts/lib/retro.mjs plugins/adf/scripts/lib/retro-render.mjs docs/guide/concepts/metrics.md docs/guide/cycle/retro.md plugins/adf/scripts/__tests__/metrics.spec.mjs plugins/adf/scripts/__tests__/window.spec.mjs plugins/adf/scripts/__tests__/retro.spec.mjs && git commit -m "feat(adf): metrics and retro report the dependency audit as a cycle of its own" && git push`.
 
-### Task 12: The skill, the guide and the README
+### Task 13: The skill, the guide and the README
 
 **Files:**
 - Create: `plugins/adf/skills/deps-audit/SKILL.md`, `docs/guide/cycle/deps-audit.md`
@@ -437,7 +458,7 @@
 - [ ] **Step 4: Run** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test`. Expected: PASS.
 - [ ] **Step 5: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/skills/deps-audit plugins/adf/scripts/__tests__/skills.spec.mjs docs/guide/cycle/deps-audit.md docs/guide/cycle/README.md docs/guide/README.md README.md && git commit -m "feat(adf): the /adf:deps-audit skill and its guide page" && git push`.
 
-### Task 13: The whole loop on a fixture project
+### Task 14: The whole loop on a fixture project
 
 **Files:**
 - Create: `plugins/adf/scripts/__tests__/deps-flow.spec.mjs`, fixtures `plugins/adf/scripts/__tests__/fixtures/deps/osv-r1.json`, `osv-r2.json`, `osv-r3.json`
@@ -446,5 +467,5 @@
 - Consumes: every command of `deps.mjs`.
 
 - [ ] **Step 1: Write the test** `the loop closes what scripts can and hands the rest to the residual`: a `host()` worktree, `package.json` with `minimist ^1.2.0` (direct) and a lock file; stub runner: `osv-scanner` returns `osv-r1.json` (minimist KEV, `pkg-t` transitive High fixed same major, `pkg-m` High fixed only in the next major), then `osv-r2.json` (minimist closed; `pkg-t` still open after `refresh`), then `osv-r3.json` (`pkg-t` closed by `override`); every install, build and suite returns 0. Run `check`, `isolate`, `baseline`, then rounds 1 and 2 of scan, plan, apply, scan, converge. Assert: round 1 plan kinds `bump` (minimist), `refresh` (pkg-t), `major` (pkg-m); round 2 plan `override` (pkg-t); `converge --round 2` gives `residual`; `residual-input` lists `pkg-m` alone; two commits from the loop; `package.json` holds the override for `pkg-t`.
-- [ ] **Step 2: Run** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" node --import ./test/env.mjs --test plugins/adf/scripts/__tests__/deps-flow.spec.mjs`. Expected: PASS when Tasks 1–12 are right; a failure is a defect of the task that owns the failing command: fix it there.
+- [ ] **Step 2: Run** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" node --import ./test/env.mjs --test plugins/adf/scripts/__tests__/deps-flow.spec.mjs`. Expected: PASS when Tasks 1–13 are right; a failure is a defect of the task that owns the failing command: fix it there.
 - [ ] **Step 3: Commit and push:** `PATH="$HOME/.nvm/versions/node/v22.23.2/bin:$PATH" npm test && git add plugins/adf/scripts/__tests__/deps-flow.spec.mjs plugins/adf/scripts/__tests__/fixtures/deps && git commit -m "test(adf): the dependency audit loop on a fixture project" && git push`.

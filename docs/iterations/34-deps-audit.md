@@ -184,9 +184,10 @@ change.
 
 - The JSON records hold the state and the decisions, and are committed.
 - Each command that a script runs (`osv-scanner`, install, build, tests) writes its full stdout
-  and stderr to `.superpowers/sdd/<name>/deps/logs/r<N>-<step>.log`. The record holds the log
-  path, the exit code and the last 40 lines of a failure. `.superpowers/` is ignored already, so
-  the logs are not committed, and `runlog.mjs collect` packs that directory.
+  and stderr to `adf/changes/<name>/deps/logs/r<N>-<step>.log`. The record holds the log path,
+  the exit code and the last 40 lines of a failure. The logs are not committed: `/adf:init`
+  writes the `.gitignore` line `adf/changes/*/deps/logs/`, and `/adf:update` now adds every
+  ignore line the flow needs and the project lacks. `runlog.mjs collect` packs the logs.
 - `ledger.mjs session` records the phases `deps-scan`, `deps-fix`, `deps-residual`,
   `deps-decide`, `deps-verify` and `end`. A resume starts at the first open phase and the last
   record `r<N>`.
