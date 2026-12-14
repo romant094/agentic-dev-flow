@@ -18,7 +18,7 @@ const pkg = { dependencies: { lodash: '^4.17.0' } }
 describe('planFindings', () => {
   it('a direct same-major fix is a bump', () => {
     const [e] = planFindings(scanOf(finding()), { pkg })
-    assert.deepEqual(e, { key: 'lodash@4.17.0', package: 'lodash', version: '4.17.0', target: '4.17.21', kind: 'bump', direct: true, class: 'runtime-high', gate: true })
+    assert.deepEqual(e, { key: 'lodash@4.17.0', package: 'lodash', version: '4.17.0', target: '4.17.21', kind: 'bump', direct: true, keys: ['lodash@4.17.0'], class: 'runtime-high', gate: true })
   })
 
   it('a transitive fix is refresh first and override in the next round', () => {
@@ -73,6 +73,40 @@ describe('planFindings', () => {
     assert.equal(planFindings(scanOf(finding({ ...dev })), { pkg }).length, 1)
     assert.deepEqual(planFindings(scanOf(finding({ ...dev, affected: fixedIn('5.0.0') })), { pkg }), [])
     assert.deepEqual(planFindings(scanOf(finding({ ...dev, affected: [{ id: 'x', ranges: [] }] })), { pkg }), [])
+  })
+})
+
+describe('planFindings install sites', () => {
+  it('two versions of one package give two entries with their own targets and kinds', () => {
+    const a = finding({ package: 'pkg', key: 'pkg@1.2.0', version: '1.2.0', affected: fixedIn('1.2.5') })
+    const b = finding({ package: 'pkg', key: 'pkg@0.9.0', version: '0.9.0', affected: fixedIn('0.9.5') })
+    const entries = planFindings(scanOf(a, b), { pkg })
+    assert.deepEqual(entries.map((e) => [e.key, e.target, e.kind]), [['pkg@1.2.0', '1.2.5', 'refresh'], ['pkg@0.9.0', '0.9.5', 'major']])
+  })
+
+  it('two advisory findings of one site give one entry with both keys and the worst class', () => {
+    const a = finding({ key: 'z-key', class: 'runtime-low', gate: false })
+    const b = finding({ key: 'a-key', class: 'kev', gate: true, affected: fixedIn('4.17.30') })
+    const entries = planFindings(scanOf(a, b), { pkg })
+    assert.equal(entries.length, 1)
+    assert.deepEqual(entries[0].keys, ['a-key', 'z-key'])
+    assert.equal(entries[0].key, 'lodash@4.17.0')
+    assert.equal(entries[0].class, 'kev')
+    assert.equal(entries[0].gate, true)
+  })
+
+  it('the site key is the same whichever finding comes first', () => {
+    const a = finding({ key: 'k1' })
+    const b = finding({ key: 'k2', class: 'dev', gate: false })
+    assert.deepEqual(planFindings(scanOf(a, b), { pkg }), planFindings(scanOf(b, a), { pkg }))
+  })
+
+  it('a site that was refresh in round 1 and override in round 2 stays override in round 3', () => {
+    const f = finding({ package: 'qs', key: 'qs@6.0.0', version: '6.0.0', affected: fixedIn('6.0.4') })
+    const r1 = planFindings(scanOf(f), { pkg })
+    const r2 = planFindings(scanOf(f), { pkg, previous: { entries: r1 } })
+    const r3 = planFindings(scanOf(f), { pkg, previous: { entries: r2 } })
+    assert.deepEqual([r1[0].kind, r2[0].kind, r3[0].kind], ['refresh', 'override', 'override'])
   })
 })
 

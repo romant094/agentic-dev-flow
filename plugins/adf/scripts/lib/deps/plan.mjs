@@ -10,6 +10,7 @@ import { compare, kindOf, lowestFixed, parse } from './semver.mjs'
 
 const SCHEMA = join(import.meta.dirname, '..', '..', '..', 'schema', 'deps', 'plan.schema.json')
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
+const CLASS_ORDER = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
 const LOOP = new Set(['refresh', 'bump', 'override'])
 
 const safe = (fn) => {
@@ -43,24 +44,26 @@ export function targetOf(finding) {
 
 export function planFindings(scan, { pkg = {}, hold = [], previous = null } = {}) {
   const direct = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
-  const refreshed = new Set((previous?.entries ?? []).filter((e) => e.kind === 'refresh').map((e) => e.key))
+  const tried = new Set((previous?.entries ?? []).filter((e) => e.kind === 'refresh' || e.kind === 'override').map((e) => e.key))
   const groups = new Map()
   for (const f of scan.findings.filter((x) => !x.rule)) {
-    if (!groups.has(f.package)) groups.set(f.package, [])
-    groups.get(f.package).push(f)
+    const site = `${f.package}@${f.version}`
+    if (!groups.has(site)) groups.set(site, [])
+    groups.get(site).push(f)
   }
   const entries = []
-  for (const [name, list] of groups) {
-    const lead = list.find((f) => f.gate) ?? list[0]
+  for (const [site, list] of groups) {
+    const { package: name, version } = list[0]
+    const worst = list.map((f) => f.class).sort((a, b) => CLASS_ORDER.indexOf(a) - CLASS_ORDER.indexOf(b))[0]
     const targets = list.map(targetOf)
     const target = targets.includes(null) ? null : targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
     const isDirect = direct.has(name)
-    const entry = { key: lead.key, package: name, version: lead.version, target, kind: 'none', direct: isDirect, class: lead.class, gate: list.some((f) => f.gate) }
+    const entry = { key: site, keys: list.map((f) => f.key).sort(), package: name, version, target, kind: 'none', direct: isDirect, class: worst, gate: list.some((f) => f.gate) }
     if (target !== null) {
       const cap = hold.find((h) => h.package === name && h.maxMajor < parse(target).major)
-      const major = kindOf(lead.version, target) === 'major'
+      const major = kindOf(version, target) === 'major'
       if (cap) entry.held = cap.reason
-      entry.kind = major || cap ? 'major' : isDirect ? 'bump' : refreshed.has(entry.key) ? 'override' : 'refresh'
+      entry.kind = major || cap ? 'major' : isDirect ? 'bump' : tried.has(site) ? 'override' : 'refresh'
     }
     if (entry.gate || LOOP.has(entry.kind)) entries.push(entry)
   }
