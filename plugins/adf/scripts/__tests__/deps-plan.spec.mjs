@@ -81,7 +81,7 @@ describe('planFindings install sites', () => {
     const a = finding({ package: 'pkg', key: 'pkg@1.2.0', version: '1.2.0', affected: fixedIn('1.2.5') })
     const b = finding({ package: 'pkg', key: 'pkg@0.9.0', version: '0.9.0', affected: fixedIn('0.9.5') })
     const entries = planFindings(scanOf(a, b), { pkg })
-    assert.deepEqual(entries.map((e) => [e.key, e.target, e.kind]), [['pkg@1.2.0', '1.2.5', 'refresh'], ['pkg@0.9.0', '0.9.5', 'major']])
+    assert.deepEqual(entries.map((e) => [e.key, e.target, e.kind]), [['pkg@1.2.0', '1.2.5', 'refresh'], ['pkg@0.9.0', '0.9.5', 'refresh']])
   })
 
   it('two advisory findings of one site give one entry with both keys and the worst class', () => {
