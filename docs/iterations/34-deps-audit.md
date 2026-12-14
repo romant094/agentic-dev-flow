@@ -116,10 +116,19 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
   ─▶ verify (one agent) ─▶ report, debt, archive
 ```
 
-1. **`check`.** `osv-scanner` on the PATH, one lock file, a known package manager,
-   `wholeSuiteCommand` and `deps.buildCommand` set. A missing command is proposed from
-   `package.json` and recorded by `settings.mjs set` on the developer's yes. A missing tool gives
-   its install command. Nothing is created before `check` passes.
+1. **`check`.** `osv-scanner` on the PATH, one package manager, `wholeSuiteCommand` and
+   `deps.buildCommand` set. A missing command is proposed from `package.json` and recorded by
+   `settings.mjs set` on the developer's yes. A missing tool gives its install command. Nothing
+   is created before `check` passes. The package manager comes, in this order:
+   1. from `deps.packageManager` in the settings;
+   2. from the `packageManager` field of the root `package.json` (corepack);
+   3. from the one lock file at the root (`package-lock.json` npm, `pnpm-lock.yaml` pnpm,
+      `yarn.lock` yarn).
+
+   With lock files of two managers and neither 1 nor 2, `check` asks the developer once and
+   records the answer in `deps.packageManager`. A lock file of another manager is a finding of
+   the report, `stale-lockfile`, with the advice to remove it; the scan reads only the chosen
+   manager's lock file.
 2. **The change.** The quick path: `preflight.mjs`, `workspace.mjs suggest`, `propose.mjs create
    --schema deps`, `forge.mjs open`.
 3. **The isolated install.** See D5.
@@ -199,6 +208,7 @@ A new key `deps` in `schema/settings.schema.json`. `/adf:init` asks for it in a 
 
 ```json
 "deps": {
+  "packageManager": null,
   "buildCommand": "npm run build",
   "runtimeScope": "dependencies",
   "bundleStats": null,
@@ -217,7 +227,8 @@ finding again, and a `check` warns of the expired entries.
 
 | Case | Behaviour |
 |---|---|
-| No `osv-scanner`, no lock file, two lock files of different managers | `check` refuses before the branch; the report gives the fix |
+| No `osv-scanner` or no lock file of the chosen manager | `check` refuses before the branch; the report gives the fix |
+| Lock files of two managers, no `packageManager` | `check` asks once and records `deps.packageManager`; the other lock file is a `stale-lockfile` finding |
 | Baseline build or suite fails | stop; the report names the log |
 | OSV unreachable | stop |
 | KEV or EPSS unreachable | one retry; then the findings get `enrichment: "missing"`, and the priority uses CVSS alone |
