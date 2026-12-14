@@ -32,6 +32,8 @@ export function kindOf(from, to) {
   const b = parse(to)
   if (b.major > a.major) return 'major'
   if (a.major === 0 && b.minor > a.minor) return 'major'
+  // A caret range pins 0.0.x: a patch step there is a major one.
+  if (a.major === 0 && a.minor === 0 && b.patch > a.patch) return 'major'
   return b.minor > a.minor ? 'minor' : 'patch'
 }
 

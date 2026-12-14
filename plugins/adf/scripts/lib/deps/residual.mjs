@@ -258,14 +258,15 @@ export function applyRulings(root, change, { runner } = {}) {
   const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
   const broken = entries.length === 0 ? batch.steps.find((st) => st.status !== 0) : undefined
   const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
+  // The rulings whose update failed go back to decide.
+  const failed = batch.bad.length > 0 ? `the rulings failed: ${batch.bad.map((b) => `${b.key} (log ${b.log})`).join(', ')}; rule on these keys again with deps.mjs decide` : null
+  writeRecord(root, change, 'apply-rulings.json', record)
   if (applied.size === 0 || broken || !touches) {
-    writeRecord(root, change, 'apply-rulings.json', record)
-    const failed = batch.bad.length > 0 ? `the rulings failed: ${batch.bad.map((b) => `${b.key} (log ${b.log})`).join(', ')}; rule on these keys again with deps.mjs decide` : null
     const refusal = broken ? `${broken.name} failed: log ${broken.log}` : failed
     return { ok: batch.bad.length === 0 && !broken, ...record, ...(refusal ? { refusal } : {}) }
   }
-  writeRecord(root, change, 'apply-rulings.json', record)
-  return { ok: batch.bad.length === 0, ...record, commit: commitRulings(root, change, { manager, applied, items }) }
+  const commit = commitRulings(root, change, { manager, applied, items })
+  return { ok: batch.bad.length === 0, ...record, commit, ...(failed ? { refusal: failed } : {}) }
 }
 
 // The update of the major and override rulings, with no build and no suite, so the session can

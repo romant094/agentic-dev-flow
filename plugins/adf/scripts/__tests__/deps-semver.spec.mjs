@@ -21,6 +21,8 @@ test('kindOf names the step, and a 0.x minor step is major', () => {
   assert.equal(kindOf('1.2.3', '1.4.0'), 'minor')
   assert.equal(kindOf('1.2.3', '2.0.1'), 'major')
   assert.equal(kindOf('0.3.1', '0.4.0'), 'major')
+  assert.equal(kindOf('0.0.3', '0.0.4'), 'major')
+  assert.equal(kindOf('0.3.1', '0.3.2'), 'patch')
 })
 
 test('lowestFixed picks the fix of the range that holds the installed version', () => {

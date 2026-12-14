@@ -10,7 +10,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Added
 
-- `/adf:deps-audit`: finds the known vulnerabilities in the dependencies of a web project, fixes what scripts can fix, and asks the developer about the rest. A change of the new schema `deps`.
+- `/adf:deps-audit`: finds the known vulnerabilities in the dependencies of a web project, fixes what scripts can fix, and asks the developer about the rest. A change of the new schema `deps`. Every gate finding that the last scan holds needs a ruling. A ruled major or override update that needs code edits is staged, edited and then built and tested as one commit. The commands that install or update refuse the main checkout. Yarn classic (v1) is not supported.
 - The settings key `deps`, which `/adf:init` asks for: the package manager, the build command, the runtime scope, the round limit, and the packages and advisories the audit leaves alone, each with an end date.
 
 ### Changed

@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveRange } from '../review.mjs'
+import { depsOf, readSettings } from '../settings.mjs'
 import { depsSdd, readRecord, recordsDir } from './exec.mjs'
-import { LOCKFILES } from './manager.mjs'
+import { chooseManager, LOCKFILES } from './manager.mjs'
 
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 const safeGit = (root, ...args) => {
@@ -75,18 +76,6 @@ function npmChanges(before, after) {
   return lines
 }
 
-// The changed lines of a pnpm or yarn lock diff that name a version, one per package line.
-function textChanges(diff) {
-  const lines = []
-  for (const line of diff.split('\n')) {
-    if (!/^[+-](?![+-]{2})/.test(line)) continue
-    if (!/version|@\d|\d+\.\d+\.\d+/.test(line)) continue
-    const name = /^[+-]\s*['"]?\/?((?:@[^/@'"\s]+\/)?[^@/'":\s]+)/.exec(line)?.[1] ?? null
-    lines.push({ name, text: line })
-  }
-  return lines
-}
-
 export function reviewContext(root, change) {
   const entries = entriesByKey(root, change)
   const applied = appliedKeys(root, change)
@@ -96,28 +85,21 @@ export function reviewContext(root, change) {
     return e ? `- \`${e.package}\` ${e.version} → ${e.target ?? 'no target'} (${e.kind})` : `- \`${key}\` (no plan entry)`
   })
   const { base } = resolveRange(root, { change })
-  const changed = (safeGit(root, 'diff', '--name-only', base, 'HEAD') ?? '').split('\n').filter(Boolean)
-  const unplanned = []
-  for (const [manager, lock] of Object.entries(LOCKFILES)) {
-    if (!changed.includes(lock)) continue
-    if (manager === 'npm') {
-      const found = npmChanges(safeGit(root, 'show', `${base}:${lock}`) ?? '{}', safeGit(root, 'show', `HEAD:${lock}`) ?? '{}')
-      unplanned.push(...found.filter((c) => !named.has(c.name)).map((c) => `- ${c.text}`))
-    } else {
-      const found = textChanges(safeGit(root, 'diff', '-U0', base, 'HEAD', '--', lock) ?? '')
-      unplanned.push(...found.filter((c) => !c.name || !named.has(c.name)).map((c) => `    ${c.text}`))
-    }
+  const manager = chooseManager(root, depsOf(readSettings(root)).packageManager).manager ?? 'npm'
+  // Only npm's lock file is read package by package; a pnpm or yarn lock diff is not parsed.
+  let notPlanned = [`Not computed for ${manager} lock files.`, '']
+  if (manager === 'npm') {
+    const lock = LOCKFILES.npm
+    const changed = (safeGit(root, 'diff', '--name-only', base, 'HEAD') ?? '').split('\n').filter(Boolean)
+    const unplanned = changed.includes(lock) ? npmChanges(safeGit(root, 'show', `${base}:${lock}`) ?? '{}', safeGit(root, 'show', `HEAD:${lock}`) ?? '{}').filter((c) => !named.has(c.name)).map((c) => `- ${c.text}`) : []
+    notPlanned = ['## Not planned', '', ...(unplanned.length === 0 ? ['- none'] : unplanned), '']
   }
-  const manualBlock = unplanned.some((l) => l.startsWith('    '))
   return [
     '## Dependency changes',
     '',
     ...(updated.length ? updated : ['- none applied']),
     '',
-    '## Not planned',
-    '',
-    ...(unplanned.length === 0 ? ['- none'] : manualBlock ? ['The lock file diff lines that name a version and no plan entry names:', '', '```', ...unplanned.map((l) => l.slice(4)), '```'] : unplanned),
-    '',
+    ...notPlanned,
     '## What to check',
     '',
     '- A behaviour change with no test: an updated package whose changelog or API changed and that no test covers.',

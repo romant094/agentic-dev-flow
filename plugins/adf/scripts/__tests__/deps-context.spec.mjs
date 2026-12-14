@@ -17,6 +17,19 @@ function records(change, files) {
   }
 }
 
+test('a pnpm or yarn audit says the unplanned changes are not computed', async () => {
+  for (const [manager, file] of [['pnpm', 'pnpm-lock.yaml'], ['yarn', 'yarn.lock']]) {
+    const { root, change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n' })
+    commitIn(root, file, 'lodash@4.17.20\n')
+    git(change, 'merge', '-q', 'develop')
+    commitIn(change, file, 'lodash@4.17.21\nother@1.1.0\n')
+    commitIn(change, 'adf/settings.json', JSON.stringify({ deps: { packageManager: manager } }))
+    const text = reviewContext(change, 'add-x')
+    assert.doesNotMatch(text, /## Not planned/, manager)
+    assert.match(text, new RegExp(`\\n\\nNot computed for ${manager} lock files\\.\\n\\n## What to check`), manager)
+  }
+})
+
 test('a lock change that no plan names is listed as not planned', async () => {
   const { root, change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n' })
   commitIn(root, 'package-lock.json', lock({ lodash: '4.17.20', minimist: '1.2.0', other: '1.0.0' }))

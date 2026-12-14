@@ -187,6 +187,7 @@ describe('deps.mjs apply --rulings', () => {
     assert.equal(out.ok, false)
     assert.deepEqual(out.good, ['minimist@1.0.0'])
     assert.equal(out.bad[0].key, 'pkg-c@1.0.0')
+    assert.match(out.refusal, /the rulings failed: pkg-c@1\.0\.0 \(log /)
     assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
     assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
     const committed = JSON.parse(git(change, 'show', 'HEAD:package.json')).dependencies

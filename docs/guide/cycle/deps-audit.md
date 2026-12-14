@@ -21,8 +21,8 @@ It is not for C, C++, firmware, container images or vendored code.
 
 - `osv-scanner` version 2 on your PATH. When it is missing, `check` gives the install command.
 - Network access to `api.osv.dev`, to the CISA KEV feed (`www.cisa.gov`) and to the EPSS API (`api.first.org`).
-- One package manager. It comes from `deps.packageManager` in the settings, then from the `packageManager` field of the root `package.json`, then from the one lock file at the root. With lock files of two managers and neither setting, the command asks you once and records the answer. A lock file of another manager is reported as `stale-lockfile`.
-- The commands `wholeSuiteCommand` and `deps.buildCommand`. When one is missing, the command proposes it from `package.json` and records it after your yes.
+- One package manager, with its lock file at the root. Yarn classic (v1) is not supported: use npm, pnpm or Yarn Berry. The package manager comes from `deps.packageManager` in the settings, then from the `packageManager` field of the root `package.json`, then from the one lock file at the root. With lock files of two managers and neither setting, the command asks you once and records the answer. A lock file of another manager is reported as `stale-lockfile`.
+- The commands `wholeSuiteCommand` and `deps.buildCommand`. When one is missing, the command proposes it from `package.json` and records it after your yes. When `package.json` has no test script, or only the one `npm init` writes, the command asks you for it.
 
 The command checks all of this before it makes a branch.
 
@@ -36,11 +36,13 @@ The gate holds the findings that the run must close. A script computes the class
 | Malicious package (`MAL-*`) | any | must remove or replace |
 | Critical or High (CVSS 7.0 or more) | runtime | must close |
 | No CVSS score | runtime | treated as High |
-| Medium or Low | runtime | closed when a patch or minor update exists; else debt with a due date |
+| Medium | runtime | closed when a patch or minor update exists; else debt, due in 90 days |
+| Low | runtime | closed when a patch or minor update exists; else debt, due in 180 days |
 | Not KEV, not `MAL-*` | dev | closed when a patch or minor update exists; else reported only |
-| `not_affected` (VEX) | any | leaves the gate |
+| A gate finding you rule `debt` | any | debt, due in 30 days |
+| `not_affected` (VEX) | any | leaves the gate; the model gives the justification, and you confirm it |
 
-The runtime scope is set by `deps.runtimeScope`. With `dependencies`, runtime is what the lock file reaches from `dependencies`. With `bundle`, runtime is the module list of the bundler's stats file.
+The runtime scope is set by `deps.runtimeScope`. With `dependencies`, runtime is what the lock file reaches from `dependencies`; with pnpm, of every workspace package. With `bundle`, runtime is the module list of the bundler's stats file.
 
 Inside one class, the order is KEV, then EPSS of 0.1 or more, then CVSS.
 
@@ -91,7 +93,7 @@ After the loop, the whole suite and the build run once more. Then the change has
 
 The commands that install or update refuse the main checkout: they run only in the change's worktree.
 
-Run `/adf:deps-audit <name>` again to resume. `deps.mjs status` reads the records and names the step to resume at, so the session infers nothing from the files.
+Run `/adf:deps-audit <name>` again to resume. `deps.mjs status` reads the records and names the step to resume at, so the session infers nothing from the files. The review context lists the lock file changes that no plan names for npm only; for pnpm and yarn it says that they are not computed.
 
 ## Settings
 

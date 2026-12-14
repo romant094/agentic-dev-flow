@@ -41,8 +41,8 @@ provision` no more for the change.
      node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --set '{"packageManager":"<manager>"}' --commit
      ```
 
-   - `missing`: each item holds a `key` and a `proposal`. Ask for each one. On a yes, record it with a
-     script. For `wholeSuiteCommand`:
+   - `missing`: each item holds a `key` and a `proposal`. Ask for each one; with a `proposal` of
+     `null`, ask the developer for the command. On an answer, record it with a script. For `wholeSuiteCommand`:
 
      ```bash
      node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key wholeSuiteCommand --value '"<command>"' --commit
@@ -54,7 +54,7 @@ provision` no more for the change.
      node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --set '{"buildCommand":"<command>"}' --commit
      ```
 
-     Then run `check` again. On a no, stop.
+     Then run `check` again. With no command, stop.
    - `expired`: show each entry. Its finding is back in the gate.
 
 2. **Resume or name.** Run:
@@ -82,7 +82,8 @@ provision` no more for the change.
    |---|---|
    | `isolate` | step 3, at the provision and the isolation |
    | `baseline` | step 4 when `deps` is not `done` in `changes.mjs status`, else step 5 |
-   | `scan`, `plan`, `apply`, `converge` | step 6, at that call, for `round` |
+   | `scan` | step 6, at `scan --round <scanRound>`; when `scanRound` is not `round`, run `converge --round <round>` next |
+   | `plan`, `apply`, `converge` | step 6, at that call, for `round` |
    | `residual` | step 7 |
    | `decide` | step 8 |
    | `staged` | step 9, at the code edits of the staged update, then `apply --rulings` |

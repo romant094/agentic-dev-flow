@@ -170,12 +170,21 @@ describe('deps.mjs scan', () => {
   it('pnpm scope runs the production listing', async () => {
     const root = project({ lock: 'pnpm-lock.yaml' })
     const calls = []
-    const stub = runner({ other: { 'pnpm list --prod --depth Infinity --json': fixture('pnpm-prod.json') } })
+    const stub = runner({ other: { 'pnpm list --prod --depth Infinity --json -r': fixture('pnpm-prod.json') } })
     const out = await scan(root, { runner: (c, o) => (calls.push(c), stub(c, o)) })
-    assert.equal(calls.includes('pnpm list --prod --depth Infinity --json'), true)
+    assert.equal(calls.includes('pnpm list --prod --depth Infinity --json -r'), true)
     assert.equal(by(out, 'minimist').scope, 'runtime')
     assert.equal(by(out, 'pkg-a').scope, 'dev')
     assert.deepEqual(out.notes, [])
+  })
+
+  it('pnpm scope reads every importer of a workspace listing', async () => {
+    const root = project({ lock: 'pnpm-lock.yaml' })
+    const listing = JSON.stringify([{ name: 'app', dependencies: { minimist: { version: '1.2.0' } } }, { name: 'web', path: '/p/packages/web', dependencies: { 'pkg-b': { version: '1.0.0' } } }])
+    const out = await scan(root, { runner: runner({ other: { 'pnpm list --prod --depth Infinity --json -r': listing } }) })
+    assert.equal(by(out, 'minimist').scope, 'runtime')
+    assert.equal(by(out, 'pkg-b').scope, 'runtime')
+    assert.equal(by(out, 'pkg-a').scope, 'dev')
   })
 
   it('yarn reads every package as runtime and says so', async () => {

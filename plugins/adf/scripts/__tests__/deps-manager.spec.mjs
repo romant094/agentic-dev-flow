@@ -40,7 +40,8 @@ test('a foreign packageManager and a missing lock file are refusals', () => {
 
 test('commands and override fields exist for each manager', () => {
   assert.equal(COMMANDS.npm.set('lodash', '4.17.21'), 'npm install lodash@^4.17.21')
-  assert.equal(COMMANDS.pnpm.refresh('lodash'), 'pnpm update lodash --depth Infinity')
+  assert.equal(COMMANDS.pnpm.refresh('lodash'), 'pnpm update -r lodash --depth Infinity')
+  assert.equal(COMMANDS.pnpm.prodList, 'pnpm list --prod --depth Infinity --json -r')
   assert.equal(COMMANDS.yarn.install, 'yarn install')
   assert.deepEqual(OVERRIDE_FIELD.pnpm, ['pnpm', 'overrides'])
 })

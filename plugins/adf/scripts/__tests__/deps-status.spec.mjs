@@ -42,8 +42,8 @@ describe('deps.mjs status', () => {
     assert.equal((await at(audit({ 'baseline.json': PASS, 'scan-r1.json': {}, 'plan-r1.json': {} }))).step, 'apply')
   })
 
-  it('apply done and no next scan is scan of the next round', async () => {
-    assert.deepEqual(await at(audit({ 'baseline.json': PASS, 'scan-r1.json': {}, 'plan-r1.json': {}, 'apply-r1.json': {} })), { ok: true, step: 'scan', round: 2, scanRound: 2 })
+  it('apply done and no next scan is the scan after the round, then converge of the round', async () => {
+    assert.deepEqual(await at(audit({ 'baseline.json': PASS, 'scan-r1.json': {}, 'plan-r1.json': {}, 'apply-r1.json': {} })), { ok: true, step: 'scan', round: 1, scanRound: 2 })
   })
 
   it('both scans and no converge is converge', async () => {

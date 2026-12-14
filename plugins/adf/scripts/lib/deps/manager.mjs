@@ -6,7 +6,7 @@ export const LOCKFILES = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yar
 
 export const COMMANDS = {
   npm: { ci: 'npm ci', install: 'npm install', refresh: (n) => `npm update ${n}`, set: (n, v) => `npm install ${n}@^${v}`, prodList: null },
-  pnpm: { ci: 'pnpm install --frozen-lockfile', install: 'pnpm install', refresh: (n) => `pnpm update ${n} --depth Infinity`, set: (n, v) => `pnpm add ${n}@^${v}`, prodList: 'pnpm list --prod --depth Infinity --json' },
+  pnpm: { ci: 'pnpm install --frozen-lockfile', install: 'pnpm install', refresh: (n) => `pnpm update -r ${n} --depth Infinity`, set: (n, v) => `pnpm add ${n}@^${v}`, prodList: 'pnpm list --prod --depth Infinity --json -r' },
   yarn: { ci: 'yarn install --immutable', install: 'yarn install', refresh: (n) => `yarn up -R ${n}`, set: (n, v) => `yarn add ${n}@^${v}`, prodList: null }
 }
 

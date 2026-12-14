@@ -39,6 +39,7 @@ export function status(root, change) {
   if (!has('scan')) return out('scan', n, n)
   if (!has('plan')) return out('plan', n)
   if (!has('apply')) return out('apply', n)
-  if (!roundsOf(root, change, 'scan').includes(n + 1)) return out('scan', n + 1, n + 1)
+  // The scan after the round: `scan --round <scanRound>`, then `converge --round <round>`.
+  if (!roundsOf(root, change, 'scan').includes(n + 1)) return out('scan', n, n + 1)
   return out('converge', n)
 }
