@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dependency plan record",
+  "description": "The plan of one round: plan-r<n>.json, written by deps.mjs plan.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["round", "entries", "loop", "residual"],
+  "properties": {
+    "round": { "type": "integer", "minimum": 1 },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "loop": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "residual": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "package", "version", "target", "kind", "direct", "class", "gate"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "type": "string" },
+        "target": { "type": ["string", "null"] },
+        "kind": { "type": "string", "enum": ["refresh", "bump", "override", "major", "none"] },
+        "direct": { "type": "boolean" },
+        "class": { "type": "string", "enum": ["kev", "malicious", "runtime-high", "runtime-medium", "runtime-low", "dev"] },
+        "gate": { "type": "boolean" },
+        "held": { "type": "string" }
+      }
+    }
+  }
+}
