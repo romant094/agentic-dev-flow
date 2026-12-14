@@ -35,7 +35,7 @@ A plugin can add host files of its own. They are the `hostFiles` of its `adf-ext
 
 ## Local state
 
-`/adf:init` adds these lines to `.gitignore`. The project does not commit what they name.
+`/adf:init` adds these lines to `.gitignore`. `/adf:update` adds the lines that the project lacks. The project does not commit what they name.
 
 | Line | Holds |
 |---|---|
@@ -43,6 +43,7 @@ A plugin can add host files of its own. They are the `hostFiles` of its `adf-ext
 | `.superpowers/` | The records of the flow for a change, such as the ledger, and the Superpowers workspace. |
 | `docs/superpowers/` | The default output folder of the Superpowers skills. The flow redirects it into the change. |
 | `.adf/*` | The local work directory of the extension plugins. |
+| `adf/changes/*/deps/logs/` | The command logs of `/adf:deps-audit`. The records beside them stay committed. |
 
 ## The `.adf/` directory
 

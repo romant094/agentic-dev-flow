@@ -111,7 +111,8 @@ Never merge it: the developer merges it.
      branch or worktree that already exists. When the error comes after the branch was made, the
      branch and its worktree stay: see "Resume" below.
 
-   Show `written`, `dropped` and `ran` (the config migrations each plugin ran). When
+   Show `written`, `dropped` and `ran` (the config migrations each plugin ran). When `gitignore`
+   is not empty, name the lines `apply` added to `.gitignore`. When
    `migration` is present, show each of its `notes` (a value of the old guide the settings
    could not take, kept in `adf/guide.md`), and list its `mentions`: the tracked files outside
    `adf/` that still name `openspec/` (CLAUDE.md, memory pages, `.gitignore`, CI), each with its
