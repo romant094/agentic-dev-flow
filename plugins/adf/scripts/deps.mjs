@@ -22,12 +22,22 @@
 //       the plan's loop entries in one batch, the build and the suite; a failure is restored and
 //       bisected; one commit of the good ones; writes deps/apply-r<n>.json:
 //       { ok, round, steps, good, bad, commit }
+//   deps.mjs residual-input --change <c> --root <worktree>
+//       the residual items of the last plan with their import sites, and the prompt of the read-only
+//       `deps-residual` agent: { ok, file, name, replyFile, items } or { ok, empty, next }
+//   deps.mjs residual-check --change <c> --file <reply json> --root <worktree>
+//       checks the agent's reply and writes deps/residual.json: { ok, items } or { ok: false, errors }
+//   deps.mjs decide --change <c> --file <json> --root <worktree>
+//       records the developer's rulings, { rulings: [{ key, kind, note }] }, in deps/decisions.json
+//   deps.mjs apply --rulings --change <c> --root <worktree>
+//       carries the rulings out in one batch, the build and the suite; writes deps/apply-rulings.json
 //   deps.mjs converge --change <c> --round <n> --root <worktree>
 //       compares scan-r<n> with scan-r<n+1>: { ok, next: round|residual|done, open, closed, introduced }
 //   deps.mjs settings --set '<json patch>' [--commit] [--root <dir>]
 //       merges the patch over the `deps` settings key; --commit commits the settings file alone:
 //       { ok, deps, commit? }
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { commitPaths } from './lib/commit.mjs'
 import { apply } from './lib/deps/apply.mjs'
@@ -36,8 +46,10 @@ import { check } from './lib/deps/check.mjs'
 import { converge } from './lib/deps/converge.mjs'
 import { isolate } from './lib/deps/isolate.mjs'
 import { plan } from './lib/deps/plan.mjs'
+import { applyRulings, decide, residualCheck, residualInput } from './lib/deps/residual.mjs'
 import { scan } from './lib/deps/scan.mjs'
 import { isMain } from './lib/main.mjs'
+import { detectRuntime } from './lib/runtime.mjs'
 import { depsOf, readSettings, recordDeps, setMessage, SETTINGS_FILE } from './lib/settings.mjs'
 
 export const USAGE = `usage:
@@ -48,6 +60,10 @@ export const USAGE = `usage:
   deps.mjs scan --change <name> --round <n> --root <worktree>
   deps.mjs plan --change <name> --round <n> --root <worktree>
   deps.mjs apply --change <name> --round <n> --root <worktree>
+  deps.mjs apply --rulings --change <name> --root <worktree>
+  deps.mjs residual-input --change <name> --root <worktree>
+  deps.mjs residual-check --change <name> --file <reply json> --root <worktree>
+  deps.mjs decide --change <name> --file <json> --root <worktree>
   deps.mjs converge --change <name> --round <n> --root <worktree>
   deps.mjs settings --set <json patch> [--commit] [--root <dir>]`
 
@@ -59,15 +75,15 @@ const OPTIONS = {
   round: { type: 'string' },
   file: { type: 'string' },
   set: { type: 'string' },
-  rulings: { type: 'string' },
+  rulings: { type: 'boolean' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round'], converge: ['change', 'round'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
 
-export async function run(argv, { cwd = process.cwd(), which, today, runner, fetcher, delayMs } = {}) {
+export async function run(argv, { cwd = process.cwd(), env = process.env, runtime = detectRuntime({ env, scriptPath: fileURLToPath(import.meta.url) }), which, today, runner, fetcher, delayMs } = {}) {
   let parsed
   try {
     parsed = parseArgs({ args: argv, options: OPTIONS, strict: true, allowPositionals: true })
@@ -117,9 +133,33 @@ export async function run(argv, { cwd = process.cwd(), which, today, runner, fet
         throw error
       }
     }
+    case 'residual-input':
+    case 'residual-check':
+    case 'decide': {
+      if (!values.change) usage(`${command} needs --change <name>`)
+      if (command !== 'residual-input' && !values.file) usage(`${command} needs --file <json>`)
+      try {
+        if (command === 'residual-input') return residualInput(root, values.change, { runtime })
+        if (command === 'residual-check') return residualCheck(root, values.change, { file: resolve(cwd, values.file) })
+        return decide(root, values.change, { file: resolve(cwd, values.file) })
+      } catch (error) {
+        if (error instanceof Refusal) return { ok: false, refusal: error.message }
+        throw error
+      }
+    }
     case 'apply':
     case 'converge': {
       if (!values.change) usage(`${command} needs --change <name>`)
+      if (values.rulings) {
+        if (command !== 'apply') usage('converge takes no --rulings')
+        if (values.round !== undefined) usage('apply --rulings takes no --round')
+        try {
+          return applyRulings(root, values.change, { runner })
+        } catch (error) {
+          if (error instanceof Refusal) return { ok: false, refusal: error.message }
+          throw error
+        }
+      }
       const round = Number(values.round)
       if (!Number.isInteger(round) || round < 1) usage(`${command} needs --round <n>, a whole number from 1`)
       try {

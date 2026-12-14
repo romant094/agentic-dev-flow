@@ -1,0 +1,34 @@
+<!-- The dependency audit's residual: one dispatch for every finding the update loop left open, named `deps-residual`. scripts/deps.mjs residual-input fills each {{field}}, drops these comment lines, appends the frame's `## Tools` section and writes the prompt beside the input file. -->
+You are dispatched as `{{name}}`, at the {{level}} capability level, to judge the open
+dependency findings of the change `{{change}}`.
+
+The input file `{{inputFile}}` lists each item as JSON under `## Items`. An item is a package
+version that has a known vulnerability and that the update loop could not fix. `why` tells the
+reason: `major` (the fix is in a higher major version), `none` (no fixed version exists) or
+`broke-tests` (the update failed the build or the suite; `log` is its log). `imports` lists
+where the project loads the package. `advisory` holds the advisory text, or `null`.
+
+For each item, in this order:
+
+1. Judge reachability. Read the files in `imports` and the advisory. Set `reachable` to `yes`,
+   `no` or `unknown`, and say why in `reachableWhy`.
+2. Find the breaking changes between `version` and `target`. Read the package's changelog or
+   release notes. List each change in `breaking`, with the project files it touches in `files`.
+   Leave `breaking` empty when the item has no `target`.
+3. List the options. Each option has a `kind`, a `what` and an `effort` (`small` or `large`):
+   - `major`: update to `target`.
+   - `override`: pin a fixed version for a transitive package.
+   - `patch`: patch the package in place.
+   - `fork`: use a fork that carries the fix.
+   - `replace`: replace the package.
+   - `not_affected`: the code is not exposed. Give a `justification`.
+   - `debt`: accept the risk and record it.
+   A major update that rebuilds a part of the project has `effort` `large`.
+4. Set `recommend` to the `kind` of one option. A `large` major update is not a
+   recommendation.
+
+Answer for every item once, and for no other key.
+
+This dispatch is read-only: edit no file, commit nothing, and dispatch no agent. Write one JSON
+object to `{{replyFile}}`, and return that path instead of a prose report. Read the reply's
+shape from its JSON Schema, `{{schema}}`.

@@ -45,7 +45,7 @@ function setOverride(pkg, path, name, target) {
   node[last] = { ...(node[last] ?? {}), [name]: target }
 }
 
-export function applyBatch(root, change, round, entries, { runner } = {}) {
+export function applyBatch(root, change, round, entries, { runner, label: prefix = `r${round}` } = {}) {
   const settings = readSettings(root)
   const chosen = chooseManager(root, depsOf(settings).packageManager)
   if (!chosen.manager) throw new Refusal(chosen.refusal ?? chosen.ask.question)
@@ -95,7 +95,7 @@ export function applyBatch(root, change, round, entries, { runner } = {}) {
     return failed
   }
 
-  const first = attempt(`r${round}`, entries)
+  const first = attempt(prefix, entries)
   if (first === null) return { ok: true, steps, good: entries.map((e) => e.key), bad: [] }
   const logs = new Map()
   if (entries.length === 1) logs.set(entries[0].key, first.log)
@@ -103,7 +103,7 @@ export function applyBatch(root, change, round, entries, { runner } = {}) {
   const tryBatch = (list) => {
     if (list === entries) return false
     tries += 1
-    const failed = attempt(`r${round}-bisect-${tries}`, list)
+    const failed = attempt(`${prefix}-bisect-${tries}`, list)
     if (failed !== null && list.length === 1) logs.set(list[0].key, failed.log)
     return failed === null
   }

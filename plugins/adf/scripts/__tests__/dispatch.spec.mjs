@@ -690,14 +690,14 @@ test('every prompt skeleton reaches its agent through the frame or renderSkeleto
   const framed = new Set(['frame', ...plans.flatMap((p) => options.flatMap((o) => ruleSkeletons(p, o)))])
   const libDir = join(PLUGIN_ROOT, 'scripts', 'lib')
   const skeletal = new Set()
-  for (const f of readdirSync(libDir).filter((n) => n.endsWith('.mjs'))) {
-    const source = readFileSync(join(libDir, f), 'utf8')
+  for (const dir of [libDir, join(libDir, 'deps')]) for (const f of readdirSync(dir).filter((n) => n.endsWith('.mjs'))) {
+    const source = readFileSync(join(dir, f), 'utf8')
     if (!/renderSkeleton\(/.test(source)) continue
     for (const [, name] of source.matchAll(/'prompts', '([\w-]+)\.md'/g)) if (name !== 'frame') skeletal.add(name)
   }
   const prompts = readdirSync(PROMPTS_DIR).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3))
   assert.deepEqual(prompts.filter((p) => !framed.has(p) && !skeletal.has(p)), [])
-  assert.deepEqual([...skeletal].sort(), ['land-comment', 'quick-estimate', 'scope-check'])
+  assert.deepEqual([...skeletal].sort(), ['deps-residual', 'land-comment', 'quick-estimate', 'scope-check'])
   for (const name of skeletal) assert.ok(renderSkeleton(join(PROMPTS_DIR, `${name}.md`), {}).includes(frameTools()), name)
   assert.ok(frameTools().startsWith('## Tools\n') && !frameTools().includes('\n## ') && !frameTools().includes('<!--'), frameTools())
 })

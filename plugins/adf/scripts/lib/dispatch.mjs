@@ -101,6 +101,12 @@ export const SCOPE_ROLES = {
 export const QUICK_ROLES = {
   'quick-estimate': { level: 'integration', schema: 'quick-estimate.schema.json' }
 }
+// The dependency audit's residual: one read-only agent for every finding the loop could not
+// close, named `deps-residual`, replying in JSON checked by `deps.mjs residual-check`
+// (lib/deps/residual.mjs). Its input and reply live in .superpowers/sdd/<change>/deps/.
+export const DEPS_ROLES = {
+  'deps-residual': { level: 'architecture', schema: 'deps-residual.schema.json' }
+}
 // A scope item's key: a tracker key or a debt id, with no space, colon, pipe or backtick.
 export const SCOPE_KEY = /^[^\s:|`]+$/
 export const scopeCheckName = (key) => {
