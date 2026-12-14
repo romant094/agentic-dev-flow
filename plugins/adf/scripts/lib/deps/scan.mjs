@@ -11,6 +11,8 @@ import { chooseManager, COMMANDS, LOCKFILES } from './manager.mjs'
 
 const SCHEMA = join(import.meta.dirname, '..', '..', '..', 'schema', 'deps', 'scan.schema.json')
 export const YARN_NOTE = 'scope: yarn reads every package as runtime'
+// GIT ranges hold commit hashes, which the version compare cannot read.
+const RANGE_TYPES = ['SEMVER', 'ECOSYSTEM']
 const HIGH = 7
 const MEDIUM = 4
 
@@ -37,7 +39,14 @@ export function parseOsv(json) {
           mal: group.ids.some((id) => id.startsWith('MAL-')),
           cvss: group.max_severity === '' || group.max_severity === undefined ? null : Number(group.max_severity),
           devGroup: (pkg.dependency_groups ?? []).includes('dev'),
-          affected: members.flatMap((v) => (v.affected ?? []).filter((a) => a.package?.name === name).flatMap((a) => a.ranges ?? []))
+          affected: group.ids.map((id) => ({
+            id,
+            ranges: (members.find((v) => v.id === id)?.affected ?? [])
+              .filter((a) => a.package?.name === name)
+              .flatMap((a) => a.ranges ?? [])
+              .filter((r) => RANGE_TYPES.includes(r.type))
+              .map((r) => ({ type: r.type, events: r.events }))
+          }))
         })
       }
     }

@@ -44,12 +44,30 @@ describe('deps.mjs scan', () => {
     assert.equal(out.enrichment.kev, 'ok')
     const m = by(out, 'minimist')
     assert.deepEqual([m.class, m.gate, m.priority, m.epss, m.devGroup], ['kev', true, 0, 0.5, false])
-    assert.deepEqual(m.affected, [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.6' }] }])
+    assert.deepEqual(m.affected, [{ id: GHSA, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.6' }] }] }])
     assert.deepEqual([by(out, 'pkg-a').class, by(out, 'pkg-a').gate, by(out, 'pkg-a').cvss], ['malicious', true, null])
     assert.deepEqual([by(out, 'pkg-b').class, by(out, 'pkg-b').gate], ['dev', false])
     assert.deepEqual(out.findings.map((f) => f.package), ['minimist', 'pkg-a', 'pkg-b'])
     assert.deepEqual(JSON.parse(readFileSync(join(root, 'adf/changes/add-x/deps/scan-r1.json'), 'utf8')).findings.length, 3)
     assert.equal(readFileSync(join(root, 'adf/changes/add-x/deps/logs/r1-scan.log'), 'utf8').includes('minimist'), true)
+  })
+
+  it('a group keeps each advisory\'s own ranges and drops GIT ranges', async () => {
+    const osv = JSON.parse(fixture('osv-npm.json'))
+    const pkg = osv.results[0].packages[0]
+    const own = (id, events) => ({ id, aliases: [], affected: [{ package: { name: 'minimist', ecosystem: 'npm' }, ranges: events }] })
+    pkg.vulnerabilities = [
+      own('GHSA-aaaa', [{ type: 'GIT', events: [{ introduced: 'abc123' }] }, { type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '1.2.6' }] }]),
+      own('GHSA-bbbb', [{ type: 'SEMVER', events: [{ introduced: '1.0.0' }, { last_affected: '1.9.0' }] }]),
+      { id: 'GHSA-cccc', aliases: [], affected: [{ package: { name: 'other', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] }] }
+    ]
+    pkg.groups = [{ ids: ['GHSA-aaaa', 'GHSA-bbbb', 'GHSA-cccc'], max_severity: '5.0' }]
+    const out = await scan(project(), { runner: runner({ osv: JSON.stringify(osv) }) })
+    assert.deepEqual(by(out, 'minimist').affected, [
+      { id: 'GHSA-aaaa', ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '1.2.6' }] }] },
+      { id: 'GHSA-bbbb', ranges: [{ type: 'SEMVER', events: [{ introduced: '1.0.0' }, { last_affected: '1.9.0' }] }] },
+      { id: 'GHSA-cccc', ranges: [] }
+    ])
   })
 
   it('an empty max_severity in runtime counts as high', async () => {

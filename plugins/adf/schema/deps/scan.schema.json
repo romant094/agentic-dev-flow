@@ -46,7 +46,18 @@
         "devGroup": { "type": "boolean" },
         "affected": {
           "type": "array",
-          "items": { "type": "object", "required": ["type", "events"], "properties": { "type": { "type": "string" }, "events": { "type": "array", "items": { "type": "object" } } } }
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "ranges"],
+            "properties": {
+              "id": { "type": "string" },
+              "ranges": {
+                "type": "array",
+                "items": { "type": "object", "required": ["type", "events"], "properties": { "type": { "type": "string", "enum": ["SEMVER", "ECOSYSTEM"] }, "events": { "type": "array", "items": { "type": "object" } } } }
+              }
+            }
+          }
         },
         "scope": { "type": "string", "enum": ["runtime", "dev"] },
         "kev": { "type": "boolean" },
