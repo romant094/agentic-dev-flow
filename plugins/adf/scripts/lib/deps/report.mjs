@@ -9,7 +9,10 @@ import { Refusal } from './baseline.mjs'
 import { readRecord, recordsDir, writeRecord } from './exec.mjs'
 
 const CLASSES = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
-const DUE_DAYS = { 'runtime-medium': 90, 'runtime-low': 180, ruled: 30 }
+const DUE_DAYS = { 'runtime-medium': 90, 'runtime-low': 180, dev: 180 }
+const GATE_DAYS = 30
+const FIX_KINDS = new Set(['major', 'override', 'patch', 'fork', 'replace'])
+const JUSTIFICATIONS = new Set(['component_not_present', 'vulnerable_code_not_present', 'vulnerable_code_not_in_execute_path', 'vulnerable_code_cannot_be_controlled_by_adversary', 'inline_mitigations_already_exist'])
 const SECTION = /^##[ \t]+(.+?)[ \t]*$/
 
 export const POLICY_LINES = [
@@ -79,6 +82,9 @@ export function report(root, change, { today = today10(), env = process.env } = 
   const unruled = [...new Set(last.findings.filter((f) => f.gate && !ruled.has(site(f))).map(site))]
   if (unruled.length > 0) throw new Refusal(`the last scan has gate findings with no ruling: ${unruled.join(', ')}; run deps.mjs decide first`)
 
+  const unclosed = rulings.filter((r) => FIX_KINDS.has(r.kind) && last.findings.some((f) => f.gate && site(f) === r.key))
+  if (unclosed.length > 0) throw new Refusal(`the last scan still has gate findings after a fix ruling: ${unclosed.map((r) => `${r.key} (${r.kind})`).join(', ')}; its fix did not close the finding, so run deps.mjs decide again`)
+
   const items = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i]))
   const findingsOf = (key) => last.findings.filter((f) => site(f) === key)
   const idsOf = (key) => {
@@ -90,7 +96,7 @@ export function report(root, change, { today = today10(), env = process.env } = 
   // Debt (Ruling 4).
   const wanted = []
   for (const r of rulings.filter((x) => x.kind === 'debt')) {
-    wanted.push({ key: r.key, ids: idsOf(r.key), days: DUE_DAYS.ruled, reason: `${classOf(r.key)}: ${r.note || 'ruled debt'}` })
+    wanted.push({ key: r.key, ids: idsOf(r.key), days: DUE_DAYS[classOf(r.key)] ?? GATE_DAYS, reason: `${classOf(r.key)}: ${r.note || 'ruled debt'}` })
   }
   const open = last.findings.filter((f) => !f.rule && (f.class === 'runtime-medium' || f.class === 'runtime-low'))
   const bySite = new Map()
@@ -116,11 +122,14 @@ export function report(root, change, { today = today10(), env = process.env } = 
     const cves = [...new Set(found.flatMap((f) => f.cves ?? []))].sort()
     const name = cves[0] ?? ids[0] ?? r.key
     const at = r.key.lastIndexOf('@')
+    const given = items.get(r.key)?.justification
+    const justified = JUSTIFICATIONS.has(given)
+    if (!justified && !r.note) throw new Refusal(`${r.key} is ruled not_affected with neither an OpenVEX justification nor a note; run deps.mjs decide again with a justification or a note`)
     return {
       vulnerability: { name, aliases: [...new Set([...ids, ...cves])].filter((a) => a !== name) },
       products: [{ '@id': purl(r.key.slice(0, at), r.key.slice(at + 1)) }],
       status: 'not_affected',
-      justification: items.get(r.key)?.justification ?? r.note
+      ...(justified ? { justification: given } : { impact_statement: r.note })
     }
   })
   const vexPath = join(recordsDir(root, change), 'vex.json')

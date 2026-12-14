@@ -37,7 +37,7 @@ describe('deps.mjs report', () => {
       first: [finding('fixed'), finding('na'), finding('med', { class: 'runtime-medium', gate: false }), finding('low', { class: 'runtime-low', gate: false }), finding('rule', { class: 'runtime-medium', gate: false, rule: { kind: 'accept' } }), finding('@s/pkg', { class: 'dev', gate: false })],
       last: [finding('na'), finding('med', { class: 'runtime-medium', gate: false }), finding('low', { class: 'runtime-low', gate: false }), finding('rule', { class: 'runtime-medium', gate: false, rule: { kind: 'accept' } }), finding('dbt')],
       rulings: [{ key: 'na@1.0.0', kind: 'not_affected', note: 'never called' }, { key: 'dbt@1.0.0', kind: 'debt', note: 'no fix yet' }],
-      residual: [{ key: 'na@1.0.0', ids: ['GHSA-na'], justification: 'the code path is never reached' }]
+      residual: [{ key: 'na@1.0.0', ids: ['GHSA-na'], justification: 'vulnerable_code_not_in_execute_path' }]
     })
     const out = await report(h)
     assert.equal(out.ok, true, out.refusal)
@@ -61,7 +61,7 @@ describe('deps.mjs report', () => {
       author: 'adf',
       timestamp: '2026-12-14T00:00:00.000Z',
       version: 1,
-      statements: [{ vulnerability: { name: 'CVE-na', aliases: ['GHSA-na'] }, products: [{ '@id': 'pkg:npm/na@1.0.0' }], status: 'not_affected', justification: 'the code path is never reached' }]
+      statements: [{ vulnerability: { name: 'CVE-na', aliases: ['GHSA-na'] }, products: [{ '@id': 'pkg:npm/na@1.0.0' }], status: 'not_affected', justification: 'vulnerable_code_not_in_execute_path' }]
     })
     const debts = listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt')
     assert.deepEqual(debts.map((d) => d.what), [
@@ -80,6 +80,32 @@ describe('deps.mjs report', () => {
     assert.equal(out.ok, false)
     assert.match(out.refusal, /gate findings with no ruling: na@1\.0\.0/)
     assert.equal(readFileSync(join(h.dir, 'deps.md'), 'utf8'), DEPS_MD)
+  })
+
+  it('a not_affected ruling with free text writes impact_statement, and with nothing refuses', async () => {
+    const h = setup({ first: [finding('na')], last: [finding('na')], rulings: [{ key: 'na@1.0.0', kind: 'not_affected', note: 'never called' }], residual: [{ key: 'na@1.0.0', ids: ['GHSA-na'], justification: 'it is dead code' }] })
+    const out = await report(h)
+    const [st] = JSON.parse(readFileSync(out.vex, 'utf8')).statements
+    assert.equal('justification' in st, false)
+    assert.equal(st.impact_statement, 'never called')
+    const none = setup({ first: [finding('na')], last: [finding('na')], rulings: [{ key: 'na@1.0.0', kind: 'not_affected', note: '' }] })
+    const refused = await report(none)
+    assert.equal(refused.ok, false)
+    assert.match(refused.refusal, /na@1\.0\.0.*not_affected.*justification or a note/)
+  })
+
+  it('report refuses a ruled gate finding that a fix kind did not close', async () => {
+    const h = setup({ first: [finding('mj')], last: [finding('mj')], rulings: [{ key: 'mj@1.0.0', kind: 'major', note: 'update' }] })
+    const out = await report(h)
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /mj@1\.0\.0.*major.*did not close/)
+  })
+
+  it('a ruled debt is dated by the class of the finding', async () => {
+    const h = setup({ first: [finding('m', { class: 'runtime-medium', gate: false })], last: [finding('m', { class: 'runtime-medium', gate: false })], rulings: [{ key: 'm@1.0.0', kind: 'debt', note: 'later' }] })
+    const out = await report(h)
+    assert.equal(listRecords(h.change, 'add-x').find((r) => r.kind === 'debt').what, 'm@1.0.0 GHSA-m (due 2027-03-14)')
+    assert.equal(out.debts.length, 1)
   })
 
   it('a clean last scan reports Gate: clean and writes no VEX', async () => {
