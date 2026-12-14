@@ -74,6 +74,7 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 | 31 | Verify signal | Every verify reads PASS WITH WARNINGS (#73); a verify warning that nothing acts on (#30, #50) (`docs/iterations/31-verify-signal.md`) | none |
 | 32 | Retro signals | A refused prose reply keeps only the error (#72); `lateCaught` and `prematureDone` miss the apply rounds of a verify `FAIL` (#71); `fixesAfter` counts fixes that share only a locale file (#74) (`docs/iterations/32-retro-signals.md`) | none |
 | 33 | Review mode | `/adf:init` records the review mode in `adf/settings.json`: a review after each round, as today, or one review of the whole change at the end; apply reads it by script. Closes #31: option 1, no merge review for a clean one-task group, lands in `per-task` (`docs/iterations/33-review-mode.md`) | none |
+| 34 | Dependency audit | `/adf:deps-audit`: the known vulnerabilities in the dependencies of a web project (npm, pnpm, yarn lock files). `osv-scanner` scans; scripts add KEV and EPSS, apply the gate policy, plan the fixes, update in batches with a bisect, and repeat until the gate is clean or no round makes progress. One agent judges the residual, the developer rules on each finding, one agent verifies the result. A change of its own schema `deps`, the weight of a quick task (`docs/iterations/34-deps-audit.md`) | none |
 
 Iterations 26 and 28 to 33 went out as v0.23.0 on 2026-12-08 (the developer's decision of
 2026-12-07: release once the bug fixes and the review mode pass).

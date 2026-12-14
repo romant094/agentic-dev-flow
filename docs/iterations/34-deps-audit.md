@@ -1,0 +1,257 @@
+# Iteration 34 — Dependency audit
+
+## Goal
+
+A new command of the core, `/adf:deps-audit`, finds the known vulnerabilities in the project's
+dependencies, plans their fixes, applies them and proves that the project still builds and passes
+its tests. Scripts do the scan, the plan, the updates, the checks and the stop decision. A model
+does only two judgements: the residual that scripts cannot close, and one verification of the
+whole result. The developer rules on each residual finding.
+
+## Intent
+
+A colleague's tool, crAcken, checks an SBOM against OSV, GitHub Advisories and NVD, and adds the
+CISA KEV list and the EPSS score. It was made first for firmware and hardware, and it stops at the
+report: it does not plan or apply a fix, and it does not check that the project still works. ADF
+needs the same detection for web software, and the rest of the path to a fixed, working project.
+
+Settled with the developer (2026-12-14):
+
+- Web projects only: npm, pnpm and yarn lock files. No C, C++ or firmware.
+- Only known vulnerabilities in dependencies. Defects in the project's own code are not in scope.
+- Run by hand first, as a pilot. A scheduled run comes later.
+- Weight of a quick task: no proposal, specs or tasks; one change, one merge request.
+- An own cycle that repeats until the result is final, with no model in the loop.
+- Use the package manager that the project's lock file names.
+
+## What exists (checked 2026-12-14, at 19fdab8)
+
+- **Change schemas.** `schema/quick/schema.json` defines a change of one artifact, `quick.md`.
+  `lib/preflight.mjs` refuses apply, verify and review for a quick change; archive accepts its
+  `review.md` as the review gate.
+- **The quick skill.** `skills/quick/SKILL.md`: `preflight.mjs`, `workspace.mjs suggest`,
+  `propose.mjs create --schema quick`, `workspace.mjs provision`, `forge.mjs open`, `commit.mjs`,
+  `review.mjs`, `ledger.mjs session --phase`, and the archive steps.
+- **Settings.** `schema/settings.schema.json` (`additionalProperties: false`) has `checks`,
+  `wholeSuiteCommand`, `worktreePreparation` and others. No key names a build command alone.
+- **The install guard.** `adf-npm-workspaces` provisions a worktree's `node_modules` as symlinks
+  into the main checkout's, and its PreToolUse hook blocks `npm install` and its kin in a linked
+  worktree, because such a command rewrites the main checkout's dependencies.
+- **Logs.** `runlog.mjs collect` packs the sessions and changes of a window into one archive.
+- **Debt.** `contract/debt-format.md` defines the debt store; archive places the debt.
+- **Metrics.** `lib/metrics.mjs` writes one record per change; a quick change is a group of its
+  own in `/adf:retro`.
+
+## Approaches
+
+The scanner:
+
+- **A. `osv-scanner` alone.** It scans every lock file, and its `fix` command resolves the whole
+  graph. But `fix` is experimental and supports only `package-lock.json` (and Maven). The policy,
+  the scope and the bisect stay ours.
+- **B. All in Node.** Parse three lock-file formats, query OSV, KEV and EPSS. No binary, but the
+  most error-prone part, detection, becomes ours.
+- **C. Hybrid (chosen).** `osv-scanner` only scans and gives JSON. Node scripts do the rest. The
+  project's package manager makes every update, so the lock file stays valid.
+
+`npm audit` was not chosen: each manager has its own output, the only source is GHSA, and there
+is no KEV or EPSS.
+
+## Decisions
+
+### D1. The gate policy
+
+The cycle ends with success only when no finding of the gate is left. The policy follows CISA
+BOD 22-01 (KEV), the remediation times of FedRAMP and PCI DSS 4.0 req. 6.3.3 (Critical and High
+within 30 days, Medium 90, Low 180), CISA SSVC and EPSS (exploitation and reachability count, not
+CVSS alone), and the OSV `MAL-*` entries (a malicious package runs at install, in dev too).
+
+| Class | Scope | Action |
+|---|---|---|
+| In KEV | any | must close |
+| Malicious package (`MAL-*`) | any | must remove or replace |
+| Critical, High (CVSS ≥ 7.0) | runtime | must close |
+| No CVSS score | runtime | treated as High |
+| Medium, Low | runtime | close when a patch or minor update exists; else debt with a due date of 90 or 180 days |
+| Not KEV, not `MAL-*` | dev | close when a patch or minor update exists; else report only |
+| `not_affected` (VEX) | any | leaves the gate; the model gives the justification, the developer confirms |
+
+The priority inside one class: KEV, then EPSS ≥ 0.1, then CVSS. A script computes the class and
+the priority; no model decides them.
+
+### D2. The runtime scope
+
+`deps.runtimeScope` in the settings:
+
+- `dependencies` (backend): runtime is what `dependencies` reaches in the lock file.
+- `bundle` (frontend): runtime is the module list of the bundler's stats file (Vite, webpack),
+  because a frontend often bundles `devDependencies`. The setting names the stats file and the
+  command that writes it.
+
+### D3. Records, not prose
+
+Every step writes a JSON record under `adf/changes/<name>/deps/`. Each record has a schema in
+`schema/deps/`, and the script that writes it checks it.
+
+| File | Writer | Holds |
+|---|---|---|
+| `baseline.json` | `deps.mjs baseline` | the clean install, build and tests on the code before any update |
+| `scan-r<N>.json` | `deps.mjs scan` | each finding: package, version, OSV id, aliases, scope, CVSS, KEV, EPSS, class, path |
+| `plan-r<N>.json` | `deps.mjs plan` | each finding's fix: target version, kind (patch, minor, major, none), the direct parent or the override |
+| `apply-r<N>.json` | `deps.mjs apply` | the batch, each step's exit code and log path, the bisect, the commit |
+| `residual.json` | `deps.mjs residual-check` | the model's checked reply on the residual |
+| `decisions.json` | `deps.mjs decide` | the developer's ruling on each residual finding |
+| `verify.json` | `deps.mjs verify-check` | the model's checked verification |
+| `vex.json` | `deps.mjs report` | OpenVEX statements for the `not_affected` rulings |
+
+`deps.md` is the change's one artifact: goal, scope and, at the end, the summary that
+`deps.mjs report` renders from the records.
+
+### D4. The cycle
+
+```text
+check ─▶ branch, worktree, isolated install ─▶ baseline
+  ─▶ [ scan ─▶ plan ─▶ apply ─▶ converge ]  repeat, scripts only
+  ─▶ residual (one agent) ─▶ rulings (developer) ─▶ execute rulings
+  ─▶ verify (one agent) ─▶ report, debt, archive
+```
+
+1. **`check`.** `osv-scanner` on the PATH, one lock file, a known package manager,
+   `wholeSuiteCommand` and `deps.buildCommand` set. A missing command is proposed from
+   `package.json` and recorded by `settings.mjs set` on the developer's yes. A missing tool gives
+   its install command. Nothing is created before `check` passes.
+2. **The change.** The quick path: `preflight.mjs`, `workspace.mjs suggest`, `propose.mjs create
+   --schema deps`, `forge.mjs open`.
+3. **The isolated install.** See D5.
+4. **`baseline`.** Build and the whole suite on the unchanged code. A failure stops the run: a
+   broken project cannot tell its own failures from the updates'.
+5. **`scan`.** `osv-scanner --format json` on the lock file, then KEV (the CISA JSON feed) and
+   EPSS (the FIRST API) in one request each, then the scope, the class and the settings' rules.
+6. **`plan`.** For the whole graph at once: the lowest fixed version from the OSV ranges; the
+   update kind; for a transitive package, the direct parent's lowest version that pulls a fixed
+   one, else an override (`overrides` for npm, `pnpm.overrides`, `resolutions` for yarn). The
+   `hold` and `exclude` rules apply here. A major update and a finding with no fix go to the
+   residual; they are never applied in the loop.
+7. **`apply`.** All patch and minor updates of the round in one batch, through the project's
+   package manager; then the build and the whole suite. On a pass, one commit. On a failure, the
+   script restores `package.json` and the lock file and bisects the batch: it halves the batch
+   and runs the halves until it isolates each update that fails. A failing update goes to the
+   residual with its log path.
+8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
+   holds findings and the round closed at least one; `residual` when a round closed none, or at
+   `deps.maxRounds` (default 3); `done` when the gate is clean and no residual is left. New
+   findings that an update brought in enter the next `plan` like any other.
+9. **Residual.** `deps.mjs residual-input` writes one compact prompt from the records: each open
+   finding, its plan entry, the advisory text, the changelog range of a major update, and the
+   project's import sites of the package (a grep, run by the script). One read-only agent,
+   `deps-residual`, replies in `schema/deps-residual.schema.json`: per finding, the breaking
+   changes and the code they touch, whether the vulnerable code is reachable, and the options
+   with a recommendation. Options: `major` (update with code edits), `override`, `patch`
+   (`patch-package` or the manager's own patch command), `fork`, `replace`, `not_affected`
+   (with an OpenVEX justification), `debt`. `residual-check` checks the reply; an invalid reply
+   goes back once with `errors`, and after a second refusal the findings go to the developer
+   with no recommendation.
+10. **Rulings.** One question per residual finding, with the agent's options. The developer
+    rules. `decide` records each ruling. A major update that needs a rebuild of the system is
+    `debt` and is offered as its own `/adf:propose`.
+11. **Execute the rulings.** The session writes the code edits that a ruling needs and commits
+    them with `commit.mjs`. `deps.mjs apply --rulings` makes the update, the install, the build
+    and the suite; a new `scan` proves each finding closed.
+12. **Verify.** See D7.
+13. **End.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
+    a debt entry for each `debt` ruling and each open Medium or Low finding, with its due date.
+    Then the archive steps of the quick path.
+
+### D5. The install in a worktree
+
+A provisioned worktree's `node_modules` links into the main checkout, so an install there would
+rewrite the main checkout. For a change of schema `deps`, `deps.mjs isolate` removes the
+worktree's linked `node_modules` (of the root and of each workspace) and runs a clean install from
+the lock file (`npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable`). Every later
+install runs inside `deps.mjs`, never from the session's Bash. The guard of `adf-npm-workspaces`
+stays as it is for the session. A test proves that the main checkout's `node_modules` does not
+change.
+
+### D6. Logs
+
+- The JSON records hold the state and the decisions, and are committed.
+- Each command that a script runs (`osv-scanner`, install, build, tests) writes its full stdout
+  and stderr to `adf/changes/<name>/deps/logs/r<N>-<step>.log`. The record holds the log path,
+  the exit code and the last 40 lines of a failure. The logs are not committed; `.gitignore`
+  gets the line, and `runlog.mjs collect` packs them.
+- `ledger.mjs session` records the phases `deps-scan`, `deps-fix`, `deps-residual`,
+  `deps-decide`, `deps-verify` and `end`. A resume starts at the first open phase and the last
+  record `r<N>`.
+
+### D7. Verification by one agent
+
+After the last scan, one read-only agent, `deps-verify`, reads the diff of the branch, the
+changelogs of each updated package across its version range, and the records. It replies in
+`schema/deps-verify.schema.json`: behaviour that changed with no test that covers it (such as a
+new default), code edits of a major update that look incomplete, and dependency changes that no
+plan entry names. Each item has a severity. A blocking item goes back to the session to fix, then
+`apply` and `scan` run again. This step takes the place of the quick review and always runs.
+
+### D8. Settings
+
+A new key `deps` in `schema/settings.schema.json`. `/adf:init` asks for it in a new project;
+`/adf:deps-audit` proposes the missing values at `check`.
+
+```json
+"deps": {
+  "buildCommand": "npm run build",
+  "runtimeScope": "dependencies",
+  "bundleStats": null,
+  "maxRounds": 3,
+  "hold": [{ "package": "react", "maxMajor": 18, "reason": "the move to 19 is its own change" }],
+  "exclude": [{ "package": "legacy-lib", "reason": "...", "until": "2027-03-01" }],
+  "accept": [{ "id": "GHSA-xxxx-xxxx-xxxx", "reason": "not_affected: ...", "until": "2027-03-01" }]
+}
+```
+
+The tests run with `wholeSuiteCommand`, not the affected tests: an update can break any part.
+Each `exclude` and `accept` entry needs `reason` and `until`. After `until` the script shows the
+finding again, and a `check` warns of the expired entries.
+
+### D9. Failures
+
+| Case | Behaviour |
+|---|---|
+| No `osv-scanner`, no lock file, two lock files of different managers | `check` refuses before the branch; the report gives the fix |
+| Baseline build or suite fails | stop; the report names the log |
+| OSV unreachable | stop |
+| KEV or EPSS unreachable | one retry; then the findings get `enrichment: "missing"`, and the priority uses CVSS alone |
+| Install fails after an update | restore `package.json` and the lock file, bisect |
+| Agent reply invalid twice | the findings go to the developer with no recommendation |
+| Session stops | resume from the ledger and the last `r<N>` record |
+
+## Non-goals
+
+- Defects in the project's own code (SAST).
+- C, C++, firmware, container images and vendored code.
+- An SBOM upload to an outside service. A CycloneDX SBOM export can come later.
+- The scheduled run. The skill stays headless-safe so that a later iteration can schedule it.
+- The CRA part of crAcken: deadlines and incident reports.
+
+## Depends on
+
+- `osv-scanner` v2 on the developer's PATH (installed by the developer; `check` gives the command).
+- Network access to `api.osv.dev`, the CISA KEV feed and `api.first.org` (EPSS).
+- The quick path (iteration 20) as it is now.
+
+## Steps
+
+1. Schema `deps`: `schema/deps/schema.json`, the template and the instruction of `deps.md`, and
+   `preflight.mjs` refuses apply, verify and review for it, as for quick.
+2. Settings key `deps`, its defaults, `renderSettings`, and the init question.
+3. `deps.mjs check`, `isolate` and `baseline`, with the log writer.
+4. `deps.mjs scan`: the `osv-scanner` adapter, KEV, EPSS, scope (both modes), class and rules.
+5. `deps.mjs plan`: fixed versions, update kind, parent or override per manager.
+6. `deps.mjs apply` with the batch, the restore and the bisect; `converge`.
+7. `residual-input`, `residual-check`, `decide`, `apply --rulings`, and the agent `deps-residual`.
+8. `verify-input`, `verify-check` and the agent `deps-verify`.
+9. `report`: `deps.md` summary, `vex.json`, debt entries; metrics group `deps` in `/adf:retro`.
+10. `skills/deps-audit/SKILL.md`, the Codex runtime map, the guide page, the roadmap row.
+11. Tests for each operation on fixtures (lock files of the three managers, `osv-scanner`
+    output, KEV and EPSS replies, stubbed package manager and commands), the isolation test,
+    the schema tests of both agent replies, and parity.
