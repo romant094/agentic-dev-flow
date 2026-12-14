@@ -88,7 +88,7 @@ describe('deps.mjs baseline and tests', () => {
     const { calls, runner } = stub({ 'npm run build': 1 })
     const out = await run(['baseline', '--change', 'add-x', '--root', change], { runner })
     assert.equal(out.ok, false)
-    assert.match(out.report, /^the project fails before any update: build exit 1, log adf\/changes\/add-x\/deps\/logs\/baseline-build\.log; fix the project first$/)
+    assert.match(out.report, /^the project fails before any update: baseline-build exit 1, log adf\/changes\/add-x\/deps\/logs\/baseline-build\.log; fix the project first$/)
     assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/scan-r1.json')), false)
     assert.equal(calls.some((c) => c.command === 'npm test'), false)
   })
