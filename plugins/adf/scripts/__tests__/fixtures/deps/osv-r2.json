@@ -1,0 +1,96 @@
+{
+  "results": [
+    {
+      "source": {
+        "path": "/p/package-lock.json",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "pkg-t",
+            "version": "1.0.0",
+            "ecosystem": "npm"
+          },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-tttt-tttt-tttt",
+              "aliases": [],
+              "affected": [
+                {
+                  "package": {
+                    "name": "pkg-t",
+                    "ecosystem": "npm"
+                  },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "1.0.5"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "groups": [
+            {
+              "ids": [
+                "GHSA-tttt-tttt-tttt"
+              ],
+              "max_severity": "7.5"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "pkg-m",
+            "version": "1.0.0",
+            "ecosystem": "npm"
+          },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-mmmm-mmmm-mmmm",
+              "aliases": [],
+              "affected": [
+                {
+                  "package": {
+                    "name": "pkg-m",
+                    "ecosystem": "npm"
+                  },
+                  "ranges": [
+                    {
+                      "type": "SEMVER",
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "2.0.0"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "groups": [
+            {
+              "ids": [
+                "GHSA-mmmm-mmmm-mmmm"
+              ],
+              "max_severity": "8.0"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
