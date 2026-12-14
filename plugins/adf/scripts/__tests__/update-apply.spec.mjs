@@ -171,15 +171,15 @@ test('apply writes the ref, the migrated config and the versions, and commits on
 test('apply adds the missing ignore lines and commits .gitignore', async () => {
   const { root, plan } = planned()
   const out = await apply(root, plan)
-  assert.ok(out.gitignore.includes('adf/changes/*/deps/logs/'))
+  assert.ok(out.gitignore.includes('adf/changes/**/deps/logs/'))
   assert.ok(out.written.includes('.gitignore'))
   assert.equal(out.committed, true)
-  assert.match(git(out.worktree, 'show', 'HEAD:.gitignore'), /^adf\/changes\/\*\/deps\/logs\/$/m)
+  assert.match(git(out.worktree, 'show', 'HEAD:.gitignore'), /^adf\/changes\/\*\*\/deps\/logs\/$/m)
 })
 
 test('apply leaves .gitignore alone when every line is present', async () => {
   const root = hostProject(repo)
-  const all = '.claude/worktrees/\n.superpowers/\ndocs/superpowers/\n.adf/*\nadf/changes/*/deps/logs/\n!.adf/prices/\n!.adf/retro/\n'
+  const all = '.claude/worktrees/\n.superpowers/\ndocs/superpowers/\n.adf/*\nadf/changes/**/deps/logs/\n!.adf/prices/\n!.adf/retro/\n'
   put(root, '.gitignore', all)
   git(root, 'commit', '-q', '-am', 'chore: ignore')
   const out = await apply(root, run(['plan', '--root', root]))
