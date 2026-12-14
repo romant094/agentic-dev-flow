@@ -6,18 +6,29 @@
 //   deps.mjs check [--root <dir>]
 //       the package manager, the tools and the settings the audit needs:
 //       { ok, manager, source, stale, tools, missing, expired, ask?, refusal? }
+//   deps.mjs isolate --change <c> --root <worktree>
+//       removes every node_modules of the worktree and runs the clean install: { ok, removed, install }
+//   deps.mjs baseline --change <c> --root <worktree>
+//       the build and the whole suite before any update: { ok, commit, build, tests, report? }
+//   deps.mjs tests --change <c> --root <worktree>
+//       the build and the whole suite at HEAD, for review-state: { ok, command, commit, status, output }
 //   deps.mjs settings --set '<json patch>' [--commit] [--root <dir>]
 //       merges the patch over the `deps` settings key; --commit commits the settings file alone:
 //       { ok, deps, commit? }
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { commitPaths } from './lib/commit.mjs'
+import { baseline, Refusal, tests } from './lib/deps/baseline.mjs'
 import { check } from './lib/deps/check.mjs'
+import { isolate } from './lib/deps/isolate.mjs'
 import { isMain } from './lib/main.mjs'
 import { depsOf, readSettings, recordDeps, setMessage, SETTINGS_FILE } from './lib/settings.mjs'
 
 export const USAGE = `usage:
   deps.mjs check [--root <dir>]
+  deps.mjs isolate --change <name> --root <worktree>
+  deps.mjs baseline --change <name> --root <worktree>
+  deps.mjs tests --change <name> --root <worktree>
   deps.mjs settings --set <json patch> [--commit] [--root <dir>]`
 
 export class UsageError extends Error {}
@@ -31,12 +42,12 @@ const OPTIONS = {
   rulings: { type: 'string' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
 
-export async function run(argv, { cwd = process.cwd(), which, today } = {}) {
+export async function run(argv, { cwd = process.cwd(), which, today, runner } = {}) {
   let parsed
   try {
     parsed = parseArgs({ args: argv, options: OPTIONS, strict: true, allowPositionals: true })
@@ -52,6 +63,18 @@ export async function run(argv, { cwd = process.cwd(), which, today } = {}) {
   switch (command) {
     case 'check':
       return check(root, { settings: readSettings(root), which, today })
+    case 'isolate':
+    case 'baseline':
+    case 'tests': {
+      if (!values.change) usage(`${command} needs --change <name>`)
+      const action = { isolate, baseline, tests }[command]
+      try {
+        return action(root, values.change, { runner })
+      } catch (error) {
+        if (error instanceof Refusal) return { ok: false, refusal: error.message }
+        throw error
+      }
+    }
     default: {
       if (values.set === undefined) usage('settings needs --set <json patch>')
       let patch

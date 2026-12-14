@@ -1,0 +1,111 @@
+// Covers isolate.mjs and baseline.mjs through the deps.mjs commands.
+import assert from 'node:assert/strict'
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { run } from '../deps.mjs'
+import { commitIn, host } from './git-host.mjs'
+
+const PKG = JSON.stringify({ name: 'h', workspaces: ['packages/*'] })
+const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, text))
+
+function setup() {
+  const h = host()
+  commitIn(h.root, 'package.json', PKG, 'pkg')
+  commitIn(h.root, 'package-lock.json', '{}\n', 'lock')
+  write(join(h.root, 'node_modules/pkg-a/index.js'), 'a1')
+  write(join(h.root, 'packages/w/node_modules/pkg-b/index.js'), 'b1')
+  return h
+}
+const stub = (statuses = {}) => {
+  const calls = []
+  const runner = (command, { cwd }) => {
+    calls.push({ command, cwd })
+    if (command === 'npm ci') write(join(cwd, 'node_modules/.installed'), 'x')
+    return { status: statuses[command] ?? 0, stdout: `ran ${command}\n`, stderr: '' }
+  }
+  return { calls, runner }
+}
+
+describe('deps.mjs isolate', () => {
+  it("isolate leaves the main checkout's node_modules as it was", async () => {
+    const { root, change } = setup()
+    const wt = change
+    commitIn(wt, 'package.json', PKG, 'pkg')
+    commitIn(wt, 'package-lock.json', '{}\n', 'lock')
+    symlinkSync(join(root, 'node_modules'), join(wt, 'node_modules'))
+    mkdirSync(join(wt, 'packages/w/node_modules'), { recursive: true })
+    symlinkSync(join(root, 'packages/w/node_modules/pkg-b'), join(wt, 'packages/w/node_modules/pkg-b'))
+    const { calls, runner } = stub()
+    const out = await run(['isolate', '--change', 'add-x', '--root', wt], { runner })
+    assert.equal(out.ok, true)
+    assert.equal(readFileSync(join(root, 'node_modules/pkg-a/index.js'), 'utf8'), 'a1')
+    assert.equal(readFileSync(join(root, 'packages/w/node_modules/pkg-b/index.js'), 'utf8'), 'b1')
+    assert.equal(lstatSync(join(wt, 'node_modules')).isDirectory(), true)
+    assert.equal(existsSync(join(wt, 'node_modules/.installed')), true)
+    assert.equal(existsSync(join(root, 'node_modules/.installed')), false)
+    assert.deepEqual(calls, [{ command: 'npm ci', cwd: wt }])
+    assert.equal(existsSync(join(wt, '.superpowers/sdd/add-x/deps/isolated.json')), true)
+  })
+
+  it('isolate reports a failed install with its log and writes no isolated.json', async () => {
+    const { change } = setup()
+    commitIn(change, 'package.json', PKG, 'pkg')
+    commitIn(change, 'package-lock.json', '{}\n', 'lock')
+    const { runner } = stub({ 'npm ci': 1 })
+    const out = await run(['isolate', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.match(out.report, /adf\/changes\/add-x\/deps\/logs\/install\.log/)
+    assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/isolated.json')), false)
+  })
+})
+
+describe('deps.mjs baseline and tests', () => {
+  function isolated(settings = {}) {
+    const h = setup()
+    commitIn(h.change, 'package.json', PKG, 'pkg')
+    commitIn(h.change, 'package-lock.json', '{}\n', 'lock')
+    commitIn(h.change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build' }, ...settings }), 'settings')
+    write(join(h.change, '.superpowers/sdd/add-x/deps/isolated.json'), '{}')
+    return h
+  }
+
+  it('baseline refuses a failing build and writes no scan', async () => {
+    const { change } = isolated()
+    const { calls, runner } = stub({ 'npm run build': 1 })
+    const out = await run(['baseline', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.match(out.report, /^the project fails before any update: build exit 1, log adf\/changes\/add-x\/deps\/logs\/build\.log; fix the project first$/)
+    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/scan-r1.json')), false)
+    assert.equal(calls.some((c) => c.command === 'npm test'), false)
+  })
+
+  it('baseline records the build and the suite when both pass', async () => {
+    const { change } = isolated()
+    const { runner } = stub()
+    const out = await run(['baseline', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, true)
+    const record = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/baseline.json'), 'utf8'))
+    assert.match(record.commit, /^[0-9a-f]{40}$/)
+    assert.equal(record.build.status, 0)
+    assert.equal(record.tests.command, 'npm test')
+  })
+
+  it('baseline refuses without isolate', async () => {
+    const { change } = setup()
+    const out = await run(['baseline', '--change', 'add-x', '--root', change], { runner: stub().runner })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /isolate/)
+  })
+
+  it('tests writes the record review-state reads', async () => {
+    const { change } = isolated()
+    const { runner } = stub({ 'npm test': 3 })
+    const out = await run(['tests', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    const record = JSON.parse(readFileSync(join(change, '.superpowers/sdd/add-x/deps/tests.json'), 'utf8'))
+    assert.equal(record.command, 'npm run build && npm test')
+    assert.equal(record.status, 3)
+    assert.match(record.output, /ran npm test/)
+  })
+})
