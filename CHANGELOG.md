@@ -11,6 +11,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 ### Added
 
 - `/adf:deps-audit`: finds the known vulnerabilities in the dependencies of a web project, fixes what scripts can fix, and asks the developer about the rest. A change of the new schema `deps`.
+- The settings key `deps`, which `/adf:init` asks for: the package manager, the build command, the runtime scope, the round limit, and the packages and advisories the audit leaves alone, each with an end date.
 
 ## [0.23.0] — 2026-12-08
 

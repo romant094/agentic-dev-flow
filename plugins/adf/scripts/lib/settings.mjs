@@ -10,6 +10,7 @@
 //   getSetting    one key's value
 //   setSetting    writes one key, checked first; the other keys stay as they are
 //   recordLevelModels  sets levelModels for one runtime and keeps the other runtime's map
+//   recordDeps    sets fields of `deps` and keeps the others; depsOf reads them over DEPS_DEFAULTS
 //   renderSettings  the text the plan and verify agents read: each key, its value and the first
 //                 sentence of its description
 //
@@ -45,8 +46,11 @@ export const DEFAULTS = Object.freeze({
   formatCommand: null,
   levelModels: {},
   sharedFiles: [],
-  reviewMode: null
+  reviewMode: null,
+  deps: null
 })
+// The fields of `deps` when the key or a field is absent (the schema's description says what each does).
+export const DEPS_DEFAULTS = Object.freeze({ packageManager: null, buildCommand: null, runtimeScope: 'dependencies', bundleStats: null, maxRounds: 3, hold: [], exclude: [], accept: [] })
 export const KEYS = Object.keys(DEFAULTS)
 // What /adf:init writes into a new project: every key, the test-first proof on with no share.
 export const INITIAL = Object.freeze({ ...DEFAULTS, testFirstShares: [] })
@@ -74,6 +78,14 @@ export function settingsErrors(value) {
   for (const [i, step] of (value.worktreePreparation ?? []).entries()) {
     if (/[\r\n]/.test(step.command)) errors.push(`$.worktreePreparation[${i}].command: must be one line`)
     for (const path of step.inputs) if (!inside(path)) errors.push(`$.worktreePreparation[${i}].inputs: "${path}" is not a path inside the project`)
+  }
+  if (value.deps !== null && typeof value.deps === 'object') {
+    const { buildCommand, bundleStats } = value.deps
+    if (typeof buildCommand === 'string' && /[\r\n]/.test(buildCommand)) errors.push('$.deps.buildCommand: must be one line')
+    if (bundleStats) {
+      if (/[\r\n]/.test(bundleStats.command)) errors.push('$.deps.bundleStats.command: must be one line')
+      if (!inside(bundleStats.file)) errors.push(`$.deps.bundleStats.file: "${bundleStats.file}" is not a path inside the project`)
+    }
   }
   for (const [level, model] of Object.entries(value.levelModels?.['claude-code'] ?? {})) {
     if (model === 'inherit') errors.push(`$.levelModels.claude-code.${level}: Claude Code's Agent tool takes a model alias, not inherit; leave the level out for the runtime's choice`)
@@ -141,6 +153,12 @@ export function setSetting(root, key, value) {
 
 // Records one runtime's level map; the other runtime's map stays.
 export const recordLevelModels = (root, runtime, map) => setSetting(root, 'levelModels', { ...readSettings(root).levelModels, [runtime]: map })
+
+// The `deps` object with every field, a missing one at its default.
+export const depsOf = (settings) => ({ ...DEPS_DEFAULTS, ...(settings.deps ?? {}) })
+
+// Records fields of `deps`; the fields the patch leaves out stay.
+export const recordDeps = (root, patch) => setSetting(root, 'deps', { ...depsOf(readSettings(root)), ...patch })
 
 const firstSentence = (text) => /^.*?\.(?=\s|$)/.exec(text)?.[0] ?? text
 

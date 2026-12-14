@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { unknownKeywords } from '../lib/json-schema.mjs'
 import { RUNTIMES } from '../lib/runtime.mjs'
-import { DEFAULTS, getSetting, INITIAL, isSetMessage, KEYS, readSettings, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
+import { DEFAULTS, depsOf, getSetting, INITIAL, isSetMessage, KEYS, readSettings, recordDeps, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
 import { run as cli, UsageError } from '../settings.mjs'
 import { git, host } from './git-host.mjs'
 
@@ -99,10 +99,25 @@ test('reviewMode takes per-task, final-only or null; null by default and in the 
   const root = tmp()
   assert.equal(readSettings(tmp()).reviewMode, null)
   assert.equal(INITIAL.reviewMode, null)
-  assert.equal(KEYS.at(-1), 'reviewMode')
+  assert.equal(KEYS.at(-1), 'deps')
   assert.equal(setSetting(root, 'reviewMode', 'final-only').value, 'final-only')
   assert.throws(() => setSetting(root, 'reviewMode', 'weekly'), /reviewMode: must be one of per-task, final-only/)
   assert.match(renderSettings(DEFAULTS), /- `reviewMode`: not set\. How apply reviews the code of a change/)
+})
+
+test('deps is null by default and takes the documented object', () => {
+  const root = tmp()
+  assert.equal(readSettings(tmp()).deps, null)
+  const bundle = { runtimeScope: 'bundle', bundleStats: { command: 'npm run stats', file: 'dist/stats.json' } }
+  assert.equal(setSetting(root, 'deps', bundle).value.runtimeScope, 'bundle')
+  assert.throws(() => setSetting(root, 'deps', { maxRounds: 0 }), /maxRounds/)
+  assert.throws(() => setSetting(root, 'deps', { exclude: [{ package: 'a', reason: 'r', until: '2027-3-1' }] }), /until/)
+  assert.throws(() => setSetting(root, 'deps', { buildCommand: 'a\nb' }), /deps\.buildCommand: must be one line/)
+  assert.throws(() => setSetting(root, 'deps', { bundleStats: { command: 'x', file: '../out.json' } }), /not a path inside the project/)
+  const other = tmp()
+  recordDeps(other, { buildCommand: 'npm run build' })
+  assert.equal(recordDeps(other, { packageManager: 'pnpm' }).value.buildCommand, 'npm run build')
+  assert.equal(depsOf(DEFAULTS).maxRounds, 3)
 })
 
 test('settingsOf reads a settings text over the defaults and names the given place in an error', () => {
