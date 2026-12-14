@@ -38,6 +38,7 @@ import { commitPaths } from './commit.mjs'
 import { MAX_ATTEMPTS, parseName } from './dispatch.mjs'
 import { readRecords } from './ledger.mjs'
 import { commentFor, coveringIgnore, parseMarker } from './marker.mjs'
+import { depsSdd } from './deps/exec.mjs'
 import { quickDir } from './quick.mjs'
 import { cell, checkFindings, checkFix, CLOSED, computeVerdict, filterPaths, reviewConfig, SEVERITIES, where } from './review.mjs'
 import { schemaOf } from './schema.mjs'
@@ -51,11 +52,15 @@ export const fixName = (id, round) => `ai-fix ${id} r${round}`
 export const RULINGS = { range: 'review-range', slices: 'review-slices', suite: 'review-suite', round: (k) => `review-round-${k}` }
 export const recordPath = (change) => `${CHANGES_DIR}/${change}/review.md`
 export const recordMessage = (change) => `docs(${COMMIT_SCOPE}): review ${change}`
-// A quick change has one round: the session's own fixes are settled by the affected tests run
-// at HEAD (quick.mjs tests), never by a second review.
-const isQuick = (root, change) => schemaOf(root, change).name === 'quick'
+// A quick change and a dependency audit have one round: the session's own fixes are settled by
+// the tests run at HEAD (quick.mjs tests, deps.mjs tests), never by a second review.
+export const oneRoundCycle = (root, change) => {
+  const name = schemaOf(root, change).name
+  return ['quick', 'deps'].includes(name) ? name : null
+}
 export const QUICK_ONE_ROUND = 'a quick task has one review round; take the rest to /adf:propose'
-const affectedTests = (root, change) => readJson(join(quickDir(root, change), 'tests.json'))
+export const DEPS_ONE_ROUND = 'a dependency audit has one review round; take the rest to /adf:propose'
+const affectedTests = (root, change, cycle) => readJson(join(cycle === 'deps' ? depsSdd(root, change) : quickDir(root, change), 'tests.json'))
 // A fix commit touches the finding's file, the files of the instances its reply lists `fixed`
 // and their tests, and no other file; a test alone counts for its file. A test of a file is a
 // test file (lib/tdd-proof.mjs's recognition) whose name, without its extension, is
@@ -234,7 +239,8 @@ export function openRound(root, change, { now = new Date().toISOString() } = {})
   let k = 1
   let since = null
   if (last) {
-    if (isQuick(root, change)) refuse(QUICK_ONE_ROUND)
+    const cycle = oneRoundCycle(root, change)
+    if (cycle !== null) refuse(cycle === 'deps' ? DEPS_ONE_ROUND : QUICK_ONE_ROUND)
     k = last.round + 1
     if (unreviewedFixes(git, state).length === 0) {
       const { blocking } = computeVerdict(allFindings(state), { blockOn: reviewConfig(root).blockOn, dispositions: dispositionAs(state) })
@@ -681,7 +687,9 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
   const { blockOn } = config
   const records = rulings(root, change, state)
   const start = state.start
-  const quick = isQuick(root, change)
+  const cycle = oneRoundCycle(root, change)
+  const quick = cycle !== null
+  const task = cycle === 'deps' ? 'dependency audit' : 'quick task'
   const lines = ['# AI Code Review Record', '', `**Change**: \`${change}\``, `**Reviewed at**: \`${stamp(now)}\``, `**Reviewed commit**: \`${head}\``]
   const rangeLine = `**Range**: \`${start.range.spec}\` (${start.range.from === 'range' ? `an explicit range, ${start.rangeRuling.id}: ${start.rangeRuling.reason}` : `the change's base \`${start.range.baseRef}\``})`
   const excludedLine = `**Excluded files**: \`${start.counts.excluded}\` of ${start.counts.changed} by the review filter`
@@ -716,9 +724,9 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
   const stray = unreviewedCommits(git, last.findings.fixBase, new Set(fixes.map(([, d]) => d.sha)), { change, config })
   if (stray.length > 0) refusals.push(`commit(s) after round ${last.round} that no round reviewed and that are not a recorded fix: ${stray.map((s) => s.slice(0, 7)).join(', ')}; review them in another round or start again`)
   const suite = quick ? null : state.suite
-  const tests = quick ? affectedTests(root, change) : null
+  const tests = quick ? affectedTests(root, change, cycle) : null
   if (quick) {
-    const command = `quick.mjs tests --change ${change}`
+    const command = `${cycle === 'deps' ? 'deps' : 'quick'}.mjs tests --change ${change}`
     if (fixes.length > 0 && !tests) refusals.push(`a fix landed and the affected tests have not run after it: ${command}`)
     else if (fixes.length > 0 && tests.status !== 0) refusals.push(`the affected tests failed at ${String(tests.commit).slice(0, 7)} (exit ${tests.status}): fix them, then run ${command}`)
     else if (fixes.length > 0 && tests.commit !== head) refusals.push(`the affected tests ran at ${String(tests.commit).slice(0, 7)}, not HEAD ${head.slice(0, 7)}: run ${command} again after the last commit`)
@@ -729,7 +737,7 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
   const as = Object.fromEntries(Object.entries(dispositions).map(([id, d]) => [id, d.as]))
   const { blocking, counts } = computeVerdict(findings, { blockOn, dispositions: as })
   const notReReviewed = quick ? [] : unreviewedFixes(git, state)
-  const settled = (d) => (quick && d.as === 'fixed' ? `${describe(d)}, not re-reviewed (quick task)` : describe(d))
+  const settled = (d) => (quick && d.as === 'fixed' ? `${describe(d)}, not re-reviewed (${task})` : describe(d))
   const suiteRuling = lastCheckRuling(records, RULINGS.suite)
   const suiteBlocks = Boolean(suite && fixes.length > 0 && suite.blocking && !suiteRuling)
   const outstanding = [
@@ -741,7 +749,7 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
   const roundRulings = state.rounds.filter((r) => r.meta.ruling)
   lines.push(`**Verdict**: ${verdict}`, '', `**Rounds**: \`${state.rounds.length}\``)
   if (roundRulings.length > 0) lines.push(`**Round cap**: ${ROUND_CAP}, passed by the developer's ruling: ${roundRulings.map((r) => `round ${r.round} (${r.meta.ruling.id}: ${r.meta.ruling.reason})`).join('; ')}`)
-  lines.push(`**Reviewer**: \`ai-review\` at the ${REVIEWER_LEVEL} level; ${quick ? 'fixes by the session, one round (quick task)' : `fixes by \`ai-fix\` at the integration level, ${fixLevel(2)} from round 2`}`, rangeLine, excludedLine)
+  lines.push(`**Reviewer**: \`ai-review\` at the ${REVIEWER_LEVEL} level; ${quick ? `fixes by the session, one round (${task})` : `fixes by \`ai-fix\` at the integration level, ${fixLevel(2)} from round 2`}`, rangeLine, excludedLine)
   lines.push('', `**Counts**: ${SEVERITIES.map((s) => `${s} \`${counts[s]}\``).join(' | ')}`, '', '---', '', '## Findings', '', '| # | Round | Severity | Where | Title | Disposition |', '|---|---|---|---|---|---|')
   if (findings.length === 0) lines.push('| — | — | — | — | — | no findings |')
   for (const f of findings) lines.push(`| ${f.id} | ${f.round} | ${f.severity} | \`${cell(where(f))}\` | ${cell(f.title)} | ${cell(dispositions[f.id] ? settled(dispositions[f.id]) : 'outstanding')} |`)
@@ -807,7 +815,7 @@ const field = (text, name) => text.split('\n').find((l) => new RegExp(`^\\*\\*${
 // The disposition cell's whole forms, as the template defines them and `describe` renders them;
 // any other cell reads as `other` and is warned about.
 const KINDS = [
-  [/^fixed in `[0-9a-f]{7,40}`(?:, not re-reviewed \(quick task\))?$/, 'fixed'],
+  [/^fixed in `[0-9a-f]{7,40}`(?:, not re-reviewed \((?:quick task|dependency audit)\))?$/, 'fixed'],
   [/^dismissed — .+; (?:marker ADF IGNORE(?:-START)? \S+ at `[^`]+`|no marker: .+)$/, 'dismissed'],
   [/^recorded, non-blocking$/, 'recorded'],
   [/^accepted — .+$/, 'accepted'],

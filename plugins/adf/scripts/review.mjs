@@ -305,7 +305,7 @@ function input(root, cwd, values) {
   }
   const config = reviewConfig(root)
   const prompt = readPrompt(root, cwd, config, values)
-  const prepared = prepareInput(root, { range, config, prompt, round, slice, previous, slicesApproved: approved })
+  const prepared = prepareInput(root, { range, config, prompt, round, slice, previous, slicesApproved: approved, change: values.change ?? null })
   if (!prepared.ok) {
     if (prepared.needsRuling) prepared.rulingCommand = `ledger.mjs ruling --change ${values.change} --check review-slices --reason "<the developer's reason, in their words>"`
     return prepared

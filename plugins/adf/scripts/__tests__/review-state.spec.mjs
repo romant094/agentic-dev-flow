@@ -698,6 +698,42 @@ test('a quick change refuses round 2', () => {
   assert.equal(R(change, 'round', '--change', 'add-x').error, 'a quick task has one review round; take the rest to /adf:propose')
 })
 
+// A dependency audit: its metadata names the deps schema; its tests record is deps/tests.json.
+function setupDeps() {
+  const { change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n', 'deps.md': '## Goal\n\nUpdate.\n' })
+  commitAll(change, { 'adf/settings.json': JSON.stringify({ wholeSuiteCommand: 'true' }), 'src/a.ts': 'line1\nline2\nline3\n' })
+  return change
+}
+
+test('a deps change has one round', () => {
+  const change = setupDeps()
+  R(change, 'start', '--change', 'add-x')
+  reviewed(change, finding('F1', 'HIGH'))
+  fix(change, 1, 'F1', { 'src/a.ts': 'line1\nline2 fixed\nline3\n' })
+  assert.equal(R(change, 'round', '--change', 'add-x').error, 'a dependency audit has one review round; take the rest to /adf:propose')
+})
+
+test('a deps fix needs deps/tests.json at HEAD', () => {
+  const change = setupDeps()
+  R(change, 'start', '--change', 'add-x')
+  reviewed(change, finding('F1', 'HIGH'))
+  const { sha } = fix(change, 1, 'F1', { 'src/a.ts': 'line1\nline2 fixed\nline3\n' })
+  const record = (extra) => write(change, '.superpowers/sdd/add-x/deps/tests.json', JSON.stringify({ command: 'npm test', commit: git(change, 'rev-parse', 'HEAD'), status: 0, output: 'ok\n', ...extra }))
+  assert.match(R(change, 'assemble', '--change', 'add-x').error, /a fix landed and the affected tests have not run after it: deps\.mjs tests --change add-x/)
+  record({ status: 1 })
+  assert.match(R(change, 'assemble', '--change', 'add-x').error, /the affected tests failed at [0-9a-f]{7} \(exit 1\).*deps\.mjs tests --change add-x/)
+  record({ commit: git(change, 'rev-parse', 'HEAD~1') })
+  assert.match(R(change, 'assemble', '--change', 'add-x').error, /not HEAD [0-9a-f]{7}: run deps\.mjs tests --change add-x again/)
+  record({})
+  const out = R(change, 'assemble', '--change', 'add-x', '--commit')
+  assert.deepEqual([out.ok, out.verdict], [true, 'PASS'], out.error)
+  const md = readFileSync(join(change, out.file), 'utf8')
+  assert.match(md, new RegExp(`fixed in \`${sha.slice(0, 7)}\`, not re-reviewed \\(dependency audit\\)`))
+  assert.match(md, /one round \(dependency audit\)/)
+  const check = R(change, 'check', '--file', out.file)
+  assert.deepEqual([check.ok, check.dispositions.map((d) => d.kind), check.warnings], [true, ['fixed'], []])
+})
+
 test('a full change still needs the re-review', () => {
   const change = setup()
   reviewed(change, finding('F1', 'HIGH'))

@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { depsSdd } from './deps/exec.mjs'
 import { changeDir, changeMeta, CHANGES_DIR, globToRegExp } from './changes.mjs'
 import { SETTINGS_FILE } from './layout.mjs'
 import { baseRef } from './plan-symbols.mjs'
@@ -265,14 +266,17 @@ export function coverageProof(files, slices) {
 // steps of quick.md's `## Plan`. None touched means the code reached the base some other way, and
 // the range reviews only the change's records.
 export function planTouch(root, change, changed) {
-  const quick = schemaOf(root, change).name === 'quick'
-  const name = quick ? 'quick.md' : 'plan.md'
+  const cycle = schemaOf(root, change).name
+  const quick = cycle === 'quick'
+  const name = quick ? 'quick.md' : cycle === 'deps' ? 'deps.md' : 'plan.md'
   const path = join(changeDir(root, change), name)
   if (!existsSync(path)) return { paths: 0, touched: [], untouched: [], warning: `${change} has no ${name}: the range is not checked against the plan` }
-  const text = readFileSync(path, 'utf8')
-  const paths = quick ? quickPlanFiles(text) : plannedPaths(text).paths
   const prefix = `${CHANGES_DIR}/${change}/`
   const code = changed.filter((f) => !f.startsWith(prefix))
+  // A dependency audit has no plan of files: every changed file counts as planned.
+  if (cycle === 'deps') return { paths: code.length, touched: code, untouched: [], warning: null }
+  const text = readFileSync(path, 'utf8')
+  const paths = quick ? quickPlanFiles(text) : plannedPaths(text).paths
   const touched = paths.filter((p) => {
     const covers = pathMatcher(p)
     return code.some((f) => covers(f))
@@ -343,7 +347,7 @@ export function previousBlock(round, previous) {
 // The reviewer's whole input: the host prompt, the core block, then the diff. From round 2 the
 // diff is the fix range only, after the previous round's findings; a slice says which part of
 // the diff it is.
-export function buildPayload({ prompt, diff, range, blockOn = DEFAULT_BLOCK_ON, round = 1, slice = null, previous = [], schemaText }) {
+export function buildPayload({ prompt, diff, range, blockOn = DEFAULT_BLOCK_ON, round = 1, slice = null, previous = [], schemaText, context = null }) {
   const scope = []
   if (round > 1) {
     scope.push(`This is review round ${round}. The diff is the fix range ${range.spec}: the commits made to fix the previous round's findings. Review it on its own merits; do not rely on the previous round's verdict.`)
@@ -366,14 +370,22 @@ export function buildPayload({ prompt, diff, range, blockOn = DEFAULT_BLOCK_ON, 
     '',
     'Here is the diff:',
     '',
-    diff
+    diff,
+    ...(context ? ['', '## Dependency audit context', '', context.trim(), ''] : [])
   ].join('\n')
+}
+
+// The dependency audit context of a `deps` change (deps.mjs review-context), or null.
+function depsContext(root, change) {
+  if (!change || schemaOf(root, change).name !== 'deps') return null
+  const file = join(depsSdd(root, change), 'review-context.md')
+  return existsSync(file) ? readFileSync(file, 'utf8') : null
 }
 
 // The reviewer's input for a range: { ok: true, payload, files, bytes, slice, slices } or
 // { ok: false, error, ... }. Over `config.maxBytes` the diff goes by slices and `slice` (1-based)
 // picks one; `slicesApproved` false refuses a slice, with the proposal and its proof to show.
-export function prepareInput(root, { range, config, prompt, round = 1, slice = null, previous = [], slicesApproved = true }) {
+export function prepareInput(root, { range, config, prompt, round = 1, slice = null, previous = [], slicesApproved = true, change = null }) {
   const { files, diffs } = collect(root, range, config)
   if (files.length === 0) return { ok: false, error: `the filtered diff of ${range.spec} is empty: there is nothing to review`, range }
   const slices = proposeSlices(files, config.maxBytes)
@@ -388,7 +400,7 @@ export function prepareInput(root, { range, config, prompt, round = 1, slice = n
     picked = { index: s.index, of: slices.length, dir: s.dir }
   } else if (slice !== null) return { ok: false, error: `the diff fits one reviewer (${config.maxBytes} bytes): there are no slices`, range }
   const diff = chosen.map((f) => diffs.get(f)).join('')
-  const payload = buildPayload({ prompt, diff, range, blockOn: config.blockOn, round, slice: picked, previous })
+  const payload = buildPayload({ prompt, diff, range, blockOn: config.blockOn, round, slice: picked, previous, context: depsContext(root, change) })
   return { ok: true, payload, files: chosen.length, bytes: Buffer.byteLength(diff, 'utf8'), slice: picked, slices: slices ? slices.length : null }
 }
 

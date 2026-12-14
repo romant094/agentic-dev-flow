@@ -33,6 +33,8 @@
 //       carries the rulings out in one batch, the build and the suite; writes deps/apply-rulings.json
 //   deps.mjs converge --change <c> --round <n> --root <worktree>
 //       compares scan-r<n> with scan-r<n+1>: { ok, next: round|residual|done, open, closed, introduced }
+//   deps.mjs review-context --change <c> --root <worktree>
+//       writes deps/review-context.md for the review round: { ok, file }
 //   deps.mjs settings --set '<json patch>' [--commit] [--root <dir>]
 //       merges the patch over the `deps` settings key; --commit commits the settings file alone:
 //       { ok, deps, commit? }
@@ -43,6 +45,7 @@ import { commitPaths } from './lib/commit.mjs'
 import { apply } from './lib/deps/apply.mjs'
 import { baseline, Refusal, tests } from './lib/deps/baseline.mjs'
 import { check } from './lib/deps/check.mjs'
+import { writeReviewContext } from './lib/deps/context.mjs'
 import { converge } from './lib/deps/converge.mjs'
 import { isolate } from './lib/deps/isolate.mjs'
 import { plan } from './lib/deps/plan.mjs'
@@ -65,6 +68,7 @@ export const USAGE = `usage:
   deps.mjs residual-check --change <name> --file <reply json> --root <worktree>
   deps.mjs decide --change <name> --file <json> --root <worktree>
   deps.mjs converge --change <name> --round <n> --root <worktree>
+  deps.mjs review-context --change <name> --root <worktree>
   deps.mjs settings --set <json patch> [--commit] [--root <dir>]`
 
 export class UsageError extends Error {}
@@ -78,7 +82,7 @@ const OPTIONS = {
   rulings: { type: 'boolean' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'], 'review-context': ['change'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
@@ -133,6 +137,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, runtim
         throw error
       }
     }
+    case 'review-context':
+      if (!values.change) usage('review-context needs --change <name>')
+      return writeReviewContext(root, values.change)
     case 'residual-input':
     case 'residual-check':
     case 'decide': {

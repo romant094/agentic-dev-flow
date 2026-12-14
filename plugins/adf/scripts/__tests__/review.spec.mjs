@@ -20,6 +20,8 @@ import {
   FINDINGS_SCHEMA_PATH,
   FIX_SCHEMA_PATH,
   parseRange,
+  prepareInput,
+  resolveRange,
   previousBlock,
   proposeSlices,
   readSchema,
@@ -408,4 +410,20 @@ test('render writes the summary, verdict, counts, table and bodies as markdown',
   assert.deepEqual([out.status, out.out.verdict, out.out.out], [0, 'PASS', join(root, 'review.md')])
   assert.match(readFileSync(join(root, 'review.md'), 'utf8'), /### F1: title F1/)
   assert.equal(cli(root, 'render', '--file', 'r.json').out.markdown.startsWith('## Summary'), true)
+})
+
+test('the review payload of a deps change carries the dependency context', () => {
+  const { change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n' })
+  commitAll(change, { 'package.json': '{"name":"x"}\n' })
+  const range = resolveRange(change, { change: 'add-x' })
+  const config = reviewConfig(change)
+  const plain = prepareInput(change, { range, config, prompt: 'Look.', change: 'add-x' })
+  assert.doesNotMatch(plain.payload, /Dependency audit context/)
+  write(change, '.superpowers/sdd/add-x/deps/review-context.md', '## Dependency changes\n\n- `lodash` 4.17.20 → 4.17.21 (bump)\n')
+  const out = prepareInput(change, { range, config, prompt: 'Look.', change: 'add-x' })
+  assert.match(out.payload, /Here is the diff:[\s\S]*## Dependency audit context\n\n## Dependency changes\n\n- `lodash` 4\.17\.20/)
+  const full = host()
+  commitAll(full.change, { 'package.json': '{"name":"x"}\n' })
+  write(full.change, '.superpowers/sdd/add-x/deps/review-context.md', 'ignored\n')
+  assert.doesNotMatch(prepareInput(full.change, { range: resolveRange(full.change, { change: 'add-x' }), config: reviewConfig(full.change), prompt: 'Look.', change: 'add-x' }).payload, /Dependency audit context/)
 })
