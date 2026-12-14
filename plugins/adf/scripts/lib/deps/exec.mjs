@@ -15,7 +15,8 @@ export const defaultRunner = (command, { cwd }) => spawnSync(command, { cwd, she
 const TAIL = 40
 
 // Runs one command, writes its full output to logsDir/<name>.log and returns the step record.
-export function step(root, change, name, command, { cwd = root, runner = defaultRunner } = {}) {
+// With `keepStdout` the record also holds the stdout text, for a command whose output is data.
+export function step(root, change, name, command, { cwd = root, runner = defaultRunner, keepStdout = false } = {}) {
   const result = runner(command, { cwd })
   const status = typeof result.status === 'number' ? result.status : 1
   const text = `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? `${result.error.message}\n` : ''}`
@@ -23,7 +24,8 @@ export function step(root, change, name, command, { cwd = root, runner = default
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
   const tail = status === 0 ? [] : text.replace(/\n$/, '').split('\n').slice(-TAIL)
-  return { name, command, status, log: relative(root, file), tail }
+  const record = { name, command, status, log: relative(root, file), tail }
+  return keepStdout ? { ...record, stdout: result.stdout ?? '' } : record
 }
 
 export function writeRecord(root, change, file, value) {

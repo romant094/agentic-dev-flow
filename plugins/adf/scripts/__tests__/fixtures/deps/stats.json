@@ -1,0 +1,1 @@
+{ "modules": [{ "name": "./node_modules/minimist/index.js" }, { "name": "node_modules/minimist/index.js" }] }
