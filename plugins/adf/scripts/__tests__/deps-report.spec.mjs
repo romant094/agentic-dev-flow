@@ -1,0 +1,107 @@
+// Covers lib/deps/report.mjs through the deps.mjs report command: the summary, the VEX and the debt.
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { run } from '../deps.mjs'
+import { listRecords } from '../lib/ledger.mjs'
+import { commitIn, git, host } from './git-host.mjs'
+
+const write = (path, value) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value)))
+const finding = (name, over = {}) => ({
+  key: `${name}@1.0.0#GHSA-${name}`, package: name, version: '1.0.0', ids: [`GHSA-${name}`], cves: [`CVE-${name}`], class: 'runtime-high', gate: true, ...over
+})
+const scan = (round, findings, over = {}) => ({ round, manager: 'npm', enrichment: { kev: 'ok', epss: 'missing' }, notes: [], expired: [], stale: [], findings, ...over })
+const DEPS_MD = '# add-x\n\n## Goal\n\nAudit the lock file.\n\n## Policy\n\n<!-- later -->\n\n## Summary\n\n<!-- later -->\n'
+const TODAY = '2026-12-14'
+
+function setup({ first, last, rulings = [], residual = [] }) {
+  const h = host()
+  const dir = join(h.change, 'adf/changes/add-x')
+  write(join(dir, 'deps.md'), DEPS_MD)
+  write(join(dir, 'deps/scan-r1.json'), scan(1, first))
+  write(join(dir, 'deps/scan-r2.json'), scan(2, last, { stale: ['yarn.lock'], notes: ['scope: yarn reads every package as runtime'], expired: [{ kind: 'accept', key: 'GHSA-old', until: '2026-01-01' }] }))
+  write(join(dir, 'deps/plan-r1.json'), { round: 1, entries: [{ key: 'fixed@1.0.0', keys: ['fixed@1.0.0#GHSA-fixed'], package: 'fixed', version: '1.0.0', target: '1.0.1', kind: 'bump' }] })
+  write(join(dir, 'deps/apply-r1.json'), { good: ['fixed@1.0.0'], bad: [] })
+  if (rulings.length > 0) write(join(dir, 'deps/decisions.json'), { rulings })
+  if (residual.length > 0) write(join(dir, 'deps/residual.json'), { items: residual })
+  git(h.change, 'add', '.')
+  git(h.change, 'commit', '-qm', 'records')
+  return { ...h, dir }
+}
+const report = (h) => run(['report', '--change', 'add-x', '--root', h.change], { cwd: h.change, today: TODAY, env: { CLAUDE_CODE_SESSION_ID: 'sess-1' } })
+
+describe('deps.mjs report', () => {
+  it('report writes the summary, the VEX of a not_affected ruling and a due-dated debt per open Medium', async () => {
+    const h = setup({
+      first: [finding('fixed'), finding('na'), finding('med', { class: 'runtime-medium', gate: false }), finding('low', { class: 'runtime-low', gate: false }), finding('rule', { class: 'runtime-medium', gate: false, rule: { kind: 'accept' } }), finding('@s/pkg', { class: 'dev', gate: false })],
+      last: [finding('na'), finding('med', { class: 'runtime-medium', gate: false }), finding('low', { class: 'runtime-low', gate: false }), finding('rule', { class: 'runtime-medium', gate: false, rule: { kind: 'accept' } }), finding('dbt')],
+      rulings: [{ key: 'na@1.0.0', kind: 'not_affected', note: 'never called' }, { key: 'dbt@1.0.0', kind: 'debt', note: 'no fix yet' }],
+      residual: [{ key: 'na@1.0.0', ids: ['GHSA-na'], justification: 'the code path is never reached' }]
+    })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    assert.equal(out.gate, 'Gate: 2 open')
+    const md = readFileSync(join(h.dir, 'deps.md'), 'utf8')
+    assert.match(md, /## Goal\n\nAudit the lock file\./)
+    assert.match(md, /## Policy\n\nIn KEV or a malicious package/)
+    assert.match(md, /Runtime scope: dependencies\.\nPackage manager: npm\./)
+    assert.match(md, /Gate: 2 open\n\nBefore \(round 1\): kev 0, malicious 0, runtime-high 2, runtime-medium 2, runtime-low 1, dev 1\./)
+    assert.match(md, /After \(round 2\): kev 0, malicious 0, runtime-high 2, runtime-medium 2, runtime-low 1, dev 0\./)
+    assert.match(md, /- fixed@1\.0\.0#GHSA-fixed: fixed 1\.0\.0 -> 1\.0\.1 \(bump\)/)
+    assert.match(md, /- na@1\.0\.0: not_affected - never called/)
+    assert.match(md, /Stale lock files: yarn\.lock\./)
+    assert.match(md, /Enrichment: KEV ok, EPSS missing\./)
+    assert.match(md, /- scope: yarn reads every package as runtime/)
+    assert.match(md, /- accept GHSA-old \(until 2026-01-01\)/)
+    const vex = JSON.parse(readFileSync(out.vex, 'utf8'))
+    assert.deepEqual(vex, {
+      '@context': 'https://openvex.dev/ns/v0.2.0',
+      '@id': 'urn:adf:deps:add-x',
+      author: 'adf',
+      timestamp: '2026-12-14T00:00:00.000Z',
+      version: 1,
+      statements: [{ vulnerability: { name: 'CVE-na', aliases: ['GHSA-na'] }, products: [{ '@id': 'pkg:npm/na@1.0.0' }], status: 'not_affected', justification: 'the code path is never reached' }]
+    })
+    const debts = listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt')
+    assert.deepEqual(debts.map((d) => d.what), [
+      'dbt@1.0.0 GHSA-dbt (due 2027-01-13)',
+      'med@1.0.0 GHSA-med (due 2027-03-14)',
+      'low@1.0.0 GHSA-low (due 2027-06-12)'
+    ])
+    assert.equal(debts[0].reason, 'runtime-high: no fix yet')
+    assert.match(debts[1].reason, /^runtime-medium: /)
+    assert.deepEqual(out.debts.length, 3)
+  })
+
+  it('report refuses an open gate finding with no ruling', async () => {
+    const h = setup({ first: [finding('na')], last: [finding('na')], rulings: [{ key: 'other@1.0.0', kind: 'debt', note: 'x' }] })
+    const out = await report(h)
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /gate findings with no ruling: na@1\.0\.0/)
+    assert.equal(readFileSync(join(h.dir, 'deps.md'), 'utf8'), DEPS_MD)
+  })
+
+  it('a clean last scan reports Gate: clean and writes no VEX', async () => {
+    const h = setup({ first: [finding('fixed')], last: [] })
+    const out = await report(h)
+    assert.equal(out.gate, 'Gate: clean')
+    assert.equal(out.vex, null)
+    assert.equal(existsSync(join(h.dir, 'deps/vex.json')), false)
+    assert.deepEqual(out.debts, [])
+  })
+
+  it('a second report adds no second debt', async () => {
+    const h = setup({ first: [finding('med', { class: 'runtime-medium', gate: false })], last: [finding('med', { class: 'runtime-medium', gate: false })] })
+    assert.equal((await report(h)).debts.length, 1)
+    const again = await run(['report', '--change', 'add-x', '--root', h.change], { cwd: h.change, today: '2026-12-20', env: {} })
+    assert.deepEqual(again.debts, [])
+    assert.equal(listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt').length, 1)
+  })
+
+  it('report needs --change and a scan record', async () => {
+    const h = host()
+    await assert.rejects(run(['report', '--root', h.change], { cwd: h.change }), /report needs --change/)
+    assert.match((await run(['report', '--change', 'add-x', '--root', h.change], { cwd: h.change })).refusal, /no scan record/)
+  })
+})

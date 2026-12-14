@@ -1,0 +1,161 @@
+// The end of a dependency audit: deps.md's Policy and Summary, the VEX of the not_affected rulings
+// and the due-dated debt (Ruling 4). Every line comes from the records; the model writes none.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CHANGES_DIR } from '../layout.mjs'
+import { appendRecord, listRecords } from '../ledger.mjs'
+import { readSettings, depsOf } from '../settings.mjs'
+import { Refusal } from './baseline.mjs'
+import { readRecord, recordsDir, writeRecord } from './exec.mjs'
+
+const CLASSES = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
+const DUE_DAYS = { 'runtime-medium': 90, 'runtime-low': 180, ruled: 30 }
+const SECTION = /^##[ \t]+(.+?)[ \t]*$/
+
+export const POLICY_LINES = [
+  'In KEV or a malicious package (`MAL-*`), any scope: must close.',
+  'Critical or High (CVSS 7.0 or more), or no CVSS score, runtime: must close.',
+  'Medium or Low, runtime: close when a patch or minor update exists; else debt, due in 90 or 180 days.',
+  'Not KEV and not `MAL-*`, dev: close when a patch or minor update exists; else report only.',
+  '`not_affected` (VEX): leaves the gate; the model gives the justification, the developer confirms.'
+]
+
+const today10 = () => new Date().toISOString().slice(0, 10)
+
+export function addDays(date, days) {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+const site = (f) => `${f.package}@${f.version}`
+const purl = (name, version) => `pkg:npm/${name.startsWith('@') ? `%40${name.slice(1)}` : name}@${version}`
+
+// Replaces the body of `## <heading>` (up to the next `##` heading), or appends the section.
+export function setSection(text, heading, body) {
+  const lines = text.split(/\r?\n/)
+  const start = lines.findIndex((l) => SECTION.exec(l)?.[1] === heading)
+  const block = [`## ${heading}`, '', ...body, '']
+  if (start === -1) return `${text.replace(/\s*$/, '')}\n\n${block.join('\n')}`
+  const rest = lines.slice(start + 1)
+  const end = rest.findIndex((l) => SECTION.test(l))
+  const after = end === -1 ? [] : rest.slice(end)
+  return [...lines.slice(0, start), ...block, ...after].join('\n').replace(/\s*$/, '\n')
+}
+
+function scanRounds(root, change) {
+  const dir = recordsDir(root, change)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).map((f) => /^scan-r(\d+)\.json$/.exec(f)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => a - b)
+}
+
+const counts = (scan) => CLASSES.map((c) => `${c} ${scan.findings.filter((f) => f.class === c).length}`).join(', ')
+
+// The applied fix of each closed finding key, from the plans and the apply records.
+function fixesOf(root, change) {
+  const good = new Set()
+  for (const f of existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)) : []) {
+    if (/^apply-r\d+\.json$/.test(f) || f === 'apply-rulings.json') for (const k of readRecord(root, change, f)?.good ?? []) good.add(k)
+  }
+  const fixes = new Map()
+  for (const f of existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)) : []) {
+    if (!/^plan-r\d+\.json$/.test(f)) continue
+    for (const e of readRecord(root, change, f)?.entries ?? []) {
+      if (!good.has(e.key)) continue
+      for (const k of e.keys) fixes.set(k, `${e.package} ${e.version} -> ${e.target} (${e.kind})`)
+    }
+  }
+  return fixes
+}
+
+export function report(root, change, { today = today10(), env = process.env } = {}) {
+  const rounds = scanRounds(root, change)
+  if (rounds.length === 0) throw new Refusal('no scan record: run deps.mjs scan first')
+  const first = readRecord(root, change, `scan-r${rounds[0]}.json`)
+  const last = readRecord(root, change, `scan-r${rounds.at(-1)}.json`)
+  const decisions = readRecord(root, change, 'decisions.json')
+  const rulings = decisions?.rulings ?? []
+  const ruled = new Map(rulings.map((r) => [r.key, r]))
+  const unruled = [...new Set(last.findings.filter((f) => f.gate && !ruled.has(site(f))).map(site))]
+  if (unruled.length > 0) throw new Refusal(`the last scan has gate findings with no ruling: ${unruled.join(', ')}; run deps.mjs decide first`)
+
+  const items = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i]))
+  const findingsOf = (key) => last.findings.filter((f) => site(f) === key)
+  const idsOf = (key) => {
+    const ids = [...new Set(findingsOf(key).flatMap((f) => f.ids))].sort()
+    return ids.length > 0 ? ids : (items.get(key)?.ids ?? [])
+  }
+  const classOf = (key) => findingsOf(key)[0]?.class ?? items.get(key)?.class ?? 'runtime-high'
+
+  // Debt (Ruling 4).
+  const wanted = []
+  for (const r of rulings.filter((x) => x.kind === 'debt')) {
+    wanted.push({ key: r.key, ids: idsOf(r.key), days: DUE_DAYS.ruled, reason: `${classOf(r.key)}: ${r.note || 'ruled debt'}` })
+  }
+  const open = last.findings.filter((f) => !f.rule && (f.class === 'runtime-medium' || f.class === 'runtime-low'))
+  const bySite = new Map()
+  for (const f of open) bySite.set(`${site(f)}|${f.class}`, [...(bySite.get(`${site(f)}|${f.class}`) ?? []), f])
+  for (const list of bySite.values()) {
+    wanted.push({ key: site(list[0]), ids: [...new Set(list.flatMap((f) => f.ids))].sort(), days: DUE_DAYS[list[0].class], reason: `${list[0].class}: open after the last scan, no patch or minor update closed it` })
+  }
+  const dueless = (what) => what.replace(/ \(due \d{4}-\d{2}-\d{2}\)$/, '')
+  const existing = new Set(listRecords(root, change, { unresolvedOnly: true }).map((r) => dueless(r.what)))
+  const debts = []
+  for (const w of wanted) {
+    const base = `${w.key} ${w.ids.join(',')}`.trim()
+    if (existing.has(base)) continue
+    existing.add(base)
+    appendRecord(root, change, 'debt', { what: `${base} (due ${addDays(today, w.days)})`, reason: w.reason }, { env })
+    debts.push(base)
+  }
+
+  // VEX.
+  const statements = rulings.filter((r) => r.kind === 'not_affected').map((r) => {
+    const found = findingsOf(r.key)
+    const ids = idsOf(r.key)
+    const cves = [...new Set(found.flatMap((f) => f.cves ?? []))].sort()
+    const name = cves[0] ?? ids[0] ?? r.key
+    const at = r.key.lastIndexOf('@')
+    return {
+      vulnerability: { name, aliases: [...new Set([...ids, ...cves])].filter((a) => a !== name) },
+      products: [{ '@id': purl(r.key.slice(0, at), r.key.slice(at + 1)) }],
+      status: 'not_affected',
+      justification: items.get(r.key)?.justification ?? r.note
+    }
+  })
+  const vexPath = join(recordsDir(root, change), 'vex.json')
+  if (statements.length > 0) {
+    writeRecord(root, change, 'vex.json', { '@context': 'https://openvex.dev/ns/v0.2.0', '@id': `urn:adf:deps:${change}`, author: 'adf', timestamp: `${today}T00:00:00.000Z`, version: 1, statements })
+  } else rmSync(vexPath, { force: true })
+
+  // deps.md.
+  const gateOpen = last.findings.filter((f) => f.gate && ['not_affected', 'debt'].includes(ruled.get(site(f))?.kind))
+  const gate = gateOpen.length === 0 ? 'Gate: clean' : `Gate: ${gateOpen.length} open`
+  const deps = depsOf(readSettings(root))
+  const policy = [...POLICY_LINES, '', `Runtime scope: ${deps.runtimeScope}.`, `Package manager: ${last.manager}.`]
+  const fixes = fixesOf(root, change)
+  const nowKeys = new Set(last.findings.map((f) => f.key))
+  const closed = first.findings.filter((f) => !nowKeys.has(f.key)).map((f) => `- ${f.key}: ${fixes.get(f.key) ?? 'closed outside the plan'}`)
+  const summary = [
+    gate,
+    '',
+    `Before (round ${first.round}): ${counts(first)}.`,
+    `After (round ${last.round}): ${counts(last)}.`,
+    '',
+    'Closed:',
+    ...(closed.length > 0 ? closed : ['- none']),
+    '',
+    'Rulings:',
+    ...(rulings.length > 0 ? rulings.map((r) => `- ${r.key}: ${r.kind}${r.note ? ` - ${r.note}` : ''}`) : ['- none']),
+    '',
+    `Stale lock files: ${last.stale.length > 0 ? last.stale.join(', ') : 'none'}.`,
+    `Enrichment: KEV ${last.enrichment.kev}, EPSS ${last.enrichment.epss}.`,
+    ...(last.notes.length > 0 ? ['Notes:', ...last.notes.map((n) => `- ${n}`)] : []),
+    ...(last.expired.length > 0 ? ['Expired rules:', ...last.expired.map((e) => `- ${e.kind} ${e.key} (until ${e.until})`)] : [])
+  ]
+  const file = join(root, CHANGES_DIR, change, 'deps.md')
+  mkdirSync(join(root, CHANGES_DIR, change), { recursive: true })
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : '# deps\n\n## Goal\n\n'
+  writeFileSync(file, setSection(setSection(text, 'Policy', policy), 'Summary', summary))
+  return { ok: true, gate, summary: summary.join('\n'), vex: statements.length > 0 ? vexPath : null, debts }
+}

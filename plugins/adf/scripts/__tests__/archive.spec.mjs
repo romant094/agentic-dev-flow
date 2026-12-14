@@ -85,7 +85,7 @@ const VERIFY = '# Verify\n\n## Apply test record\n\n**Result:** PASS, 12 tests\n
 // `ledger` writes the ledger; `debt` sets the registry's debt root; `specsBase` writes the
 // change's specs-base.json, as propose does; `verify` is verify.md's text; `scope` is the change's
 // scope.json, as propose commits it.
-function archiveHost({ delta = { widgets: DELTA }, tasks = '- [x] 1.1 store widgets dry\n', verdict = 'PASS', ledger = placedLedger, debt = null, extra = {}, meta = {}, omit = [], specsBase = true, verify = VERIFY, scope = null, quick = null, metrics = null } = {}) {
+function archiveHost({ delta = { widgets: DELTA }, tasks = '- [x] 1.1 store widgets dry\n', verdict = 'PASS', ledger = placedLedger, debt = null, extra = {}, meta = {}, omit = [], specsBase = true, verify = VERIFY, scope = null, quick = null, depsMd = null, metrics = null } = {}) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'adf-archive-')))
   const root = join(top, 'host')
   execFileSync('git', ['init', '-q', '-b', 'develop', root])
@@ -119,9 +119,15 @@ function archiveHost({ delta = { widgets: DELTA }, tasks = '- [x] 1.1 store widg
     files[`${dir}/.adf.json`] = `${JSON.stringify({ schema: 'quick', schemaVersion: 1, created: '2026-10-15', base: 'develop', ...meta })}\n`
     files[`${dir}/quick.md`] = quick
   }
+  if (depsMd !== null) {
+    // A deps change holds deps.md and nothing else of the full cycle.
+    for (const name of ['brainstorm.md', 'proposal.md', 'design.md', 'tasks.md', 'plan.md', 'verify.md']) delete files[`${dir}/${name}`]
+    files[`${dir}/.adf.json`] = `${JSON.stringify({ schema: 'deps', schemaVersion: 1, created: '2026-10-15', base: 'develop', ...meta })}\n`
+    files[`${dir}/deps.md`] = depsMd
+  }
   for (const name of omit) delete files[`${dir}/${name}`]
   put(wt, files)
-  if (specsBase && quick === null) assert.equal(writeSpecsBase(wt, 'add-x').ok, true)
+  if (specsBase && quick === null && depsMd === null) assert.equal(writeSpecsBase(wt, 'add-x').ok, true)
   const reviewed = commit(wt, {}, 'feat: store widgets dry')
   commit(wt, { [`${dir}/review.md`]: reviewRecord(reviewed, { verdict }) }, 'docs(adf): review add-x')
   ledger?.(wt)
@@ -1255,6 +1261,29 @@ test('metrics off skips the record of a quick change too: /adf:quick runs the sa
   const metrics = steps.find((s) => s.step === 'metrics')
   assert.deepEqual([metrics.state, metrics.detail.off], ['skipped', true])
   assert.equal(existsSync(join(rootOf(h), TARGET, 'metrics.json')), false)
+})
+
+const DEPS = (summary = 'Gate: clean\n\nBefore (round 1): kev 0.') => [
+  '# add-x', '', '## Goal', '', 'Audit the dependencies of the lock file.', '', '## Policy', '', 'Critical and High at runtime: must close.', '',
+  '## Summary', '', summary, ''
+].join('\n')
+
+test('a deps change archives with no spec merge and a deps.md summary', () => {
+  const empty = call(archiveHost({ delta: {}, depsMd: DEPS('<!-- written at the end -->') }), ['check'])
+  assert.equal(empty.ok, false)
+  assert.match(empty.refusal, /deps\.md "## Summary" is empty; deps\.mjs report writes it; run deps\.mjs report/)
+  const h = archiveHost({ delta: {}, depsMd: DEPS(), scope: SCOPE })
+  assert.equal(call(h, ['check']).ok, true)
+  assert.equal(call(h, ['placements']).ok, true)
+  const merge = call(h, ['merge'])
+  assert.deepEqual([merge.ok, merge.state, merge.detail], [true, 'skipped', { reason: 'dependency audit' }])
+  assert.equal(git(h.wt, 'status', '--porcelain'), '', 'nothing was written')
+  const input = call(h, ['mr-input'])
+  assert.deepEqual(Object.keys(input), ['ok', 'change', 'changeDir', 'cycle', 'goal', 'summary', 'policy', 'links', 'bodyFile'])
+  assert.deepEqual([input.cycle, input.goal, input.policy], ['deps', 'Audit the dependencies of the lock file.', 'Critical and High at runtime: must close.'])
+  assert.match(input.summary, /^Gate: clean/)
+  const blocked = call(archiveHost({ delta: {}, depsMd: DEPS(), verdict: 'BLOCKED' }), ['check'])
+  assert.match(blocked.refusal, /\/adf:deps-audit add-x/)
 })
 
 test('mr-input reads quick.md', () => {
