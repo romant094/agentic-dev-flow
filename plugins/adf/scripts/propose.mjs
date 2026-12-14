@@ -27,7 +27,7 @@ import { isMain } from './lib/main.mjs'
 import { commitChange, createChange } from './lib/propose.mjs'
 import { loadSchema, schemaOf } from './lib/schema.mjs'
 
-export const USAGE = 'usage: propose.mjs create --change <name> --branch <branch> --base integration|current [--schema full|quick] [--root <dir>] | propose.mjs commit [--change <name>] [--root <dir>]'
+export const USAGE = 'usage: propose.mjs create --change <name> --branch <branch> --base integration|current [--schema full|quick|deps] [--root <dir>] | propose.mjs commit [--change <name>] [--root <dir>]'
 class Usage extends Error {}
 
 function parse(argv) {
