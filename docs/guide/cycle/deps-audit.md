@@ -1,0 +1,114 @@
+<!-- sources:
+- plugins/adf/skills/deps-audit/**
+- plugins/adf/scripts/deps.mjs
+- plugins/adf/scripts/lib/deps/**
+- plugins/adf/schema/deps/**
+- plugins/adf/schema/deps-residual.schema.json
+- plugins/adf/schema/prompts/deps-residual.md
+-->
+
+# /adf:deps-audit
+
+`/adf:deps-audit` finds the known vulnerabilities in the project's dependencies and fixes them. It scans the lock file, updates in batches until the gate is clean, asks you about the rest and ends in one merge request. For the quick path that it follows, see [/adf:quick](quick.md).
+
+## When to use it
+
+Use it for a web project with an npm, pnpm or yarn lock file. Run it by hand. It audits only known vulnerabilities in dependencies. It does not look for defects in the project's own code.
+
+It is not for C, C++, firmware, container images or vendored code.
+
+## What it needs
+
+- `osv-scanner` version 2 on your PATH. When it is missing, `check` gives the install command.
+- Network access to `api.osv.dev`, to the CISA KEV feed (`www.cisa.gov`) and to the EPSS API (`api.first.org`).
+- One package manager. It comes from `deps.packageManager` in the settings, then from the `packageManager` field of the root `package.json`, then from the one lock file at the root. With lock files of two managers and neither setting, the command asks you once and records the answer. A lock file of another manager is reported as `stale-lockfile`.
+- The commands `wholeSuiteCommand` and `deps.buildCommand`. When one is missing, the command proposes it from `package.json` and records it after your yes.
+
+The command checks all of this before it makes a branch.
+
+## The gate
+
+The gate holds the findings that the run must close. A script computes the class of each finding. No model decides it.
+
+| Class | Scope | Action |
+|---|---|---|
+| In KEV | any | must close |
+| Malicious package (`MAL-*`) | any | must remove or replace |
+| Critical or High (CVSS 7.0 or more) | runtime | must close |
+| No CVSS score | runtime | treated as High |
+| Medium or Low | runtime | closed when a patch or minor update exists; else debt with a due date |
+| Not KEV, not `MAL-*` | dev | closed when a patch or minor update exists; else reported only |
+| `not_affected` (VEX) | any | leaves the gate |
+
+The runtime scope is set by `deps.runtimeScope`. With `dependencies`, runtime is what the lock file reaches from `dependencies`. With `bundle`, runtime is the module list of the bundler's stats file.
+
+Inside one class, the order is KEV, then EPSS of 0.1 or more, then CVSS.
+
+## The loop
+
+The command makes a branch and a worktree as `/adf:quick` does, writes `deps.md` and opens a Draft merge request. It removes the worktree's linked `node_modules` and runs a clean install, so no update writes into the main checkout. Then it runs the baseline: the build and the whole suite on the unchanged code. When the baseline fails, the run stops, because a broken project cannot tell its failures from the updates'.
+
+Then scripts repeat one round until the result is final:
+
+1. `scan` reads the lock file with `osv-scanner`, adds KEV and EPSS, and computes the class and the gate of each finding.
+2. `plan` gives each finding a fix: `refresh`, `bump`, `override`, `major` or `none`. The `hold` and `exclude` settings apply here.
+3. `apply` runs the updates of the round in one batch through the project's package manager, then the build and the whole suite. On a failure it restores `package.json` and the lock file, and bisects the batch to find each update that fails. It commits the good updates.
+4. A new `scan`, and `converge` compares it with the last. The next step is `round`, `residual` or `done`.
+
+A round continues while the gate holds findings and the last round closed at least one. It stops for the residual after `deps.maxRounds` rounds. A finding that an update brought in enters the next plan. With `done`, the residual and the rulings are skipped.
+
+## The residual and the rulings
+
+The residual is what the loop could not close: a major update, a finding with no fixed version and an update that failed the tests.
+
+One read-only agent, `deps-residual`, judges the residual. A script writes its prompt: each finding, its plan entry, the advisory text, the changelog range of a major update and the places in the project that import the package. The agent replies in `schema/deps-residual.schema.json`: whether the vulnerable code is reachable, what a major update breaks, the options and one recommendation. A script checks the reply. An invalid reply goes back once. After a second refusal, you rule with no recommendation.
+
+You rule on each item, one question each. The options are `major`, `override`, `patch`, `fork`, `replace`, `not_affected` and `debt`. The recommendation comes first. A major update that needs a rebuild of the system is `debt`, and it can be its own [/adf:propose](propose.md).
+
+The session writes the code of each `patch`, `fork`, `replace` and `major` ruling and commits it. Then `apply --rulings` builds and tests, makes the updates, and a new scan shows whether each finding is closed. A gate finding that is still open goes back to the rulings once. After that, you rule `debt`.
+
+## The records and the logs
+
+Each step writes one JSON record under `adf/changes/<name>/deps/`, and the records are committed.
+
+| File | Holds |
+|---|---|
+| `baseline.json` | The build and the suite before any update. |
+| `scan-r<n>.json` | Each finding: package, version, advisory, scope, CVSS, KEV, EPSS, class and gate. |
+| `plan-r<n>.json` | The fix of each finding. |
+| `apply-r<n>.json` | The batch, the good and the bad updates, the commit. |
+| `residual.json` | The checked reply of the agent. |
+| `decisions.json` | Your rulings. |
+| `apply-rulings.json` | The result of the rulings' update. |
+| `vex.json` | OpenVEX statements for the `not_affected` rulings. |
+
+The full output of each command that a script runs goes to `adf/changes/<name>/deps/logs/`. The flow ignores the logs, and `/adf:init` and `/adf:update` add the ignore line. A record holds the log path, the exit code and the last lines of a failure.
+
+After the loop, the whole suite and the build run once more. Then the change has one review round, as in [/adf:quick](quick.md), and the reviewer gets the dependency context: the changelog ranges, the plan and the dependency changes that no plan entry names. At the end, `report` writes the policy and the summary into `deps.md`. It writes `vex.json` and one debt entry for each `debt` ruling and each open Medium or Low runtime finding, with a due date. It refuses a gate finding that has no ruling. Then the archive steps run as for a quick change.
+
+Run `/adf:deps-audit <name>` again to resume. The command finds the first open step from the ledger and the records.
+
+## Settings
+
+The key `deps` of `adf/settings.json` holds these values.
+
+| Key | Meaning |
+|---|---|
+| `packageManager` | `npm`, `pnpm` or `yarn`. Empty: the command detects it. |
+| `buildCommand` | The command that builds the project. |
+| `runtimeScope` | `dependencies` or `bundle`. |
+| `bundleStats` | With `bundle`: the command that writes the stats file, and its path. |
+| `maxRounds` | The most rounds of the loop. The default is 3. |
+| `hold` | A package kept below a major version, with a reason. |
+| `exclude` | A package left out, with a reason and an `until` date. |
+| `accept` | An advisory id accepted, with a reason and an `until` date. |
+
+After the `until` date, the finding is back in the gate, and `check` warns. See [Host files](../concepts/host-files.md).
+
+## What it does not do
+
+- It does not scan the project's own code.
+- It does not audit C, C++, firmware, container images or vendored code.
+- It does not upload an SBOM to an outside service.
+- It does not run on a schedule.
+- It does not merge the merge request. After you merge it, run `/adf:land <name>`.

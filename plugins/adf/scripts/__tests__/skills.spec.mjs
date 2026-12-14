@@ -22,7 +22,7 @@ const frontmatterOf = (text) => /^---\n([\s\S]*?)\n---\n/.exec(text)
 
 test('every adf skill has name equal to its directory', () => {
   const skills = skillsOf('adf')
-  assert.equal(skills.length, 12)
+  assert.equal(skills.length, 13)
   for (const { name, text } of skills) {
     assert.equal(/^name:\s*(.+)$/m.exec(frontmatterOf(text)[1])?.[1], name, name)
   }
