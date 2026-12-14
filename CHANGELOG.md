@@ -15,7 +15,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Changed
 
-- `adf-english-check` knows `deps.mjs` as a core script that commits.
+- `adf-english-check` knows `deps.mjs` as a core script that commits: `settings --commit` commits the settings, and `commit` commits `deps.md` and the records of the audit.
 - `/adf:update` adds the `.gitignore` lines the flow needs and that the project lacks, as `/adf:init` does. This release adds `adf/changes/**/deps/logs/`, which also ignores the logs of an archived change.
 
 ## [0.23.0] — 2026-12-08

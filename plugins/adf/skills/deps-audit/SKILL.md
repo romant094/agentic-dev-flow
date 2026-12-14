@@ -215,11 +215,13 @@ provision` no more for the change.
    Here `<m>` is the `rescanRound` of the `apply --rulings` result, or `scanRound` of `deps.mjs status`. On `ok: false`, show `refusal` and the failed log, fix the code, commit, and run
    `apply --rulings` again.
 
-10. **Review.** Record the phase `deps-verify`. Run the whole suite and the build, then write the
-    dependency context of the reviewer. Run `review-context` right before `review.mjs input`:
+10. **Review.** Record the phase `deps-verify`, and commit the records: the review refuses a
+    dirty tree. Run the whole suite and the build, then write the dependency context of the
+    reviewer. Run `review-context` right before `review.mjs input`:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase deps-verify --root <root>
+    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" commit --change <name> --root <root>
     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" tests --change <name> --root <root>
     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" review-context --change <name> --root <root>
     ```
@@ -237,9 +239,14 @@ provision` no more for the change.
 
     On a refusal that names a gate finding with no ruling, or a fix that did not close one, go
     back to step 8 once for it. After that, the developer rules `debt`. Show the `report`. Commit
-    `deps.md` and the records under `adf/changes/<name>/deps/` with `commit.mjs`. Then run the
-    archive's steps as quick step 9 states them, from `archive.mjs next`. The `merge` step is
-    skipped, as for a quick change. An archive refusal names `/adf:deps-audit <name>`: run this
-    command again with the name. At the end, run `archive.mjs report --change <name> --root
-    <main>`, show its `report`, and tell the developer: after the merge request is merged, run
-    `/adf:land <name>`.
+    `deps.md` and the records:
+
+    ```bash
+    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" commit --change <name> --root <root>
+    ```
+
+    Then run the archive's steps as quick step 9 states them, from `archive.mjs next`. The
+    `merge` step is skipped, as for a quick change. An archive refusal names `/adf:deps-audit
+    <name>`: run this command again with the name. At the end, run `archive.mjs report --change
+    <name> --root <main>`, show its `report`, and tell the developer: after the merge request is
+    merged, run `/adf:land <name>`.

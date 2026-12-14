@@ -12,7 +12,7 @@ import { renderSkeleton } from '../scope.mjs'
 import { depsOf, getSetting, readSettings } from '../settings.mjs'
 import { applyBatch } from './apply.mjs'
 import { Refusal } from './baseline.mjs'
-import { depsSdd, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
+import { changedPaths, depsSdd, PNP_FILES, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
 import { chooseManager, LOCKFILES } from './manager.mjs'
 import { lastPlanRound, lastScanRound, rulingSites } from './sites.mjs'
 
@@ -182,7 +182,7 @@ export function applyRulings(root, change, { runner } = {}) {
   const ids = [...new Set([...applied].flatMap((k) => items.get(k)?.ids ?? []))].sort()
   writeRecord(root, change, 'apply-rulings.json', record)
   const records = ['apply-rulings.json', 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
-  const only = ['package.json', LOCKFILES[manager], ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
+  const only = ['package.json', LOCKFILES[manager], ...changedPaths(root, PNP_FILES), ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
   const made = commitPaths(root, { only, message: `fix(deps): apply the rulings for ${ids.join(', ')}` })
   return { ok: batch.bad.length === 0, ...record, commit: made.commit }
 }

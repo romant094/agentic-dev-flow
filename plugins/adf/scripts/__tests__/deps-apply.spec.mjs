@@ -256,3 +256,41 @@ describe('deps.mjs converge', () => {
     assert.equal(out.next, 'round')
   })
 })
+
+describe('deps.mjs commit', () => {
+  it('commits the records and deps.md, not the logs, and nothing when nothing changed', async () => {
+    const { change } = setup({ names: ['pkg-a'] })
+    write(join(change, 'adf/changes/add-x/deps/scan-r2.json'), '{}\n')
+    write(join(change, 'adf/changes/add-x/deps/logs/r2-scan.log'), 'log\n')
+    write(join(change, 'adf/changes/add-x/deps.md'), '# deps\n')
+    const out = await run(['commit', '--change', 'add-x', '--root', change])
+    assert.equal(out.ok, true)
+    assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
+    assert.equal(git(change, 'log', '-1', '--format=%s'), 'docs(adf): record the dependency audit of add-x')
+    assert.deepEqual(git(change, 'show', 'HEAD', '--name-only', '--format=').split('\n').sort(), ['adf/changes/add-x/deps.md', 'adf/changes/add-x/deps/scan-r2.json'])
+    assert.equal(git(change, 'status', '--porcelain'), '')
+    assert.deepEqual(await run(['commit', '--change', 'add-x', '--root', change]), { ok: true, commit: null })
+  })
+})
+
+describe('deps.mjs apply, yarn Plug\'n\'Play files', () => {
+  it('commits .pnp.cjs and the .yarn/cache files that the update changed', async () => {
+    const { change } = setup({ manager: 'yarn', names: ['pkg-a'] })
+    commitIn(change, '.pnp.cjs', 'pnp0\n', 'pnp')
+    commitIn(change, '.yarn/cache/pkg-a-1.0.0.zip', 'zip0\n', 'cache')
+    const { runner } = stub()
+    const yarn = (command, opts) => {
+      if (command.startsWith('yarn add')) {
+        writeFileSync(join(opts.cwd, '.pnp.cjs'), 'pnp1\n')
+        writeFileSync(join(opts.cwd, '.yarn/cache/pkg-a-1.0.1.zip'), 'zip1\n')
+      }
+      return runner(command, opts)
+    }
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner: yarn })
+    assert.deepEqual(out.good, ['pkg-a@1.0.0'])
+    const files = git(change, 'show', 'HEAD', '--name-only', '--format=').split('\n')
+    assert.ok(files.includes('.pnp.cjs'))
+    assert.ok(files.includes('.yarn/cache/pkg-a-1.0.1.zip'))
+    assert.equal(git(change, 'status', '--porcelain'), '')
+  })
+})

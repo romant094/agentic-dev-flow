@@ -7,7 +7,7 @@ import { commitPaths } from '../commit.mjs'
 import { CHANGES_DIR } from '../layout.mjs'
 import { depsOf, readSettings } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
-import { depsSdd, readRecord, step, writeRecord } from './exec.mjs'
+import { changedPaths, depsSdd, PNP_FILES, readRecord, step, writeRecord } from './exec.mjs'
 import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD } from './manager.mjs'
 
 // Halves the list: a passing half stays applied and is good, a failing single entry is bad.
@@ -132,7 +132,7 @@ export function apply(root, change, round, { runner } = {}) {
   const scan = readRecord(root, change, `scan-r${round}.json`)
   const ids = [...new Set((scan?.findings ?? []).filter((f) => covered.has(f.key)).flatMap((f) => f.ids))].sort()
   const message = commitMessage(batch.good, ids)
-  const only = ['package.json', LOCKFILES[manager], join(CHANGES_DIR, change, 'deps', `apply-r${round}.json`)]
+  const only = ['package.json', LOCKFILES[manager], ...changedPaths(root, PNP_FILES), join(CHANGES_DIR, change, 'deps', `apply-r${round}.json`)]
   const made = commitPaths(root, { only, message })
   return { ok: true, ...record, commit: made.commit }
 }

@@ -38,6 +38,9 @@
 //   deps.mjs report --change <c> --root <worktree>
 //       writes deps.md's Policy and Summary, vex.json for the not_affected rulings and the due-dated
 //       debt in the ledger; refuses a gate finding with no ruling: { ok, gate, summary, vex, debts }
+//   deps.mjs commit --change <c> --root <worktree>
+//       commits every record under deps/ and deps.md (the logs are ignored); no commit when
+//       nothing changed: { ok, commit }
 //   deps.mjs status --change <c> --root <worktree>
 //       where a resume starts, from the records: { ok, step, round, scanRound }
 //   deps.mjs settings --set '<json patch>' [--commit] [--root <dir>]
@@ -52,6 +55,7 @@ import { baseline, Refusal, tests } from './lib/deps/baseline.mjs'
 import { check } from './lib/deps/check.mjs'
 import { writeReviewContext } from './lib/deps/context.mjs'
 import { converge } from './lib/deps/converge.mjs'
+import { commitRecords } from './lib/deps/exec.mjs'
 import { isolate } from './lib/deps/isolate.mjs'
 import { plan } from './lib/deps/plan.mjs'
 import { report } from './lib/deps/report.mjs'
@@ -77,6 +81,7 @@ export const USAGE = `usage:
   deps.mjs converge --change <name> --round <n> --root <worktree>
   deps.mjs review-context --change <name> --root <worktree>
   deps.mjs report --change <name> --root <worktree>
+  deps.mjs commit --change <name> --root <worktree>
   deps.mjs status --change <name> --root <worktree>
   deps.mjs settings --set <json patch> [--commit] [--root <dir>]`
 
@@ -91,7 +96,7 @@ const OPTIONS = {
   rulings: { type: 'boolean' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'], 'review-context': ['change'], report: ['change'], status: ['change'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round', 'rulings'], 'residual-input': ['change'], 'residual-check': ['change', 'file'], decide: ['change', 'file'], converge: ['change', 'round'], 'review-context': ['change'], report: ['change'], commit: ['change'], status: ['change'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
@@ -146,6 +151,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, runtim
         throw error
       }
     }
+    case 'commit':
+      if (!values.change) usage('commit needs --change <name>')
+      return commitRecords(root, values.change)
     case 'status':
       if (!values.change) usage('status needs --change <name>')
       return status(root, values.change)

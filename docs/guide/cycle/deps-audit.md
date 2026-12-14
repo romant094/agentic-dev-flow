@@ -69,7 +69,7 @@ The session writes the code of each `patch`, `fork`, `replace` and `major` rulin
 
 ## The records and the logs
 
-Each step writes one JSON record under `adf/changes/<name>/deps/`, and the records are committed.
+Each step writes one JSON record under `adf/changes/<name>/deps/`. `deps.mjs commit` commits the records and `deps.md` before the review and before the archive.
 
 | File | Holds |
 |---|---|

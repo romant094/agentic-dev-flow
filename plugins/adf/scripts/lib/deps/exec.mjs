@@ -1,8 +1,9 @@
 // Commands of the dependency audit: each one runs through `step`, which keeps its full output in
 // a log file, and the records the audit writes.
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { commitPaths } from '../commit.mjs'
 import { sddDir } from '../dispatch.mjs'
 import { CHANGES_DIR } from '../layout.mjs'
 
@@ -41,4 +42,23 @@ export function readRecord(root, change, file) {
     if (error.code === 'ENOENT') return null
     throw error
   }
+}
+
+// The files yarn Plug'n'Play writes beside the lock file; an update commits them with it.
+export const PNP_FILES = ['.yarn/cache', '.pnp.cjs', '.pnp.loader.mjs']
+
+// The paths of the list that git reports as changed, deleted or new.
+export function changedPaths(root, paths) {
+  return paths.filter((path) => {
+    const out = spawnSync('git', ['status', '--porcelain', '--untracked-files=all', '--', path], { cwd: root, encoding: 'utf8' })
+    return out.status === 0 && out.stdout.trim() !== ''
+  })
+}
+
+// Commits every record of the audit and deps.md; the logs are ignored. No commit when nothing
+// changed: { ok, commit }.
+export function commitRecords(root, change) {
+  const paths = changedPaths(root, [join(CHANGES_DIR, change, 'deps'), join(CHANGES_DIR, change, 'deps.md')])
+  if (paths.length === 0) return { ok: true, commit: null }
+  return { ok: true, commit: commitPaths(root, { only: paths, message: `docs(adf): record the dependency audit of ${change}` }).commit }
 }
