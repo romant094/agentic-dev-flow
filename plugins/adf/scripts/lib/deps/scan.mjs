@@ -15,6 +15,14 @@ export const YARN_NOTE = 'scope: yarn reads every package as runtime'
 const RANGE_TYPES = ['SEMVER', 'ECOSYSTEM']
 const HIGH = 7
 const MEDIUM = 4
+const MAX_ADVISORY = 2000
+
+// The summary and details of each advisory of a group, summary first, one blank line between
+// the parts, cut at MAX_ADVISORY; null when OSV gives none.
+const advisoryOf = (members) => {
+  const parts = members.flatMap((v) => [v.summary, v.details]).filter((t) => typeof t === 'string' && t.trim() !== '')
+  return parts.length === 0 ? null : parts.join('\n\n').slice(0, MAX_ADVISORY)
+}
 
 // One finding per package and group of the osv-scanner JSON.
 export function parseOsv(json) {
@@ -38,6 +46,7 @@ export function parseOsv(json) {
           cves: aliases.filter((a) => a.startsWith('CVE-')),
           mal: group.ids.some((id) => id.startsWith('MAL-')),
           cvss: group.max_severity === '' || group.max_severity === undefined ? null : Number(group.max_severity),
+          advisory: advisoryOf(members),
           devGroup: (pkg.dependency_groups ?? []).includes('dev'),
           affected: group.ids.map((id) => ({
             id,

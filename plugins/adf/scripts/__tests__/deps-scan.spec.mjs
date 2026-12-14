@@ -70,6 +70,23 @@ describe('deps.mjs scan', () => {
     ])
   })
 
+  it('a finding keeps the summary and details of its advisories, cut at 2000 characters', async () => {
+    const osv = JSON.parse(fixture('osv-npm.json'))
+    const pkg = osv.results[0].packages[0]
+    const own = (id, extra) => ({ id, aliases: [], affected: [], ...extra })
+    pkg.vulnerabilities = [own('GHSA-aaaa', { summary: 'Prototype pollution', details: 'x'.repeat(3000) }), own('GHSA-bbbb', { summary: 'Second' })]
+    pkg.groups = [{ ids: ['GHSA-aaaa', 'GHSA-bbbb'], max_severity: '5.0' }]
+    const out = await scan(project(), { runner: runner({ osv: JSON.stringify(osv) }) })
+    const advisory = by(out, 'minimist').advisory
+    assert.equal(advisory.length, 2000)
+    assert.ok(advisory.startsWith(`Prototype pollution\n\n${'x'.repeat(10)}`))
+    pkg.vulnerabilities = [own('GHSA-aaaa', { summary: 'Prototype pollution', details: 'Bad.' }), own('GHSA-bbbb', { summary: 'Second' })]
+    const short = await scan(project(), { runner: runner({ osv: JSON.stringify(osv) }) })
+    assert.equal(by(short, 'minimist').advisory, 'Prototype pollution\n\nBad.\n\nSecond')
+    pkg.vulnerabilities = [own('GHSA-aaaa', {}), own('GHSA-bbbb', {})]
+    assert.equal(by(await scan(project(), { runner: runner({ osv: JSON.stringify(osv) }) }), 'minimist').advisory, null)
+  })
+
   it('an empty max_severity in runtime counts as high', async () => {
     const osv = JSON.parse(fixture('osv-npm.json'))
     const pkg = osv.results[0].packages[2]

@@ -12,7 +12,7 @@ const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }),
 const entry = (name, over = {}) => ({
   key: `${name}@1.0.0`, keys: [`${name}@1.0.0#GHSA-${name}`], package: name, version: '1.0.0', target: '2.0.0', kind: 'major', direct: true, class: 'runtime-high', gate: true, ...over
 })
-const finding = (name) => ({ key: `${name}@1.0.0#GHSA-${name}`, ids: [`GHSA-${name}`], gate: true })
+const finding = (name) => ({ key: `${name}@1.0.0#GHSA-${name}`, ids: [`GHSA-${name}`], gate: true, advisory: name === 'minimist' ? 'Prototype pollution\n\nDetails.' : null })
 
 function setup({ residual = [entry('minimist'), entry('lodash', { kind: 'none', target: null }), entry('pkg-c', { kind: 'bump', target: '1.0.1', broke: 'adf/changes/add-x/deps/logs/r1-bisect-1-tests.log' })] } = {}) {
   const h = host()
@@ -55,7 +55,8 @@ describe('deps.mjs residual-input', () => {
     assert.deepEqual(items[1].imports, [{ file: 'src/a.js', line: 2 }])
     assert.equal(items[2].log, 'adf/changes/add-x/deps/logs/r1-bisect-1-tests.log')
     assert.deepEqual(items[0].ids, ['GHSA-minimist'])
-    assert.equal(items[0].advisory, null)
+    assert.equal(items[0].advisory, 'Prototype pollution\n\nDetails.')
+    assert.equal(items[1].advisory, null)
     assert.match(text, /## Reply schema/)
   })
 
@@ -162,6 +163,47 @@ describe('deps.mjs apply --rulings', () => {
     assert.equal(JSON.parse(git(change, 'show', 'HEAD:package.json')).dependencies.minimist, '^2.0.0')
     assert.match(git(change, 'show', 'HEAD', '--name-only', '--format='), /apply-rulings\.json/)
     assert.equal(git(change, 'status', '--porcelain'), '')
+  })
+
+  it('commits what passes and records what fails', async () => {
+    const { change } = setup()
+    const runner = (command, { cwd }) => {
+      const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
+      if (set) {
+        const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
+        pkg.dependencies[set[1]] = `^${set[2]}`
+        writeFileSync(join(cwd, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
+        writeFileSync(join(cwd, 'package-lock.json'), `lock-${set[1]}\n`)
+      }
+      const broken = command === 'npm test' && JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).dependencies['pkg-c'] === '^1.0.1'
+      return { status: broken ? 1 : 0, stdout: '', stderr: '' }
+    }
+    const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
+    writeFileSync(file, JSON.stringify({ rulings: [{ key: 'minimist@1.0.0', kind: 'major', note: 'go' }, { key: 'lodash@1.0.0', kind: 'debt', note: 'later' }, { key: 'pkg-c@1.0.0', kind: 'major', note: 'try' }] }))
+    await run(['decide', '--change', 'add-x', '--file', file, '--root', change])
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.deepEqual(out.good, ['minimist@1.0.0'])
+    assert.equal(out.bad[0].key, 'pkg-c@1.0.0')
+    assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
+    assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
+    const committed = JSON.parse(git(change, 'show', 'HEAD:package.json')).dependencies
+    assert.deepEqual([committed.minimist, committed['pkg-c']], ['^2.0.0', '^1.0.0'])
+    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings.json')).bad[0].key, 'pkg-c@1.0.0')
+    assert.equal(git(change, 'status', '--porcelain'), '')
+  })
+
+  it('a failing build at HEAD refuses and applies no update', async () => {
+    const { change } = setup()
+    const calls = []
+    const runner = (command) => (calls.push(command), { status: command === 'npm run build' ? 1 : 0, stdout: '', stderr: 'broke\n' })
+    const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
+    writeFileSync(file, JSON.stringify({ rulings: [{ key: 'minimist@1.0.0', kind: 'major', note: 'go' }, { key: 'lodash@1.0.0', kind: 'debt', note: 'later' }, { key: 'pkg-c@1.0.0', kind: 'debt', note: 'n' }] }))
+    await run(['decide', '--change', 'add-x', '--file', file, '--root', change])
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /rulings-build\.log/)
+    assert.equal(calls.some((c) => c.startsWith('npm install')), false)
   })
 
   it('refuses without decisions', async () => {

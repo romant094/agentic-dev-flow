@@ -33,7 +33,7 @@
     "finding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "package", "version", "ecosystem", "ids", "cves", "mal", "cvss", "devGroup", "affected", "scope", "kev", "epss", "gate", "class", "priority"],
+      "required": ["key", "package", "version", "ecosystem", "ids", "cves", "mal", "cvss", "advisory", "devGroup", "affected", "scope", "kev", "epss", "gate", "class", "priority"],
       "properties": {
         "key": { "type": "string", "minLength": 1 },
         "package": { "type": "string", "minLength": 1 },
@@ -43,6 +43,7 @@
         "cves": { "type": "array", "items": { "type": "string" } },
         "mal": { "type": "boolean" },
         "cvss": { "type": ["number", "null"] },
+        "advisory": { "type": ["string", "null"] },
         "devGroup": { "type": "boolean" },
         "affected": {
           "type": "array",

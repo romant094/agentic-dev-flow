@@ -12,7 +12,7 @@ import { renderSkeleton } from '../scope.mjs'
 import { depsOf, getSetting, readSettings } from '../settings.mjs'
 import { applyBatch } from './apply.mjs'
 import { Refusal } from './baseline.mjs'
-import { depsSdd, readRecord, recordsDir, writeRecord } from './exec.mjs'
+import { depsSdd, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
 import { chooseManager, LOCKFILES } from './manager.mjs'
 
 const SCHEMA_DIR = join(import.meta.dirname, '..', '..', '..', 'schema')
@@ -186,11 +186,21 @@ export function applyRulings(root, change, { runner } = {}) {
     entries.push({ key: r.key, keys: item.keys, package: item.package, target: item.target, kind: r.kind })
   }
   const touches = entries.length > 0 || decisions.rulings.some((r) => CODE_KINDS.has(r.kind))
-  const batch = touches ? applyBatch(root, change, 'rulings', entries, { runner, label: 'rulings' }) : { steps: [], good: [], bad: [] }
+  if (touches) {
+    // The session's code for a patch, fork or replace ruling is already committed: a failure here
+    // is its own, not the update's.
+    const build = depsOf(settings).buildCommand ?? null
+    for (const [name, command] of [['rulings-build', build], ['rulings-tests', settings.wholeSuiteCommand]]) {
+      if (!command) continue
+      const base = step(root, change, name, command, { runner })
+      if (base.status !== 0) throw new Refusal(`${name} failed at HEAD before any update: exit ${base.status}, log ${base.log}`)
+    }
+  }
+  const batch = touches ? applyBatch(root, change, 'rulings', entries, { runner, label: 'rulings-apply' }) : { steps: [], good: [], bad: [] }
   const record = { round: lastRound(root, change), steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
   const broken = entries.length === 0 ? batch.steps.find((st) => st.status !== 0) : undefined
   const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
-  if (batch.bad.length > 0 || broken || !touches) {
+  if (applied.size === 0 || broken || !touches) {
     writeRecord(root, change, 'apply-rulings.json', record)
     return { ok: batch.bad.length === 0 && !broken, ...record, ...(broken ? { refusal: `${broken.name} failed: log ${broken.log}` } : {}) }
   }
@@ -199,5 +209,5 @@ export function applyRulings(root, change, { runner } = {}) {
   const records = ['apply-rulings.json', 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
   const only = ['package.json', LOCKFILES[manager], ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
   const made = commitPaths(root, { only, message: `fix(deps): apply the rulings for ${ids.join(', ')}` })
-  return { ok: true, ...record, commit: made.commit }
+  return { ok: batch.bad.length === 0, ...record, commit: made.commit }
 }
