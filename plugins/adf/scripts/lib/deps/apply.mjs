@@ -56,7 +56,9 @@ export function updateEntries(root, manager, label, list, run) {
   for (const [i, entry] of list.entries()) {
     if (entry.kind === 'override') {
       const pkg = JSON.parse(readText(pkgFile))
-      setOverride(pkg, OVERRIDE_FIELD[manager], entry.package, entry.target)
+      // npm and pnpm scope the override to the installed version, so two sites of one package
+      // keep their own keys; yarn resolutions take the name (plan parks an ambiguous one).
+      setOverride(pkg, OVERRIDE_FIELD[manager], manager === 'yarn' ? entry.package : `${entry.package}@${entry.version}`, entry.target)
       writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
       overrides = true
       continue

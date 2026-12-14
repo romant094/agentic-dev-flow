@@ -133,7 +133,7 @@ describe('the dependency audit loop', () => {
     const subjects = git(change, 'log', '--format=%s', `${base}..HEAD`).split('\n')
     assert.deepEqual(subjects, ['fix(deps): update 1 package for GHSA-tttt-tttt-tttt', 'fix(deps): update 2 packages for GHSA-tttt-tttt-tttt, GHSA-xvch-5gv4-984h'])
     const pkg = JSON.parse(readFileSync(join(change, 'package.json'), 'utf8'))
-    assert.deepEqual(pkg.overrides, { 'pkg-t': '1.0.5' })
+    assert.deepEqual(pkg.overrides, { 'pkg-t@1.0.0': '1.0.5' })
     assert.equal(pkg.dependencies.minimist, '^1.2.6')
   })
 

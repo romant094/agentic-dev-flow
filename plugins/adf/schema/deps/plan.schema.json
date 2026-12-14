@@ -27,7 +27,8 @@
         "class": { "type": "string", "enum": ["kev", "malicious", "runtime-high", "runtime-medium", "runtime-low", "dev"] },
         "gate": { "type": "boolean" },
         "held": { "type": "string" },
-        "broke": { "type": "string" }
+        "broke": { "type": "string" },
+        "why": { "type": "string", "enum": ["override-ambiguous"] }
       }
     }
   }

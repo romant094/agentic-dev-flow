@@ -147,11 +147,21 @@ describe('deps.mjs apply', () => {
       assert.deepEqual(out.good, ['qs@1.0.0'])
       let node = JSON.parse(git(change, 'show', 'HEAD:package.json'))
       for (const part of path) node = node[part]
-      assert.deepEqual(node, { qs: '6.0.4' })
+      assert.deepEqual(node, manager === 'yarn' ? { qs: '6.0.4' } : { 'qs@1.0.0': '6.0.4' })
       const install = { npm: 'npm install', pnpm: 'pnpm install', yarn: 'yarn install' }[manager]
       assert.ok(calls.includes(install))
     })
   }
+})
+
+describe('deps.mjs apply, two sites of one package', () => {
+  it('two npm overrides of one package keep both keys', async () => {
+    const two = [entry('qs', { kind: 'override', target: '1.0.4', direct: false }), entry('qs', { key: 'qs@2.0.0', keys: ['qs@2.0.0'], version: '2.0.0', kind: 'override', target: '2.0.1', direct: false })]
+    const { change } = setup({ names: ['qs'], entries: two })
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner: stub().runner })
+    assert.deepEqual(out.good, ['qs@1.0.0', 'qs@2.0.0'])
+    assert.deepEqual(JSON.parse(git(change, 'show', 'HEAD:package.json')).overrides, { 'qs@1.0.0': '1.0.4', 'qs@2.0.0': '2.0.1' })
+  })
 })
 
 describe('deps.mjs converge', () => {

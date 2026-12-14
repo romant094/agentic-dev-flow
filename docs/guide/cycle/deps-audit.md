@@ -51,7 +51,7 @@ The command makes a branch and a worktree as `/adf:quick` does, writes `deps.md`
 Then scripts repeat one round until the result is final:
 
 1. `scan` reads the lock file with `osv-scanner`, adds KEV and EPSS, and computes the class and the gate of each finding.
-2. `plan` gives each finding a fix: `refresh`, `bump`, `override`, `major` or `none`. The `hold` and `exclude` settings apply here.
+2. `plan` gives each finding a fix: `refresh`, `bump`, `override`, `major` or `none`. The `hold` and `exclude` settings apply here. A finding is direct when the root `package.json` names the package and the lock file installs that version at the top level; a nested old copy of a root dependency is transitive. npm and pnpm write an override for the installed version, `"<name>@<version>"`, so two copies of one package keep their own. Yarn resolutions pin a package by name, so a yarn override of a package with two installed versions goes to the residual.
 3. `apply` runs the updates of the round in one batch through the project's package manager, then the build and the whole suite. On a failure it restores `package.json` and the lock file, and bisects the batch to find each update that fails. It commits the good updates.
 4. A new `scan`, and `converge` compares it with the last. The next step is `round`, `residual` or `done`.
 
