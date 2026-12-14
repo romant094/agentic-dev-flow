@@ -134,6 +134,19 @@ describe('deps.mjs plan', () => {
     assert.equal(written.entries[0].kind, 'bump')
   })
 
+  it('an entry that broke an earlier apply goes to the residual with its log', async () => {
+    const root = setup()
+    writeScan(root, 1)
+    writeScan(root, 2)
+    const dir = join(root, 'adf', 'changes', 'c', 'deps')
+    writeFileSync(join(dir, 'apply-r1.json'), JSON.stringify({ round: 1, steps: [], good: [], bad: [{ key: 'lodash@4.17.0', log: 'adf/changes/c/deps/logs/r1-tests.log' }], commit: null }))
+    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root])
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.loop, [])
+    assert.equal(out.residual.length, 1)
+    assert.equal(out.residual[0].broke, 'adf/changes/c/deps/logs/r1-tests.log')
+  })
+
   it('refuses without a scan record', async () => {
     const out = await run(['plan', '--change', 'c', '--round', '1', '--root', setup()])
     assert.equal(out.ok, false)

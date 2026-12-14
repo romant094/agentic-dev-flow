@@ -125,6 +125,12 @@ describe('deps.mjs apply', () => {
     assert.match(out.refusal, /not isolated/)
   })
 
+  it('names one package in the singular', async () => {
+    const { change } = setup({ names: ['pkg-a'] })
+    await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner: stub().runner })
+    assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): update 1 package for GHSA-pkg-a')
+  })
+
   it('cuts the ids at 5 and counts the rest', async () => {
     const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
     const { change } = setup({ names })
@@ -171,6 +177,28 @@ describe('deps.mjs converge', () => {
 
   it('open empty and no residual is done', async () => {
     assert.equal((await go(records({ before: ['a@1'], after: [], plans: [[]] }))).next, 'done')
+  })
+
+  it('a clean gate with a residual left goes to the residual even when something closed', async () => {
+    assert.equal((await go(records({ before: ['a@1'], after: [], plans: [[{ key: 'x' }]] }))).next, 'residual')
+  })
+
+  it('a failed update of a non-gate finding that is still open is a residual', async () => {
+    const change = records({ before: [], after: [], plans: [[]] })
+    const deps = join(change, 'adf/changes/add-x/deps')
+    write(join(deps, 'scan-r1.json'), JSON.stringify({ round: 1, findings: [{ key: 'n@1', gate: false }] }))
+    write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: [{ key: 'n@1', gate: false }] }))
+    write(join(deps, 'plan-r1.json'), JSON.stringify({ round: 1, entries: [{ key: 'n@1', keys: ['n@1'] }], loop: [], residual: [] }))
+    write(join(deps, 'apply-r1.json'), JSON.stringify({ round: 1, good: [], bad: [{ key: 'n@1', log: 'l' }] }))
+    assert.equal((await go(change)).next, 'residual')
+  })
+
+  it('a failed update whose finding is gone is not a residual', async () => {
+    const change = records({ before: [], after: [], plans: [[]] })
+    const deps = join(change, 'adf/changes/add-x/deps')
+    write(join(deps, 'plan-r1.json'), JSON.stringify({ round: 1, entries: [{ key: 'n@1', keys: ['n@1'] }], loop: [], residual: [] }))
+    write(join(deps, 'apply-r1.json'), JSON.stringify({ round: 1, good: [], bad: [{ key: 'n@1', log: 'l' }] }))
+    assert.equal((await go(change)).next, 'done')
   })
 
   it('round 3 of 3 goes to the residual', async () => {

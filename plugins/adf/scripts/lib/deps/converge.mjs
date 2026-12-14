@@ -14,10 +14,19 @@ export function converge(root, change, round, { maxRounds }) {
   const closed = [...was].filter((k) => !now.has(k)).sort()
   const introduced = [...now].filter((k) => !was.has(k)).sort()
   const open = [...now].sort()
+  const present = new Set(after.findings.map((f) => f.key))
   let residual = false
-  for (let n = 1; n <= round; n += 1) if ((readRecord(root, change, `plan-r${n}.json`)?.residual ?? []).length > 0) residual = true
+  for (let n = 1; n <= round; n += 1) {
+    const plan = readRecord(root, change, `plan-r${n}.json`)
+    if ((plan?.residual ?? []).length > 0) residual = true
+    // A failed update goes to the residual while its findings are still open.
+    for (const bad of readRecord(root, change, `apply-r${n}.json`)?.bad ?? []) {
+      const keys = (plan?.entries ?? []).find((e) => e.key === bad.key)?.keys ?? []
+      if (keys.some((k) => present.has(k))) residual = true
+    }
+  }
   let next = 'round'
-  if (open.length === 0 && !residual) next = 'done'
+  if (open.length === 0) next = residual ? 'residual' : 'done'
   else if (closed.length === 0 || round + 1 > maxRounds) next = 'residual'
   return { ok: true, next, open, closed, introduced }
 }

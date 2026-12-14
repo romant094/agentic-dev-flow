@@ -42,7 +42,8 @@ export function targetOf(finding) {
   return target
 }
 
-export function planFindings(scan, { pkg = {}, hold = [], previous = null } = {}) {
+// `broken` maps a site key to the log of an earlier apply that it broke.
+export function planFindings(scan, { pkg = {}, hold = [], previous = null, broken = new Map() } = {}) {
   const direct = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
   const tried = new Set((previous?.entries ?? []).filter((e) => e.kind === 'refresh' || e.kind === 'override').map((e) => e.key))
   const groups = new Map()
@@ -65,6 +66,7 @@ export function planFindings(scan, { pkg = {}, hold = [], previous = null } = {}
       if (cap) entry.held = cap.reason
       entry.kind = major || cap ? 'major' : isDirect ? 'bump' : tried.has(site) ? 'override' : 'refresh'
     }
+    if (broken.has(site)) entry.broke = broken.get(site)
     if (entry.gate || LOOP.has(entry.kind)) entries.push(entry)
   }
   return entries
@@ -80,12 +82,14 @@ export function plan(root, change, round) {
     throw new Refusal(`package.json of ${root} is unreadable: ${error.message}`)
   }
   const previous = round > 1 ? readRecord(root, change, `plan-r${round - 1}.json`) : null
-  const entries = planFindings(scan, { pkg, hold: depsOf(readSettings(root)).hold ?? [], previous })
+  const broken = new Map()
+  for (let k = 1; k < round; k += 1) for (const b of readRecord(root, change, `apply-r${k}.json`)?.bad ?? []) if (!broken.has(b.key)) broken.set(b.key, b.log)
+  const entries = planFindings(scan, { pkg, hold: depsOf(readSettings(root)).hold ?? [], previous, broken })
   const record = {
     round,
     entries,
-    loop: entries.filter((e) => LOOP.has(e.kind)),
-    residual: entries.filter((e) => !LOOP.has(e.kind))
+    loop: entries.filter((e) => LOOP.has(e.kind) && !e.broke),
+    residual: entries.filter((e) => !LOOP.has(e.kind) || e.broke)
   }
   const errors = validateJson(readSchema(SCHEMA), record)
   if (errors.length > 0) throw new Error(`plan record does not match its schema: ${errors.join('; ')}`)

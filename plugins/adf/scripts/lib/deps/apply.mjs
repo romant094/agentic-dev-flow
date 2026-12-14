@@ -116,7 +116,7 @@ const MAX_IDS = 5
 export function commitMessage(good, ids) {
   const shown = ids.slice(0, MAX_IDS).join(', ')
   const more = ids.length > MAX_IDS ? ` and ${ids.length - MAX_IDS} more` : ''
-  return `fix(deps): update ${good.length} packages for ${shown}${more}`
+  return `fix(deps): update ${good.length} ${good.length === 1 ? 'package' : 'packages'} for ${shown}${more}`
 }
 
 export function apply(root, change, round, { runner } = {}) {
