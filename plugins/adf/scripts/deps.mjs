@@ -18,14 +18,22 @@
 //   deps.mjs plan --change <c> --round <n> --root <worktree>
 //       the fix of each scan finding (refresh, bump, override, major, none); writes deps/plan-r<n>.json:
 //       { ok, round, entries, loop, residual } or a refusal
+//   deps.mjs apply --change <c> --round <n> --root <worktree>
+//       the plan's loop entries in one batch, the build and the suite; a failure is restored and
+//       bisected; one commit of the good ones; writes deps/apply-r<n>.json:
+//       { ok, round, steps, good, bad, commit }
+//   deps.mjs converge --change <c> --round <n> --root <worktree>
+//       compares scan-r<n> with scan-r<n+1>: { ok, next: round|residual|done, open, closed, introduced }
 //   deps.mjs settings --set '<json patch>' [--commit] [--root <dir>]
 //       merges the patch over the `deps` settings key; --commit commits the settings file alone:
 //       { ok, deps, commit? }
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { commitPaths } from './lib/commit.mjs'
+import { apply } from './lib/deps/apply.mjs'
 import { baseline, Refusal, tests } from './lib/deps/baseline.mjs'
 import { check } from './lib/deps/check.mjs'
+import { converge } from './lib/deps/converge.mjs'
 import { isolate } from './lib/deps/isolate.mjs'
 import { plan } from './lib/deps/plan.mjs'
 import { scan } from './lib/deps/scan.mjs'
@@ -39,6 +47,8 @@ export const USAGE = `usage:
   deps.mjs tests --change <name> --root <worktree>
   deps.mjs scan --change <name> --round <n> --root <worktree>
   deps.mjs plan --change <name> --round <n> --root <worktree>
+  deps.mjs apply --change <name> --round <n> --root <worktree>
+  deps.mjs converge --change <name> --round <n> --root <worktree>
   deps.mjs settings --set <json patch> [--commit] [--root <dir>]`
 
 export class UsageError extends Error {}
@@ -52,7 +62,7 @@ const OPTIONS = {
   rulings: { type: 'string' },
   commit: { type: 'boolean' }
 }
-const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'] }
+const TAKES = { check: [], settings: ['set', 'commit'], isolate: ['change'], baseline: ['change'], tests: ['change'], scan: ['change', 'round'], plan: ['change', 'round'], apply: ['change', 'round'], converge: ['change', 'round'] }
 const usage = (message) => {
   throw new UsageError(`${message}\n${USAGE}`)
 }
@@ -102,6 +112,19 @@ export async function run(argv, { cwd = process.cwd(), which, today, runner, fet
       if (!Number.isInteger(round) || round < 1) usage('plan needs --round <n>, a whole number from 1')
       try {
         return plan(root, values.change, round)
+      } catch (error) {
+        if (error instanceof Refusal) return { ok: false, refusal: error.message }
+        throw error
+      }
+    }
+    case 'apply':
+    case 'converge': {
+      if (!values.change) usage(`${command} needs --change <name>`)
+      const round = Number(values.round)
+      if (!Number.isInteger(round) || round < 1) usage(`${command} needs --round <n>, a whole number from 1`)
+      try {
+        if (command === 'apply') return apply(root, values.change, round, { runner })
+        return converge(root, values.change, round, { maxRounds: depsOf(readSettings(root)).maxRounds })
       } catch (error) {
         if (error instanceof Refusal) return { ok: false, refusal: error.message }
         throw error

@@ -18,15 +18,15 @@ function commands(root) {
 }
 
 // Build, then the suite when the build passed. A step that did not run is null.
-function runBoth(root, change, { build, suite }, runner) {
-  const built = build === null ? null : step(root, change, 'build', build, { runner })
+function runBoth(root, change, prefix, { build, suite }, runner) {
+  const built = build === null ? null : step(root, change, `${prefix}-build`, build, { runner })
   if (built !== null && built.status !== 0) return { build: built, tests: null }
-  return { build: built, tests: step(root, change, 'tests', suite, { runner }) }
+  return { build: built, tests: step(root, change, `${prefix}-tests`, suite, { runner }) }
 }
 
 export function baseline(root, change, { runner } = {}) {
   if (!existsSync(join(depsSdd(root, change), 'isolated.json'))) throw new Refusal('the worktree is not isolated: run deps.mjs isolate first')
-  const record = { commit: head(root), ...runBoth(root, change, commands(root), runner) }
+  const record = { commit: head(root), ...runBoth(root, change, 'baseline', commands(root), runner) }
   writeRecord(root, change, 'baseline.json', record)
   const failed = [record.build, record.tests].find((s) => s !== null && s.status !== 0)
   if (!failed) return { ok: true, ...record }
@@ -36,7 +36,7 @@ export function baseline(root, change, { runner } = {}) {
 // The record `review-state` reads: the build and the suite at HEAD.
 export function tests(root, change, { runner } = {}) {
   const cmds = commands(root)
-  const ran = runBoth(root, change, cmds, runner)
+  const ran = runBoth(root, change, 'tests', cmds, runner)
   const failed = [ran.build, ran.tests].find((s) => s !== null && s.status !== 0)
   const record = {
     command: cmds.build === null ? cmds.suite : `${cmds.build} && ${cmds.suite}`,

@@ -1,0 +1,138 @@
+// The update of one round: every loop entry of the plan in one batch, then the build and the
+// whole suite. A failing batch is restored and bisected, so the tree ends with exactly the good
+// entries applied (Ruling 7).
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { commitPaths } from '../commit.mjs'
+import { CHANGES_DIR } from '../layout.mjs'
+import { depsOf, readSettings } from '../settings.mjs'
+import { Refusal } from './baseline.mjs'
+import { depsSdd, readRecord, step, writeRecord } from './exec.mjs'
+import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD } from './manager.mjs'
+
+// Halves the list: a passing half stays applied and is good, a failing single entry is bad.
+// `tryBatch(list)` applies the list on top of what is good, runs it and restores on a failure.
+export function bisect(entries, tryBatch) {
+  const good = []
+  const bad = []
+  const walk = (list) => {
+    if (list.length === 0) return
+    if (tryBatch(list)) {
+      good.push(...list)
+      return
+    }
+    if (list.length === 1) {
+      bad.push(list[0])
+      return
+    }
+    const mid = Math.ceil(list.length / 2)
+    walk(list.slice(0, mid))
+    walk(list.slice(mid))
+  }
+  walk(entries)
+  return { good, bad }
+}
+
+const readText = (path) => readFileSync(path, 'utf8')
+
+function setOverride(pkg, path, name, target) {
+  let node = pkg
+  for (const part of path.slice(0, -1)) {
+    if (node[part] === null || typeof node[part] !== 'object') node[part] = {}
+    node = node[part]
+  }
+  const last = path.at(-1)
+  node[last] = { ...(node[last] ?? {}), [name]: target }
+}
+
+export function applyBatch(root, change, round, entries, { runner } = {}) {
+  const settings = readSettings(root)
+  const chosen = chooseManager(root, depsOf(settings).packageManager)
+  if (!chosen.manager) throw new Refusal(chosen.refusal ?? chosen.ask.question)
+  const manager = chosen.manager
+  const commands = COMMANDS[manager]
+  const suite = settings.wholeSuiteCommand
+  if (!suite) throw new Refusal('wholeSuiteCommand is not set: run deps.mjs check, then set it')
+  const build = depsOf(settings).buildCommand ?? null
+  const pkgFile = join(root, 'package.json')
+  const lockFile = join(root, LOCKFILES[manager])
+  const steps = []
+  const run = (name, command) => {
+    const record = step(root, change, name, command, { runner })
+    steps.push(record)
+    return record
+  }
+
+  // One try: update, build and suite on top of the tree as it is. A failure restores the files
+  // as they were before THIS try and reinstalls with the lock file. Returns the failed step or null.
+  const attempt = (label, list) => {
+    const before = { pkg: readText(pkgFile), lock: readText(lockFile) }
+    let failed = null
+    const check = (record) => {
+      if (record.status !== 0) failed = record
+      return failed === null
+    }
+    let overrides = false
+    for (const [i, entry] of list.entries()) {
+      if (entry.kind === 'override') {
+        const pkg = JSON.parse(readText(pkgFile))
+        setOverride(pkg, OVERRIDE_FIELD[manager], entry.package, entry.target)
+        writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
+        overrides = true
+      } else {
+        const command = entry.kind === 'refresh' ? commands.refresh(entry.package) : commands.set(entry.package, entry.target)
+        if (!check(run(`${label}-update-${i + 1}`, command))) break
+      }
+    }
+    if (failed === null && overrides) check(run(`${label}-install`, commands.install))
+    if (failed === null && build !== null) check(run(`${label}-build`, build))
+    if (failed === null) check(run(`${label}-tests`, suite))
+    if (failed === null) return null
+    writeFileSync(pkgFile, before.pkg)
+    writeFileSync(lockFile, before.lock)
+    const restored = run(`${label}-restore`, commands.ci)
+    if (restored.status !== 0) throw new Refusal(`the clean install after a failed update failed: exit ${restored.status}, log ${restored.log}`)
+    return failed
+  }
+
+  const first = attempt(`r${round}`, entries)
+  if (first === null) return { ok: true, steps, good: entries.map((e) => e.key), bad: [] }
+  const logs = new Map()
+  if (entries.length === 1) logs.set(entries[0].key, first.log)
+  let tries = 0
+  const tryBatch = (list) => {
+    if (list === entries) return false
+    tries += 1
+    const failed = attempt(`r${round}-bisect-${tries}`, list)
+    if (failed !== null && list.length === 1) logs.set(list[0].key, failed.log)
+    return failed === null
+  }
+  const result = bisect(entries, tryBatch)
+  return { ok: result.bad.length === 0, steps, good: result.good.map((e) => e.key), bad: result.bad.map((e) => ({ key: e.key, log: logs.get(e.key) })) }
+}
+
+const MAX_IDS = 5
+
+export function commitMessage(good, ids) {
+  const shown = ids.slice(0, MAX_IDS).join(', ')
+  const more = ids.length > MAX_IDS ? ` and ${ids.length - MAX_IDS} more` : ''
+  return `fix(deps): update ${good.length} packages for ${shown}${more}`
+}
+
+export function apply(root, change, round, { runner } = {}) {
+  if (!existsSync(join(depsSdd(root, change), 'isolated.json'))) throw new Refusal('the worktree is not isolated: run deps.mjs isolate first')
+  const plan = readRecord(root, change, `plan-r${round}.json`)
+  if (plan === null) throw new Refusal(`no plan record plan-r${round}.json: run deps.mjs plan --round ${round} first`)
+  const manager = chooseManager(root, depsOf(readSettings(root)).packageManager).manager
+  const batch = plan.loop.length === 0 ? { steps: [], good: [], bad: [] } : applyBatch(root, change, round, plan.loop, { runner })
+  const record = { round, steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
+  writeRecord(root, change, `apply-r${round}.json`, record)
+  if (batch.good.length === 0) return { ok: true, ...record }
+  const covered = new Set(plan.loop.filter((e) => batch.good.includes(e.key)).flatMap((e) => e.keys))
+  const scan = readRecord(root, change, `scan-r${round}.json`)
+  const ids = [...new Set((scan?.findings ?? []).filter((f) => covered.has(f.key)).flatMap((f) => f.ids))].sort()
+  const message = commitMessage(batch.good, ids)
+  const only = ['package.json', LOCKFILES[manager], join(CHANGES_DIR, change, 'deps', `apply-r${round}.json`)]
+  const made = commitPaths(root, { only, message })
+  return { ok: true, ...record, commit: made.commit }
+}

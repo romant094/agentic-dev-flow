@@ -60,6 +60,19 @@ describe('deps.mjs isolate', () => {
   })
 })
 
+describe('deps.mjs isolate, a re-run', () => {
+  it('a failed re-isolate leaves no stale isolated.json', async () => {
+    const { change } = setup()
+    commitIn(change, 'package.json', PKG, 'pkg')
+    commitIn(change, 'package-lock.json', '{}\n', 'lock')
+    const record = join(change, '.superpowers/sdd/add-x/deps/isolated.json')
+    write(record, '{}')
+    const out = await run(['isolate', '--change', 'add-x', '--root', change], { runner: stub({ 'npm ci': 1 }).runner })
+    assert.equal(out.ok, false)
+    assert.equal(existsSync(record), false)
+  })
+})
+
 describe('deps.mjs baseline and tests', () => {
   function isolated(settings = {}) {
     const h = setup()
@@ -75,7 +88,7 @@ describe('deps.mjs baseline and tests', () => {
     const { calls, runner } = stub({ 'npm run build': 1 })
     const out = await run(['baseline', '--change', 'add-x', '--root', change], { runner })
     assert.equal(out.ok, false)
-    assert.match(out.report, /^the project fails before any update: build exit 1, log adf\/changes\/add-x\/deps\/logs\/build\.log; fix the project first$/)
+    assert.match(out.report, /^the project fails before any update: build exit 1, log adf\/changes\/add-x\/deps\/logs\/baseline-build\.log; fix the project first$/)
     assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/scan-r1.json')), false)
     assert.equal(calls.some((c) => c.command === 'npm test'), false)
   })
@@ -88,6 +101,8 @@ describe('deps.mjs baseline and tests', () => {
     const record = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/baseline.json'), 'utf8'))
     assert.match(record.commit, /^[0-9a-f]{40}$/)
     assert.equal(record.build.status, 0)
+    assert.equal(record.build.log, 'adf/changes/add-x/deps/logs/baseline-build.log')
+    assert.equal(record.tests.log, 'adf/changes/add-x/deps/logs/baseline-tests.log')
     assert.equal(record.tests.command, 'npm test')
   })
 

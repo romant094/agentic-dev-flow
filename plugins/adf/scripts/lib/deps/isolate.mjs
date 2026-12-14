@@ -41,6 +41,8 @@ const present = (path) => {
 export function isolate(root, change, { runner } = {}) {
   const chosen = chooseManager(root, depsOf(readSettings(root)).packageManager)
   if (!chosen.manager) return { ok: false, removed: [], report: chosen.refusal ?? chosen.ask.question }
+  // A stale record must not outlive a failed re-isolate.
+  rmSync(join(depsSdd(root, change), 'isolated.json'), { force: true })
   const removed = []
   for (const dir of [root, ...workspaceDirs(root)]) {
     const path = join(dir, 'node_modules')
