@@ -26,6 +26,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 - `/adf:deps-audit`: the Summary of `deps.md` names every update that broke the build or the tests, gate or not, with its target, what broke, its log, and whether the site is still open.
 - The format command of the settings no longer runs on lock files or on Yarn Plug'n'Play files (`.pnp.cjs`, `.pnp.loader.mjs`, `.yarn/`). A commit still holds them.
 - `/adf:deps-audit`: the plan reads a version of a pnpm lock file v5 with its `_<peer>` suffix cut, as it does the `(<peer>)` suffix of v6 and later.
+- `/adf:deps-audit`: the check for the main checkout works with git before 2.31, and a git that fails now refuses the command instead of letting it run.
 
 ## [0.23.0] — 2026-12-08
 

@@ -2,7 +2,7 @@
 // never writes through a link into the main checkout.
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { depsOf, readSettings } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
 import { depsSdd, step } from './exec.mjs'
@@ -41,13 +41,16 @@ const present = (path) => {
 }
 
 // Refuses the main checkout: a command that installs or updates runs only in a change worktree,
-// whose git directory is not the common one.
+// whose git directory is not the common one. The paths are resolved against the root here, as git
+// before 2.31 has no `--path-format=absolute`. A git that fails is a refusal: the check never passes
+// for want of an answer.
 export function refuseMain(root) {
-  const read = (flag) => spawnSync('git', ['rev-parse', '--path-format=absolute', flag], { cwd: root, encoding: 'utf8' })
-  const dir = read('--git-dir')
-  const common = read('--git-common-dir')
-  if (dir.status !== 0 || common.status !== 0) return
-  if (realpathSync(dir.stdout.trim()) === realpathSync(common.stdout.trim())) throw new Refusal(`${root} is the main checkout; deps.mjs installs and updates only in the change's worktree, so pass that worktree as --root`)
+  const read = (flag) => {
+    const out = spawnSync('git', ['rev-parse', flag], { cwd: root, encoding: 'utf8' })
+    if (out.status !== 0 || out.stdout.trim() === '') throw new Refusal(`git could not tell whether ${root} is the main checkout (git rev-parse ${flag}: ${out.error?.message ?? (out.stderr.trim() || `exit ${out.status}`)}); pass the change's worktree as --root`)
+    return realpathSync(resolve(root, out.stdout.trim()))
+  }
+  if (read('--git-dir') === read('--git-common-dir')) throw new Refusal(`${root} is the main checkout; deps.mjs installs and updates only in the change's worktree, so pass that worktree as --root`)
 }
 
 export function isolate(root, change, { runner } = {}) {

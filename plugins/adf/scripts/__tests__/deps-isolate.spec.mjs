@@ -1,6 +1,8 @@
 // Covers isolate.mjs and baseline.mjs through the deps.mjs commands.
 import assert from 'node:assert/strict'
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
@@ -72,6 +74,52 @@ describe('deps.mjs in the main checkout', () => {
     }
     assert.deepEqual(calls, [])
     assert.equal(readFileSync(join(root, 'node_modules/pkg-a/index.js'), 'utf8'), 'a1')
+  })
+})
+
+// A `git` that fails on `--path-format`, as git before 2.31 does, and is the real git otherwise.
+function oldGit() {
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const dir = mkdtempSync(join(tmpdir(), 'adf-oldgit-'))
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\nfor a in "$@"; do case "$a" in --path-format*) echo "error: unknown option" >&2; exit 129;; esac; done\nexec '${real}' "$@"\n`)
+  chmodSync(join(dir, 'git'), 0o755)
+  return dir
+}
+
+async function withPath(dir, fn) {
+  const before = process.env.PATH
+  process.env.PATH = `${dir}:${before}`
+  try {
+    return await fn()
+  } finally {
+    process.env.PATH = before
+  }
+}
+
+describe('deps.mjs in the main checkout, with git before 2.31 or no git', () => {
+  it('the main checkout is refused with a git that has no --path-format, and a worktree is not', async () => {
+    const { root, change } = setup()
+    commitIn(change, 'package.json', PKG, 'pkg')
+    commitIn(change, 'package-lock.json', '{}\n', 'lock')
+    const { calls, runner } = stub()
+    await withPath(oldGit(), async () => {
+      const main = await run(['isolate', '--change', 'add-x', '--root', root], { runner })
+      assert.equal(main.ok, false)
+      assert.match(main.refusal, /main checkout/)
+      assert.deepEqual(calls, [])
+      assert.equal((await run(['isolate', '--change', 'add-x', '--root', change], { runner })).ok, true)
+    })
+  })
+
+  it('a root that git cannot read is refused, not passed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adf-nogit-'))
+    writeFileSync(join(root, 'package.json'), PKG)
+    writeFileSync(join(root, 'package-lock.json'), '{}\n')
+    const { calls, runner } = stub()
+    const out = await run(['isolate', '--change', 'add-x', '--root', root], { runner })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /git could not tell whether .* is the main checkout/)
+    assert.deepEqual(calls, [])
   })
 })
 
