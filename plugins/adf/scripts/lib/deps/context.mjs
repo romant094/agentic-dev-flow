@@ -217,11 +217,18 @@ function commitOf(root, change, file) {
   return out?.split('\n').find(Boolean) ?? null
 }
 
-// The last build and suite steps of an update record that passed: the state the update left, since
-// a failed try is restored (N4). Their log names.
-function passedLogs(record) {
+// What passed after an update, from the last passing build and suite steps of its record: the
+// state the update left, since a failed try is restored (N4). It names only the steps that ran:
+// with no build command, no build (wave 3b).
+function passedText(record) {
   const last = (pattern) => (record.steps ?? []).filter((st) => st.status === 0 && pattern.test(st.name ?? '')).at(-1)
-  return [last(/-build$/), last(/-tests$/)].filter(Boolean).map((st) => basename(st.log ?? `${st.name}.log`))
+  const log = (st) => basename(st.log ?? `${st.name}.log`)
+  const build = last(/-build$/)
+  const tests = last(/-tests$/)
+  if (build && tests) return `The build and the whole suite passed after it: ${log(build)}, ${log(tests)}.`
+  if (tests) return `The whole suite passed after it: ${log(tests)}.`
+  if (build) return `The build passed after it: ${log(build)}; no passing suite is recorded for it.`
+  return 'No passing build or suite is recorded for it.'
 }
 
 export function reviewContext(root, change) {
@@ -255,8 +262,7 @@ export function reviewContext(root, change) {
     const own = new Set(fixes.filter((f) => keys.includes(f.key)).flatMap((f) => updatedPackages(view, f).map((p) => p.name)))
     const names = [...new Set(keys.map((k) => k.slice(0, k.lastIndexOf('@'))))]
     const parts = [`- ${label} (${file}, commit ${sha === null ? 'none' : sha.slice(0, 7)}): ${names.map(quote).join(', ')}.`]
-    const logs = passedLogs(record)
-    parts.push(logs.length > 0 ? `The build and the whole suite passed after it: ${logs.join(', ')}.` : 'No passing build or suite is recorded for it.')
+    parts.push(passedText(record))
     if (sha !== null) {
       const beforeText = safeGit(root, 'show', `${sha}^:${lock}`)
       const afterText = safeGit(root, 'show', `${sha}:${lock}`)
@@ -290,7 +296,7 @@ export function reviewContext(root, change) {
     '## What to check',
     '',
     `- The lock file \`${lock}\` is part of this change, though the review filter leaves it out of the diff: the lists above are its changes. A finding about it names the lock file.`,
-    '- A dependency update whose build and whole suite passed after it (the Updates list says so) needs no new test unless the change edited code: the existing suite is its test. Report a missing test only for a code edit, or for a behaviour change that the changelog names and no test covers.',
+    '- A dependency update whose whole suite (and build, when the project has one) passed after it (the Updates list says so) needs no new test unless the change edited code: the existing suite is its test. Report a missing test only for a code edit, or for a behaviour change that the changelog names and no test covers.',
     '- A behaviour change with no test: an updated package whose changelog or API changed and that no test covers.',
     '- An incomplete edit of a major update: a call site, a config or a type that still uses the old API.',
     '- An unplanned change: a package in the Not planned list, which no update of the audit made.',

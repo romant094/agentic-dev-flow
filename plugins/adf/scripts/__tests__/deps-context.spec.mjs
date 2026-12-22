@@ -146,5 +146,23 @@ test('each lock change is tied to the update that made it, and each update state
   assert.match(updates, new RegExp(`- Rulings run 1 \\(apply-rulings-1\\.json, commit ${sha}\\): \`jsonwebtoken\`\\. The build and the whole suite passed after it: rulings-apply-bisect-1-build\\.log, rulings-apply-bisect-1-tests\\.log\\. Its other lock changes: lodash\\.includes: 4\\.3\\.0 -> none; semver: 5\\.7\\.2 -> 7\\.6\\.3\\.`))
   assert.match(text, /## Not planned\n\n- other: 1\.0\.0 -> 1\.1\.0\n\n/)
   const check = text.slice(text.indexOf('## What to check')).replace(/\s+/g, ' ')
-  assert.match(check, /A dependency update whose build and whole suite passed after it \(the Updates list says so\) needs no new test unless the change edited code/)
+  assert.match(check, /A dependency update whose whole suite \(and build, when the project has one\) passed after it \(the Updates list says so\) needs no new test unless the change edited code/)
+})
+
+// Wave 3b: the Updates line names only the steps that ran: with no build command, no build.
+test('an update with no build step says only that the whole suite passed (wave 3b)', async () => {
+  const { root, change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n' })
+  commitIn(root, 'package-lock.json', lockText('npm', { qs: '1.0.0' }))
+  git(change, 'merge', '-q', 'develop')
+  const deps = join(change, 'adf', 'changes', 'add-x', 'deps')
+  records(change, {
+    'plan-r1.json': { entries: [{ key: 'qs@1.0.0', package: 'qs', version: '1.0.0', target: '1.0.4', kind: 'bump' }] },
+    'apply-r1.json': { good: ['qs@1.0.0'], bad: [], steps: [{ name: 'r1-update-1', command: 'npm install qs@1.0.4', status: 0, log: 'adf/changes/add-x/deps/logs/r1-update-1.log', tail: [] }, { name: 'r1-tests', command: 'npm test', status: 0, log: 'adf/changes/add-x/deps/logs/r1-tests.log', tail: [] }] }
+  })
+  writeFileSync(join(change, 'package-lock.json'), lockText('npm', { qs: '1.0.4' }))
+  git(change, 'add', 'package-lock.json', join(deps, 'apply-r1.json'))
+  git(change, 'commit', '-qm', 'fix(deps): update 1 package')
+  const text = reviewContext(change, 'add-x').replace(/\s+/g, ' ')
+  assert.match(text, /- Round 1 \(apply-r1\.json, commit [0-9a-f]{7}\): `qs`\. The whole suite passed after it: r1-tests\.log\./)
+  assert.doesNotMatch(text, /The build and the whole suite passed after it/)
 })
