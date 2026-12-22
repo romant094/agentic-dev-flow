@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "adf/deps-residual.schema.json",
   "title": "ADF dependency residual reply",
-  "description": "The judgement of each finding the update loop could not close: whether the vulnerable code is reachable, what a major update breaks, the options and one recommendation. deps.mjs residual-check also refuses what the schema cannot see: a key that is no item or an item left out, a recommendation that is no option, a large major update as the recommendation, and a not_affected option with no justification.",
+  "description": "The judgement of each finding the update loop could not close: whether the vulnerable code is reachable, what a major update breaks, the options and one recommendation. deps.mjs residual-check also refuses what the schema cannot see: a key that is no item or an item left out, a recommendation that is no option, and a large major update as the recommendation. A not_affected recommendation needs a justification; a not_affected option that is not recommended needs none.",
   "type": "object",
   "additionalProperties": false,
   "required": ["items"],

@@ -61,11 +61,16 @@ describe('deps.mjs residual-input', () => {
     assert.equal(items[0].advisory, 'Prototype pollution\n\nDetails.')
     assert.equal(items[1].advisory, null)
     assert.match(text, /## Reply schema/)
+    // P17: the reply file is the one file the agent writes, and it gets no dispatch rule.
+    assert.match(text.replace(/\s+/g, ' '), /Edit no file of the project, commit nothing, and dispatch no agent\. The one file you write is the reply file/)
+    assert.doesNotMatch(text, /This dispatch is read-only/)
+    assert.doesNotMatch(text, /Dispatch every agent in the foreground/)
+    assert.match(text, /## Tools/)
   })
 
   it('no residual answers empty and names the next step', async () => {
     const { change } = setup({ residual: [] })
-    assert.deepEqual(await go(change, 'residual-input'), { ok: true, empty: true, items: 0, next: 'review-context' })
+    assert.deepEqual(await go(change, 'residual-input'), { ok: true, empty: true, items: 0, next: 'nothing to judge: run deps.mjs status --change add-x and resume at its step' })
   })
 })
 

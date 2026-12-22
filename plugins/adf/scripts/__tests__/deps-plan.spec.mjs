@@ -383,6 +383,43 @@ describe('deps.mjs plan', () => {
     assert.deepEqual(out.loop.map((x) => [x.key, x.kind]), [['ms@1.0.0', 'override']])
   })
 
+  // Ru13 (R3): only the root manifest makes a dependency direct. A dependency that only a
+  // workspace member declares is transitive: refresh, then parent, then override; never a bump or
+  // a major. The lock is the one npm 10.9.8 wrote for such a workspace.
+  it('a dependency that only a workspace member declares is planned as transitive', async () => {
+    const root = setup()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', private: true, workspaces: ['packages/a'] }))
+    mkdirSync(join(root, 'packages', 'a'), { recursive: true })
+    writeFileSync(join(root, 'packages', 'a', 'package.json'), JSON.stringify({ name: 'a', version: '1.0.0', dependencies: { 'kind-of': '6.0.0' } }))
+    writeFileSync(join(root, 'package-lock.json'), JSON.stringify({
+      name: 'root',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', workspaces: ['packages/a'] },
+        'node_modules/a': { resolved: 'packages/a', link: true },
+        'node_modules/kind-of': { version: '6.0.0' },
+        'packages/a': { version: '1.0.0', dependencies: { 'kind-of': '6.0.0' } }
+      }
+    }))
+    const dir = join(root, 'adf', 'changes', 'c', 'deps')
+    mkdirSync(dir, { recursive: true })
+    const site = finding({ package: 'kind-of', key: 'kind-of@6.0.0#G', version: '6.0.0', affected: fixedIn('6.0.3') })
+    for (const round of [1, 2]) writeFileSync(join(dir, `scan-r${round}.json`), JSON.stringify({ round, manager: 'npm', findings: [site] }))
+    const calls = []
+    const runner = (command) => {
+      calls.push(command)
+      return { status: 0, stdout: '[]', stderr: '' }
+    }
+    const r1 = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner })
+    assert.deepEqual(r1.entries.map((e) => [e.key, e.kind, e.direct]), [['kind-of@6.0.0', 'refresh', false]])
+    writeFileSync(join(dir, 'apply-r1.json'), JSON.stringify({ round: 1, steps: [], good: [], bad: [{ key: 'kind-of@6.0.0', why: 'lock unchanged' }], commit: null }))
+    const r2 = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner })
+    assert.deepEqual(r2.entries.map((e) => [e.key, e.kind, e.direct]), [['kind-of@6.0.0', 'override', false]])
+    // The workspace member is no package of the registry: no parent bump asks for it.
+    assert.deepEqual(calls.filter((c) => /npm view a /.test(c)), [])
+  })
+
   it('the plan schema needs a non-empty parents list for kind parent (finding 5)', () => {
     const schema = readSchema(join(import.meta.dirname, '..', '..', 'schema', 'deps', 'plan.schema.json'))
     const e = { key: 'm@1.0.0', keys: ['m@1.0.0'], package: 'm', version: '1.0.0', target: '2.0.0', kind: 'parent', direct: false, class: 'runtime-high', gate: true }

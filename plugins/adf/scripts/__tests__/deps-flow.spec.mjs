@@ -6,7 +6,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { run as archive } from '../archive.mjs'
 import { main, run } from '../deps.mjs'
+import { run as review } from '../review.mjs'
 import { brief } from '../lib/deps/brief.mjs'
 import { EPSS_URL, KEV_URL } from '../lib/deps/enrich.mjs'
 import { commitIn, git, host } from './git-host.mjs'
@@ -73,8 +75,8 @@ const osvOf = (...found) =>
   })
 
 // A host project whose lock file installs `top` at the top level.
-function project({ dependencies = {}, top = {}, deps = {} } = {}) {
-  const { change } = host()
+function project({ dependencies = {}, top = {}, deps = {}, files = {} } = {}) {
+  const { change } = host(files)
   commitIn(change, 'package.json', `${JSON.stringify({ name: 'h', dependencies }, null, 2)}\n`, 'pkg')
   const packages = { '': { name: 'h', dependencies }, ...Object.fromEntries(Object.entries(top).map(([n, v]) => [`node_modules/${n}`, { version: v }])) }
   commitIn(change, 'package-lock.json', `${JSON.stringify({ lockfileVersion: 3, packages, log: [] }, null, 2)}\n`, 'lock')
@@ -213,6 +215,66 @@ describe('the dependency audit loop', () => {
     const items = JSON.parse(/## Items\n\n```json\n([\s\S]*?)\n```/.exec(readFileSync(input.file, 'utf8'))[1])
     assert.deepEqual(items.map((i) => [i.key, i.why, i.kind, i.target, i.direct]), [['pkg-n@1.0.0', 'introduced', 'major', '2.0.0', false]])
     assert.equal((await d('decide', '--file', rulingsFile([{ key: 'pkg-n@1.0.0', kind: 'debt', note: 'later' }]))).ok, true)
+  })
+
+  // Ru8 (P7, P15): the skill's step order from check to the archive check. The report and the
+  // records are committed before the review, so after the reviewed commit only review.md is
+  // committed, and archive check passes.
+  it('the step order of the skill ends in an archive check that passes', async () => {
+    const change = project({
+      dependencies: { 'pkg-a': '1.0.0', 'pkg-m': '1.0.0' },
+      top: { 'pkg-a': '1.0.0', 'pkg-m': '1.0.0' },
+      files: { '.adf.json': '{"base":"develop","schema":"deps"}\n', 'deps.md': '# deps\n\n## Goal\n\nClose the known vulnerabilities of the dependencies.\n' }
+    })
+    const { runner } = stub([osvOf(['pkg-a', '1.0.0', '1.0.5'], ['pkg-m', '1.0.0', '2.0.0']), osvOf(['pkg-m', '1.0.0', '2.0.0']), osvOf()])
+    const d = cli(change, runner)
+    const R = (...args) => review([...args, '--change', CHANGE, '--root', change], { cwd: change })
+
+    // Steps 1 to 6: check, isolate, baseline and the loop.
+    assert.equal((await d('check')).ok, true)
+    await d('isolate')
+    assert.equal((await d('baseline')).ok, true)
+    await d('scan', '--round', '1')
+    assert.deepEqual((await d('plan', '--round', '1')).residual.map((e) => [e.key, e.kind]), [['pkg-m@1.0.0', 'major']])
+    assert.deepEqual((await d('apply', '--round', '1')).good, ['pkg-a@1.0.0'])
+    await d('scan', '--round', '2')
+    assert.equal((await d('converge', '--round', '1')).next, 'residual')
+
+    // Steps 7 to 9: the residual, the ruling and its run.
+    const input = await d('residual-input')
+    const reply = { items: [{ key: 'pkg-m@1.0.0', reachable: 'yes', reachableWhy: 'imported', breaking: [], options: [{ kind: 'major', what: 'update to 2.0.0', effort: 'small' }, { kind: 'debt', what: 'record it', effort: 'small' }], recommend: 'major' }] }
+    writeFileSync(input.replyFile, JSON.stringify(reply))
+    assert.equal((await d('residual-check', '--file', input.replyFile)).ok, true)
+    const decided = await d('decide', '--file', rulingsFile([{ key: 'pkg-m@1.0.0', kind: 'major', note: 'no code edit' }]))
+    assert.match(decided.next, /apply --rulings/)
+    const ruled = await d('apply', '--rulings')
+    assert.deepEqual([ruled.ok, ruled.good], [true, ['pkg-m@1.0.0']], ruled.refusal)
+    await d('scan', '--round', String(ruled.rescanRound))
+    assert.equal((await d('status')).step, 'review')
+
+    // Step 10: the report and the records first, then the tests, the context and the review.
+    assert.equal((await d('report')).gate, 'Gate: clean')
+    assert.notEqual((await d('commit')).commit, null)
+    assert.equal((await d('tests')).ok, true)
+    assert.equal((await d('review-context')).ok, true)
+    assert.equal(git(change, 'status', '--porcelain'), '')
+    const prompt = join(mkdtempSync(join(tmpdir(), 'adf-review-prompt-')), 'prompt.md')
+    writeFileSync(prompt, 'Look for bugs.\n')
+    assert.equal(R('start').ok, true)
+    assert.equal(R('round').round, 1)
+    assert.equal(R('input', '--round', '1', '--prompt', prompt).ok, true)
+    const replyFile = join(change, '.superpowers', 'sdd', CHANGE, 'replies', 'ai-review-r1.json')
+    mkdirSync(join(replyFile, '..'), { recursive: true })
+    writeFileSync(replyFile, JSON.stringify({ summary: 'Reviewed.', findings: [] }))
+    assert.equal(R('response', '--round', '1', '--file', replyFile).complete, true)
+    const assembled = R('assemble', '--commit')
+    assert.deepEqual([assembled.ok, assembled.verdict], [true, 'PASS'], assembled.error)
+
+    // Step 11: only the archive; nothing but review.md after the reviewed commit.
+    const reviewed = /\*\*Reviewed commit\*\*: `([0-9a-f]+)`/.exec(readFileSync(join(change, 'adf', 'changes', CHANGE, 'review.md'), 'utf8'))[1]
+    assert.equal(git(change, 'diff', '--name-only', `${reviewed}..HEAD`), `adf/changes/${CHANGE}/review.md`)
+    const checked = archive(['check', '--change', CHANGE, '--root', change], { deps: { now: () => new Date('2026-12-14T10:00:00Z'), knowledge: () => ({ state: 'none', point: 'knowledge' }), forge: () => ({ state: 'none', point: 'forge' }) } })
+    assert.equal(checked.state, 'done', checked.refusal)
   })
 
   it('every command prints a short object with its report and the record path, never the record (Ru11)', async () => {

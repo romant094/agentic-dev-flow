@@ -107,18 +107,29 @@ Every step writes a JSON record under `adf/changes/<name>/deps/`. Each record ha
 `deps.md` is the change's one artifact: goal, scope and, at the end, the summary that
 `deps.mjs report` renders from the records.
 
+A `deps.mjs` command prints a short object, `{ ok, report, ...small fields, file }`
+(`lib/deps/brief.mjs`): `report` is a few lines the session shows as they are, and `file` is the
+record it wrote, relative to the root. The record stays on disk and is never printed: the pilot's
+first scan printed about 20 KB.
+
 ### D4. The cycle
 
 ```text
 check ─▶ branch, worktree, isolated install ─▶ baseline
   ─▶ [ scan ─▶ plan ─▶ apply ─▶ converge ]  repeat, scripts only
   ─▶ residual (one agent) ─▶ rulings (developer) ─▶ execute rulings
-  ─▶ verify (one agent) ─▶ report, debt, archive
+  ─▶ report, debt, commit ─▶ verify (one agent) ─▶ archive
 ```
 
-1. **`check`.** `osv-scanner` on the PATH, one package manager, `wholeSuiteCommand` and
-   `deps.buildCommand` set. A missing command is proposed from `package.json` and recorded by
-   `settings.mjs set` on the developer's yes. A missing tool gives its install command. Nothing
+1. **`check`.** `osv-scanner` on the PATH, one package manager, `wholeSuiteCommand`,
+   `deps.buildCommand` and the registry's `debt.root` set. A missing command is proposed from
+   `package.json`, and `debt.root` as `docs/tech-debt`. A commit refuses the main checkout, so
+   the session asks for a missing value after `propose.mjs create`, and records it in the
+   change's worktree with `settings.mjs set --commit` or `deps.mjs settings --commit`
+   (`--debt-root` for the debt root); the commit goes to the change's branch. Either call
+   refuses before it writes when the root is the main checkout. `check` reports `unpushed: true`
+   when the integration branch holds commits that `origin/<integration>` does not, and the
+   session asks the developer to push before the change forks from the remote. A missing tool gives its install command. Nothing
    is created before `check` passes. The package manager comes, in this order:
    1. from `deps.packageManager` in the settings;
    2. from the `packageManager` field of the root `package.json` (corepack);
@@ -143,6 +154,11 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    vulnerable copy only: the bare name with one installed version (npm ignores `name@version`
    over an existing lock), `name@version` for pnpm, the parent key for npm and the lock
    descriptor for yarn with more versions; with no such key the site is `override-ambiguous`.
+   Only the root `package.json` makes a dependency direct. A dependency that only a workspace
+   member declares is transitive, and the audit edits no member manifest: an in-range fix comes
+   through `refresh`, and npm 10.9.8 keeps a member's exact pin under an override, so a fix
+   outside the member's range ends in the residual as `lock-unchanged` (a known limit, pinned by
+   a test in `deps-plan.spec.mjs`).
    The `hold` and `exclude` rules apply here. A major update and a finding with no fix go to the
    residual after their `parent` round; they are never applied in the loop.
 7. **`apply`.** All patch and minor updates of the round in one batch, through the project's
@@ -181,12 +197,19 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
     them with `commit.mjs`. `deps.mjs apply --rulings` makes the update, the install, the build
     and the suite; a new `scan` proves each finding closed. Each run carries out only the fix
     rulings that the open state calls pending, records the kind it carried out per key, and writes its own `apply-rulings-<N>.json` (`decide` refuses while an update is staged); no record is
-    deleted, and `report` reads every run.
-12. **Verify.** See D7.
-13. **End.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
+    deleted, and `report` reads every run. After each run, a new scan comes first, then
+    `status` names the next step: a fix that ran and left its finding open goes back to the
+    rulings on that scan. The session stages a `major` or `override` update when the residual
+    reply lists project files under its breaking changes.
+12. **Report.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
     one debt entry per site, for a `debt` ruling or an open Medium or Low finding, at the worst
     class of the site's findings, with its due date; an entry due earlier supersedes the site's open one, and a `not_affected` site gets none.
-    Then the archive steps of the quick path.
+    `deps.mjs commit` then commits `deps.md` and the records, before the review, so the review
+    sees them.
+13. **Verify.** See D7.
+14. **End.** The archive steps of the quick path. After the reviewed commit, only `review.md`
+    is committed, so the archive's check passes; a flow test drives the whole order through
+    that check. An archive refusal stops the session: it is not a resume point.
 
 ### D5. The install in a worktree
 
@@ -220,9 +243,13 @@ bump), the changelog range of each updated package (from, to, and the repository
 installed `package.json` when there is one; nothing is fetched), the lock-file changes that no plan
 entry names (npm, pnpm and yarn locks), and what to check: behaviour that
 changed with no test that covers it (such as a new default), code edits of a major update that
-look incomplete, and unplanned dependency changes. The findings use the existing review schema; a
+look incomplete, and unplanned dependency changes. It also states that the lock file is in the
+review's scope, though the review filter leaves it out of the diff, and that a version update
+whose build and suite pass needs no new test. The findings use the existing review schema; a
 blocking finding goes back to the session to fix, then `deps.mjs tests` runs the build and the
-suite again. This round always runs.
+suite again. A finding whose fix changes a version or an override goes back to the rulings and
+`apply --rulings`, because only `deps.mjs` installs; `report` and `commit` then run again before
+the record is assembled. This round always runs.
 
 ### D8. Settings
 

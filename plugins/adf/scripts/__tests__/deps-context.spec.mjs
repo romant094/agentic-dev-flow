@@ -89,6 +89,11 @@ test('a lock change that no plan names is listed as not planned', async () => {
   assert.match(text, /## Dependency changes\n\n- `lodash` 4\.17\.20 → 4\.17\.21 \(bump\)\n- `minimist` 1\.2\.0 → 1\.2\.8 \(major\)/)
   assert.match(text, /## Not planned\n\n- other: 1\.0\.0 -> 1\.1\.0\n\n## What to check/)
   assert.doesNotMatch(text, /Not planned[\s\S]*lodash: /)
+  // P23: the lock file is in scope though the diff leaves it out, and a passing suite is the test
+  // of a plain version update.
+  const check = text.slice(text.indexOf('## What to check')).replace(/\s+/g, ' ')
+  assert.match(check, /The lock file `package-lock\.json` is part of this change, though the review filter leaves it out of the diff: the lists above are its changes\. A finding about it names the lock file\./)
+  assert.match(check, /A version update whose build and whole suite pass needs no new test: report a missing test only for a behaviour change that the changelog names and no test covers\./)
   const out = await run(['review-context', '--change', 'add-x', '--root', change], { cwd: change })
   assert.equal(out.ok, true)
   assert.equal(readFileSync(out.file, 'utf8'), text)

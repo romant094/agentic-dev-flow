@@ -1,4 +1,4 @@
-<!-- The dependency audit's residual: one dispatch for every finding the update loop left open, named `deps-residual`. scripts/deps.mjs residual-input fills each {{field}}, drops these comment lines, appends the frame's `## Tools` section and writes the prompt beside the input file. -->
+<!-- The dependency audit's residual: one dispatch for every finding the update loop left open, named `deps-residual`. scripts/deps.mjs residual-input fills each {{field}}, drops these comment lines, appends the frame's `## Tools` section without its dispatch rule (this agent dispatches none) and writes the prompt beside the input file. -->
 You are dispatched as `{{name}}`, at the {{level}} capability level, to judge the open
 dependency findings of the change `{{change}}`.
 
@@ -34,6 +34,6 @@ For each item, in this order:
 
 Answer for every item once, and for no other key.
 
-This dispatch is read-only: edit no file, commit nothing, and dispatch no agent. Write one JSON
-object to `{{replyFile}}`, and return that path instead of a prose report. Read the reply's
-shape from its JSON Schema, `{{schema}}`.
+Edit no file of the project, commit nothing, and dispatch no agent. The one file you write is
+the reply file `{{replyFile}}`: one JSON object, whose shape is its JSON Schema, `{{schema}}`.
+Return that path instead of a prose report.

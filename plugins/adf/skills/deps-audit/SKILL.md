@@ -35,26 +35,11 @@ provision` no more for the change.
    ```
 
    - `refusal`: show it, and stop.
-   - `ask`: ask its `question` with its `options`. Record the answer, then run `check` again:
-
-     ```bash
-     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --set '{"packageManager":"<manager>"}' --commit
-     ```
-
-   - `missing`: each item holds a `key` and a `proposal`. Ask for each one; with a `proposal` of
-     `null`, ask the developer for the command. On an answer, record it with a script. For `wholeSuiteCommand`:
-
-     ```bash
-     node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key wholeSuiteCommand --value '"<command>"' --commit
-     ```
-
-     For `deps.buildCommand`:
-
-     ```bash
-     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --set '{"buildCommand":"<command>"}' --commit
-     ```
-
-     Then run `check` again. With no command, stop.
+   - `unpushed: true`: the integration branch holds commits that its remote does not, and a new
+     change forks from the remote. Show the `report`, ask the developer to push the branch, and
+     run `check` again.
+   - `ask` and `missing`: a commit refuses the main checkout, so step 3 asks for them and records
+     the answers in the change's worktree.
    - `expired`: show each entry. Its finding is back in the gate.
 
 2. **Resume or name.** Run:
@@ -69,7 +54,9 @@ provision` no more for the change.
 
    Otherwise, a name that `find` lists is a change in flight; `<root>` is its root. Run
    `changes.mjs status --change <name> --root <root>`. A `schemaName` other than `deps` is
-   another cycle: say so, name its next command, and stop. For a `deps` change, run:
+   another cycle: say so, name its next command, and stop. For a `deps` change, run `deps.mjs
+   check --root <root>`, and record what it lists under `ask` and `missing` as step 3 states.
+   Then run:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" status --change <name> --root <root>
@@ -115,11 +102,38 @@ provision` no more for the change.
 
    If it refuses, show `refusal` or `error` and stop. `root` is the worktree. Every later step
    passes `--change <name> --root <root>`, and runs git with `git -C <root>`. Say: "Working on
-   `<branch>` in `<root>`, base `<base>`." Then provision the worktree and isolate it. Run the provision only here, as the pair with
-   `isolate`: step 3 is the only place that runs it. Show its `report`, and record the phase:
+   `<branch>` in `<root>`, base `<base>`." Then provision the worktree. Run the provision only here, as the pair with
+   `isolate`: step 3 is the only place that runs it. Show its `report`:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/workspace.mjs" provision --change <name> --root <root>
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" check --root <root>
+   ```
+
+   Record the settings in the worktree, where each commit goes to the change's branch:
+   - `ask`: ask its `question` with its `options`, and record the answer:
+
+     ```bash
+     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --set '{"packageManager":"<manager>"}' --commit --root <root>
+     ```
+
+   - `missing`: each item holds a `key` and a `proposal`. Ask for each one, with the `proposal`
+     as the default; with a `proposal` of `null`, ask the developer for the value. Record each
+     answer with its call:
+
+     ```bash
+     node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key wholeSuiteCommand --value '"<command>"' --commit --root <root>
+     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --set '{"buildCommand":"<command>"}' --commit --root <root>
+     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" settings --debt-root <path> --commit --root <root>
+     ```
+
+     The first call is for `wholeSuiteCommand`, the second for `deps.buildCommand` and the last
+     for `debt.root`, the directory of the debt store. With no answer for a command, stop.
+
+   Run `check --root <root>` again until it lists nothing under `ask` and `missing`. Then isolate
+   the worktree, and record the phase:
+
+   ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" isolate --change <name> --root <root>
    node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase deps-scan --root <root>
    ```
@@ -177,9 +191,9 @@ provision` no more for the change.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" residual-input --change <name> --root <root>
    ```
 
-   With `empty: true`, nothing is left: go to step 10. Otherwise dispatch one read-only agent
-   named `deps-residual` at `agent`, with the text of `file` as its prompt. Check its reply, which
-   the agent writes to `replyFile`:
+   With `empty: true`, nothing is left: go to step 10. Otherwise dispatch one agent named
+   `deps-residual` at `agent`, with the text of `file` as its prompt. It edits no project file:
+   the one file it writes is its reply, at `replyFile`. Check the reply:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" residual-check --change <name> --file <replyFile> --root <root>
@@ -188,11 +202,12 @@ provision` no more for the change.
    On `ok: false`, send `errors` to the same agent once. After a second refusal, go to step 8
    with the items of `file` from the input and no recommendation.
 
-8. **Rule on each item.** Record the phase `deps-decide`. For each item of `items`, ask the
-   developer one question: show the `reachable` and `reachableWhy`, the `breaking` changes and
-   their `files`. Offer the `options`, with `recommend` first and marked. An item's `key` is its
-   site key `<package>@<version>`. A `not_affected` ruling carries the `justification` or a note.
-   Write the rulings file with Write, then record it:
+8. **Rule on each item.** Record the phase `deps-decide`. The `report` of `residual-check`
+   holds each item: its key, `reachable` and why, the `breaking` changes with their files, and the
+   options, the recommended one first and marked `*`. Ask the developer one question for each
+   item, with that text and those options. An item's key is its site key `<package>@<version>`.
+   A `not_affected` ruling carries the `justification` or a note. Write the rulings file with
+   Write at `<root>/.adf/deps-rulings.json`, then record it:
 
    ```json
    { "rulings": [{ "key": "<package>@<version>", "kind": "<option kind>", "note": "<text>" }] }
@@ -200,16 +215,20 @@ provision` no more for the change.
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase deps-decide --root <root>
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" decide --change <name> --file <rulings json> --root <root>
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" decide --change <name> --file <root>/.adf/deps-rulings.json --root <root>
    ```
 
-   On `ok: false`, correct the file from `errors`, and run `decide` again.
+   On `ok: false`, correct the file from `errors`, and run `decide` again. While an update is
+   staged, `decide` refuses: finish step 9 for it, or unstage it, first. Its `next` names the
+   step after it: `apply --rulings` (step 9), or `deps.mjs status` when no ruling needs an
+   update.
 
 9. **Carry out the rulings.** For a `patch`, `fork` or `replace` ruling, write its code and
-   commit it with `commit.mjs`: `apply --rulings` builds and tests HEAD first. For a `major` or
-   `override` ruling whose update needs code edits, run `stage` first: it makes the update and
-   runs no build. Then edit the code, commit nothing, and run `apply --rulings`: it builds and
-   tests the working tree and commits the update with the edits.
+   commit it with `commit.mjs`: `apply --rulings` builds and tests HEAD first. A `major` or
+   `override` ruling whose item lists files under `breaking` needs code edits: run `stage`
+   first. It makes the update and runs no build. Then edit those files, commit nothing, and run
+   `apply --rulings`: it builds and tests the working tree and commits the update with the
+   edits. With no such files, run `apply --rulings` alone.
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/commit.mjs" --root <root> --only <path> [--only <path> ...] --message "<type>(<scope>): <what and why>"
@@ -219,45 +238,56 @@ provision` no more for the change.
    ```
 
    Here `<m>` is the `rescanRound` of the `apply --rulings` result, or `scanRound` of `deps.mjs
-   status`. On `ok: false`, show `refusal`:
-   - after a `stage`: fix the code from the failed log, and run `apply --rulings` again. To drop
-     the staged update, run `deps.mjs unstage --change <name> --root <root>`.
-   - a refusal that names the rulings that failed: the other rulings are carried out, so scan
-     for `rescanRound`, then run `deps.mjs status`. It names step 8 for those keys, on the new scan.
-   - else: fix the code from the failed log, commit, and run `apply --rulings` again.
+   status`. After the scan, run `deps.mjs status` and resume at the step it names. `decide`
+   names step 8 for a finding that the update did not close, though `apply --rulings` was ok.
 
-10. **Review.** Record the phase `deps-verify`, and commit the records: the review refuses a
-    dirty tree. Run the whole suite and the build, then write the dependency context of the
-    reviewer. Run `review-context` right before `review.mjs input`:
+   On `ok: false`, show `report`:
+   - after a `stage`: nothing is committed, and the tree stays as it is. Fix the code from the
+     failed log, and run `apply --rulings` again. To drop the staged update, run `deps.mjs
+     unstage --change <name> --root <root>`.
+   - a build or a suite that failed at HEAD before any update: fix the committed code from the
+     log, commit, and run `apply --rulings` again.
+   - else the run wrote its record: run the scan for `rescanRound` when the result has one, then
+     `deps.mjs status`, and resume at the step it names. A second `apply --rulings` carries
+     nothing out for the rulings of that run; `decide` takes a new ruling for every open item.
+
+10. **Report and review.** Record the phase `deps-verify`. Write the summary and the debt
+    first, and commit `deps.md` and the records, so the review sees them and nothing but the
+    review record follows the reviewed commit:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase deps-verify --root <root>
+    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" report --change <name> --root <root>
     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" commit --change <name> --root <root>
+    ```
+
+    On a `report` refusal that names a gate finding with no ruling, or a fix that did not close
+    one, go back to step 8 once for it. After that, the developer rules `debt`. Show the
+    `report`. Then run the whole suite and the build, and write the dependency context of the
+    reviewer. Run `review-context` right before `review.mjs input`:
+
+    ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" tests --change <name> --root <root>
     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" review-context --change <name> --root <root>
     ```
 
     On a failure of `tests`, fix the code, commit the fix, and run it again. Then run the review
     as quick step 8 states it, with one round. A fix that follows the review runs `deps.mjs
-    tests` in place of `quick.mjs tests`, and `review-context` again before a fresh run.
+    tests` in place of `quick.mjs tests`, and `review-context` again before a fresh run. A
+    blocking finding whose fix changes a version or an override needs the lock file, and only
+    `deps.mjs` installs: rule on its site in step 8, carry the ruling out in step 9, and run
+    `report` and `commit` above again. Record the commit of `apply --rulings` as the fix. When
+    `decide` refuses the key, put the finding to the developer as quick step 8 states it.
 
-11. **End the change.** Record the phase `end`, then write the summary and the debt:
+11. **End the change.** Record the phase `end`:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase end --root <root>
-    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" report --change <name> --root <root>
     ```
 
-    On a refusal that names a gate finding with no ruling, or a fix that did not close one, go
-    back to step 8 once for it. After that, the developer rules `debt`. Show the `report`. Commit
-    `deps.md` and the records:
-
-    ```bash
-    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" commit --change <name> --root <root>
-    ```
-
-    Then run the archive's steps as quick step 9 states them, from `archive.mjs next`. The
-    `merge` step is skipped, as for a quick change. An archive refusal names `/adf:deps-audit
-    <name>`: run this command again with the name. At the end, run `archive.mjs report --change
-    <name> --root <main>`, show its `report`, and tell the developer: after the merge request is
-    merged, run `/adf:land <name>`.
+    `deps.md` holds its summary from step 10: write no other. Run the archive's steps as quick
+    step 9 states them, from `archive.mjs next`. The `merge` step is skipped, as for a quick
+    change. An archive refusal that names `/adf:deps-audit <name>` is not a resume point here:
+    show it, and stop. At the end, run `archive.mjs report --change <name> --root <main>`, show
+    its `report`, and tell the developer: after the merge request is merged, run `/adf:land
+    <name>`.

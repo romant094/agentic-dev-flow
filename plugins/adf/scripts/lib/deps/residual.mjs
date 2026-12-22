@@ -67,7 +67,7 @@ const needChange = (root, change) => {
 export function residualInput(root, change, { runtime = 'claude-code' } = {}) {
   needChange(root, change)
   const items = openItems(root, change)
-  if (items.length === 0) return { ok: true, empty: true, items: 0, next: 'review-context' }
+  if (items.length === 0) return { ok: true, empty: true, items: 0, next: `nothing to judge: run deps.mjs status --change ${change} and resume at its step` }
   const levelModels = getSetting(root, 'levelModels')
   const dir = depsSdd(root, change)
   mkdirSync(join(dir, 'replies'), { recursive: true })
@@ -75,7 +75,8 @@ export function residualInput(root, change, { runtime = 'claude-code' } = {}) {
   const replyFile = join(dir, 'replies', 'residual.json')
   const level = DEPS_ROLES[RESIDUAL_NAME].level
   const agent = dispatchFields(level, runtime, levelModels)
-  const prompt = renderSkeleton(PROMPT, { name: RESIDUAL_NAME, level, change, inputFile: file, replyFile, schema: RESIDUAL_SCHEMA })
+  // The agent dispatches none, so its Tools section carries no dispatch rule (P17).
+  const prompt = renderSkeleton(PROMPT, { name: RESIDUAL_NAME, level, change, inputFile: file, replyFile, schema: RESIDUAL_SCHEMA }, { dispatch: false })
   const text = `${prompt.trimEnd()}\n\n## Items\n\n\`\`\`json\n${JSON.stringify(items, null, 2)}\n\`\`\`\n\n## Reply schema\n\n\`\`\`json\n${readFileSync(RESIDUAL_SCHEMA, 'utf8').trimEnd()}\n\`\`\`\n`
   writeFileSync(file, withPreamble(text, agent.preamble))
   return { ok: true, file, name: RESIDUAL_NAME, ...agent.fields, worktree: root, replyFile, items: items.length, next: `dispatch ${RESIDUAL_NAME} read-only with ${file}; then deps.mjs residual-check --change ${change} --file ${replyFile}` }

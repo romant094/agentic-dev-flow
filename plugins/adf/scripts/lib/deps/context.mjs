@@ -230,6 +230,8 @@ export function reviewContext(root, change) {
     '',
     '## What to check',
     '',
+    `- The lock file \`${lock}\` is part of this change, though the review filter leaves it out of the diff: the lists above are its changes. A finding about it names the lock file.`,
+    '- A version update whose build and whole suite pass needs no new test: report a missing test only for a behaviour change that the changelog names and no test covers.',
     '- A behaviour change with no test: an updated package whose changelog or API changed and that no test covers.',
     '- An incomplete edit of a major update: a call site, a config or a type that still uses the old API.',
     '- An unplanned change: a package in the Not planned list that no finding needed.',

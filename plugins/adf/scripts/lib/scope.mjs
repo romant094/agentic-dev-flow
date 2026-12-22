@@ -548,18 +548,25 @@ const dropComments = (text) =>
 
 // The frame's `## Tools` section, from its heading to the next: the one statement of the tool
 // rules, which a prompt not wrapped in the frame carries too.
-export function frameTools() {
+// With `dispatch: false`, the bullet of the dispatch rule is left out: it is for an agent that
+// dispatches, and one that may dispatch none cannot use it.
+export function frameTools({ dispatch = true } = {}) {
   const frame = dropComments(readFileSync(FRAME, 'utf8'))
   const start = frame.indexOf('## Tools')
   const end = frame.indexOf('\n## ', start)
-  return frame.slice(start, end === -1 ? undefined : end).trim()
+  const tools = frame.slice(start, end === -1 ? undefined : end).trim()
+  if (dispatch) return tools
+  return tools
+    .split(/\n(?=- )/)
+    .filter((part) => !/^- Dispatch\b/.test(part))
+    .join('\n')
 }
 
 // A prompt skeleton under schema/prompts/ filled: its comment lines dropped, each {{field}}
 // replaced (an unknown field by nothing), and the frame's Tools section appended.
-export function renderSkeleton(file, fields) {
+export function renderSkeleton(file, fields, { dispatch = true } = {}) {
   const body = dropComments(readFileSync(file, 'utf8')).replace(/\{\{(\w+)\}\}/g, (_, k) => fields[k] ?? '')
-  return `${body.trimEnd()}\n\n${frameTools()}\n`
+  return `${body.trimEnd()}\n\n${frameTools({ dispatch })}\n`
 }
 
 // The precedents of an item: the resolved debt its Precedent cell names, that held its key or its
