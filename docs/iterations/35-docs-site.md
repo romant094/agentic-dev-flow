@@ -119,12 +119,16 @@ with Opus-MT, about 110 MB per language pair) and a cloud API behind a proxy wer
   hidden unless `'Translator' in self`.
 - Languages: English (original), ru, es, de, fr, pt, it, zh, ja, ko. A language whose
   `availability()` is `unavailable` shows a message and goes back to English.
-- What is translated: the page title, the page content and the table of contents. Code (`pre`,
-  `code`, `kbd`) and the sidebar are not.
-- The unit of translation is a block (`p`, `li`, `h1`–`h6`, `td`, `th`, `dt`, `dd`, a TOC link).
-  A block is written as text with markers: `⟦n⟧` for a code element, `⟦n⟧…⟦/n⟧` around another
-  inline element, so links and emphasis survive. A script checks that the reply holds every marker
-  once and properly nested; otherwise the block is translated one text node at a time.
+- What is translated: the page title, the page content, the table of contents, the sidebar and
+  the footer labels. Code (`pre`, `code`, `kbd`) and the search are not.
+- The unit of translation is a block (`p`, `li`, `h1`–`h6`, `td`, `th`, `dt`, `dd`, a TOC link, a
+  sidebar label, the footer labels). Every child element of a block is one marker `⟦n⟧` in the
+  block's text; a link or emphasis is then translated as a block of its own. Paired markers
+  around a link's words were dropped: the model changed the words inside them (a first check in
+  Chrome turned "Claude Code" into "code"). A script checks that the reply holds every marker once;
+  otherwise the block is translated one text node at a time.
+- A reply equal to its input is asked once more, then sentence by sentence, and is never cached.
+- A command or plugin name (`/adf:apply`, `adf-jira`) in the sidebar is not translated.
 - The language is stored as `adf-lang`; each translated block is cached in `localStorage` under the
   language and a hash of the block's text. English reloads the page.
 - When the model needs a download and the page has no user activation, the widget shows a button;

@@ -2,6 +2,8 @@
 
 A spec-driven change workflow for coding agents in Claude Code and Codex.
 
+**Documentation:** <https://romant094.github.io/agentic-dev-flow/> (the source is in [`docs/guide/`](docs/guide/README.md)).
+
 ADF (agentic dev flow) runs each change through one cycle of commands. Each command leaves a record in the project, so the next command and the next developer can read it.
 
 ```text
@@ -14,8 +16,6 @@ ADF (agentic dev flow) runs each change through one cycle of commands. Each comm
 ```
 
 To install ADF in Claude Code or in Codex, see [Quick start](#quick-start).
-
-Read the user guide on the site: <https://romant094.github.io/agentic-dev-flow/>. Its source is in [`docs/guide/`](docs/guide/README.md).
 
 ## Commands
 
