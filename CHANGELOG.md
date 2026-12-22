@@ -10,7 +10,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Added
 
-- `/adf:deps-audit`: finds the known vulnerabilities in the dependencies of a web project, fixes what scripts can fix, and asks the developer about the rest. A change of the new schema `deps`. Every gate finding that the last scan holds needs a ruling. A ruled major or override update that needs code edits is staged, edited and then built and tested as one commit. The commands that install or update refuse the main checkout. Yarn classic (v1) is not supported.
+- `/adf:deps-audit`: finds the known vulnerabilities in the dependencies of a web project, fixes what scripts can fix, and asks the developer about the rest. A change of the new schema `deps`. Every gate finding that the last scan holds needs a ruling. A ruled major or override update that needs code edits is staged, edited and then built and tested as one commit. The commands that install or update refuse the main checkout. An update is good only when the lock file shows it: the vulnerable version is gone and the new one is the target or newer. A transitive finding tries a bump of its root dependency within its major before an override, and an override pins the vulnerable copy only, by the key that moves the lock of each package manager. A bump keeps the declared range style and installs the planned target. Yarn classic (v1) is not supported.
 - The settings key `deps`, which `/adf:init` asks for: the package manager, the build command, the runtime scope, the round limit, and the packages and advisories the audit leaves alone, each with an end date.
 
 ### Changed
@@ -21,7 +21,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 ### Fixed
 
 - `/adf:deps-audit`: a direct update at the root of a pnpm workspace runs `pnpm add -w`, which pnpm needs there.
-- `/adf:deps-audit`: a yarn resolution that would also move a copy that is not vulnerable is parked as ambiguous. The plan reads every installed version from `yarn.lock`, and a ruling or a stage that writes such a resolution is refused.
+- `/adf:deps-audit`: a yarn resolution no longer moves a copy that is not vulnerable. With two installed versions it is keyed on the lock descriptor of the vulnerable copy.
 - `/adf:deps-audit`: after an `apply --rulings` that failed in part, `deps.mjs status` names the rescan first, and then a new ruling for the keys that failed. The skill follows it, so no decision uses the scan from before the update.
 - `/adf:deps-audit`: the Summary of `deps.md` names every update that broke the build or the tests, gate or not, with its target, what broke, its log, and whether the site is still open.
 - The format command of the settings no longer runs on lock files or on Yarn Plug'n'Play files (`.pnp.cjs`, `.pnp.loader.mjs`, `.yarn/`). A commit still holds them.

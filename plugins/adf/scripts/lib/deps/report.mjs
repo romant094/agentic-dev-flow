@@ -86,7 +86,8 @@ function brokenOf(root, change, last) {
     for (const b of readRecord(root, change, f)?.bad ?? []) {
       if (broken.has(b.key)) continue
       const what = BROKE.find(([pattern]) => pattern.test(b.log ?? ''))?.[1] ?? 'a step'
-      broken.set(b.key, `- ${b.key}${targets.get(b.key) ? ` (update to ${targets.get(b.key)})` : ''}: ${what} broke, log ${b.log ?? 'none'}; ${open.has(b.key) ? 'still open' : 'closed by a later step'}`)
+      const why = b.why ?? `${what} broke, log ${b.log ?? 'none'}`
+      broken.set(b.key, `- ${b.key}${targets.get(b.key) ? ` (update to ${targets.get(b.key)})` : ''}: ${why}; ${open.has(b.key) ? 'still open' : 'closed by a later step'}`)
     }
   }
   return [...broken.values()]

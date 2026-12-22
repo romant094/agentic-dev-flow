@@ -7,8 +7,9 @@ version that has a known vulnerability and that the update loop could not fix. `
 reason: `major` (the fix is in a higher major version), `none` (no fixed version exists),
 `broke-tests` (the update failed the build or the suite; `log` is its log), `loop-exhausted`
 (the update loop ended with the finding still open), `introduced` (an update brought the
-finding in after the last plan) or `override-ambiguous` (yarn holds two versions of the
-package, and its resolutions would pin both). `imports` lists
+finding in after the last plan), `override-ambiguous` (no override key can pin this copy
+alone, for example a workspace member depends on it) or `lock-unchanged` (the update ran, but
+the lock file still holds the vulnerable version). `imports` lists
 where the project loads the package. `advisory` holds the advisory text, or `null`.
 
 For each item, in this order:

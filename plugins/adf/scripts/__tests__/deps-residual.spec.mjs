@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
 import { rulingSites } from '../lib/deps/sites.mjs'
+import { lockText, managerStub } from './deps-locks.mjs'
 import { BERRY_LOCK, commitIn, git, host } from './git-host.mjs'
 
 const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, text))
@@ -18,7 +19,7 @@ const finding = (name) => ({ key: `${name}@1.0.0#GHSA-${name}`, package: name, v
 function setup({ residual = [entry('minimist'), entry('lodash', { kind: 'none', target: null }), entry('pkg-c', { kind: 'bump', target: '1.0.1', broke: 'adf/changes/add-x/deps/logs/r1-bisect-1-tests.log' })] } = {}) {
   const h = host()
   commitIn(h.change, 'package.json', JSON.stringify({ name: 'h', dependencies: { minimist: '^1.0.0', lodash: '^1.0.0', 'pkg-c': '^1.0.0' } }, null, 2) + '\n', 'pkg')
-  commitIn(h.change, 'package-lock.json', 'lock0\n', 'lock')
+  commitIn(h.change, 'package-lock.json', lockText('npm', { minimist: '1.0.0', lodash: '1.0.0', 'pkg-c': '1.0.0', qs: '1.0.0' }), 'lock')
   commitIn(h.change, 'src/a.js', "import m from 'minimist'\nconst l = require('lodash/fp')\n", 'src')
   commitIn(h.change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: 'npm' } }), 'settings')
   write(join(h.change, '.superpowers/sdd/add-x/deps/isolated.json'), '{}')
@@ -38,6 +39,7 @@ const reply = (root, items) => {
   return file
 }
 const KEYS = ['minimist@1.0.0', 'lodash@1.0.0', 'pkg-c@1.0.0']
+const NAMES = ['minimist', 'lodash', 'pkg-c', 'qs']
 const allJudged = (over = {}) => KEYS.map((k) => judged(k, over[k] ?? {}))
 const go = (change, ...args) => run([...args, '--change', 'add-x', '--root', change], { runtime: 'claude-code' })
 
@@ -139,25 +141,14 @@ describe('deps.mjs decide', () => {
 describe('deps.mjs apply --rulings', () => {
   it('updates a major ruling and commits', async () => {
     const { change } = setup()
-    const calls = []
-    const runner = (command, { cwd }) => {
-      calls.push(command)
-      const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
-      if (set) {
-        const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
-        pkg.dependencies[set[1]] = `^${set[2]}`
-        writeFileSync(join(cwd, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
-        writeFileSync(join(cwd, 'package-lock.json'), 'lock1\n')
-      }
-      return { status: 0, stdout: '', stderr: '' }
-    }
+    const { calls, runner } = managerStub({ names: NAMES })
     const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
     writeFileSync(file, JSON.stringify({ rulings: [{ key: 'minimist@1.0.0', kind: 'major', note: 'go' }, { key: 'lodash@1.0.0', kind: 'debt', note: 'later' }, { key: 'pkg-c@1.0.0', kind: 'not_affected', note: 'n' }] }))
     assert.equal((await run(['decide', '--change', 'add-x', '--file', file, '--root', change])).ok, true)
     const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner })
     assert.equal(out.ok, true)
     assert.deepEqual(out.good, ['minimist@1.0.0'])
-    assert.ok(calls.includes('npm install minimist@^2.0.0'))
+    assert.ok(calls.includes('npm install minimist@2.0.0'))
     assert.ok(calls.includes('npm test'))
     assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
     assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
@@ -170,17 +161,7 @@ describe('deps.mjs apply --rulings', () => {
 
   it('commits what passes and records what fails', async () => {
     const { change } = setup()
-    const runner = (command, { cwd }) => {
-      const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
-      if (set) {
-        const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
-        pkg.dependencies[set[1]] = `^${set[2]}`
-        writeFileSync(join(cwd, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
-        writeFileSync(join(cwd, 'package-lock.json'), `lock-${set[1]}\n`)
-      }
-      const broken = command === 'npm test' && JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).dependencies['pkg-c'] === '^1.0.1'
-      return { status: broken ? 1 : 0, stdout: '', stderr: '' }
-    }
+    const { runner } = managerStub({ names: NAMES, fails: (command, pkg) => command === 'npm test' && pkg.dependencies['pkg-c'] === '^1.0.1' })
     const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
     writeFileSync(file, JSON.stringify({ rulings: [{ key: 'minimist@1.0.0', kind: 'major', note: 'go' }, { key: 'lodash@1.0.0', kind: 'debt', note: 'later' }, { key: 'pkg-c@1.0.0', kind: 'major', note: 'try' }] }))
     await run(['decide', '--change', 'add-x', '--file', file, '--root', change])
@@ -225,18 +206,10 @@ const rulingsOf = (rulings) => {
 }
 const decideIn = (change, rulings) => run(['decide', '--change', 'add-x', '--file', rulingsOf(rulings), '--root', change])
 const MAJOR = [{ key: 'minimist@1.0.0', kind: 'major', note: 'go' }, { key: 'lodash@1.0.0', kind: 'debt', note: 'later' }, { key: 'pkg-c@1.0.0', kind: 'not_affected', note: 'n' }]
-// A manager stub: a set command edits package.json and the lock file; `fails` names the commands
-// that exit 1.
-const manager = (calls, fails = []) => (command, { cwd }) => {
-  calls.push(command)
-  const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
-  if (set) {
-    const pkg = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
-    pkg.dependencies[set[1]] = `^${set[2]}`
-    writeFileSync(join(cwd, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
-    writeFileSync(join(cwd, 'package-lock.json'), 'lock1\n')
-  }
-  return { status: fails.includes(command) ? 1 : 0, stdout: '', stderr: '' }
+// A manager stub over the lock file (deps-locks.mjs); `fails` names the commands that exit 1.
+const manager = (calls, fails = []) => {
+  const stub = managerStub({ names: NAMES, fails: (command) => fails.includes(command) })
+  return (command, opts) => (calls.push(command), stub.runner(command, opts))
 }
 
 describe('a transitive item and a direct item', () => {
@@ -273,7 +246,7 @@ describe('deps.mjs stage, apply --rulings and unstage', () => {
     const staged = await run(['stage', '--change', 'add-x', '--root', change], { runner: manager(calls) })
     assert.equal(staged.ok, true, staged.refusal)
     assert.deepEqual(staged.keys, ['minimist@1.0.0'])
-    assert.deepEqual(calls, ['npm install minimist@^2.0.0'])
+    assert.deepEqual(calls, ['npm install minimist@2.0.0'])
     assert.equal(git(change, 'rev-parse', 'HEAD'), head)
     assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), true)
     assert.equal((await run(['status', '--change', 'add-x', '--root', change])).step, 'staged')
@@ -340,15 +313,71 @@ describe('deps.mjs apply --rulings, the failures', () => {
   })
 })
 
-describe('rulingSites, a yarn resolution and a copy that is not vulnerable', () => {
-  it('an override site of a package with a second installed copy is override-ambiguous, introduced or not', () => {
+describe('rulingSites, an override that no key scopes to one copy', () => {
+  const qs = { key: 'qs@6.0.0#GHSA-q', package: 'qs', version: '6.0.0', ids: ['GHSA-q'], class: 'runtime-high', gate: true, affected: [{ id: 'GHSA-q', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '6.0.4' }] }] }] }
+
+  it('an npm workspace member that depends on the copy makes it override-ambiguous, introduced or not', () => {
+    const { change } = host()
+    commitIn(change, 'package.json', JSON.stringify({ name: 'h', dependencies: { other: '^1.0.0' } }), 'pkg')
+    const lock = { lockfileVersion: 3, packages: {
+      '': { dependencies: { other: '^1.0.0' } },
+      'packages/w': { name: 'w', version: '1.0.0', dependencies: { qs: '6.0.0' } },
+      'node_modules/w': { resolved: 'packages/w', link: true },
+      'node_modules/qs': { version: '6.0.0' },
+      'node_modules/other': { version: '1.0.0', dependencies: { qs: '^5.0.0' } },
+      'node_modules/other/node_modules/qs': { version: '5.2.0' }
+    } }
+    commitIn(change, 'package-lock.json', JSON.stringify(lock), 'lock')
+    write(join(change, 'adf/changes/add-x/deps/scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [qs] }))
+    assert.deepEqual(rulingSites(change, 'add-x').map((i) => [i.key, i.kind, i.why]), [['qs@6.0.0', 'override', 'override-ambiguous']])
+  })
+
+  it('a yarn lock with a second copy takes the descriptor of the site, so the override is not ambiguous (Ru1)', () => {
     const { change } = host()
     commitIn(change, 'package.json', JSON.stringify({ name: 'h', dependencies: { other: '^1.0.0' } }), 'pkg')
     commitIn(change, 'yarn.lock', BERRY_LOCK, 'lock')
-    const qs = { key: 'qs@6.0.0#GHSA-q', package: 'qs', version: '6.0.0', ids: ['GHSA-q'], class: 'runtime-high', gate: true, affected: [{ id: 'GHSA-q', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '6.0.4' }] }] }] }
     write(join(change, 'adf/changes/add-x/deps/scan-r1.json'), JSON.stringify({ round: 1, manager: 'yarn', findings: [qs] }))
-    assert.deepEqual(rulingSites(change, 'add-x').map((i) => [i.key, i.kind, i.why]), [['qs@6.0.0', 'override', 'override-ambiguous']])
-    write(join(change, 'adf/changes/add-x/deps/scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [qs] }))
-    assert.deepEqual(rulingSites(change, 'add-x').map((i) => i.why), ['introduced'])
+    assert.deepEqual(rulingSites(change, 'add-x').map((i) => [i.key, i.kind, i.why]), [['qs@6.0.0', 'override', 'introduced']])
+  })
+})
+
+describe('deps.mjs apply --rulings, proof of closure (Ru2)', () => {
+  const overrideQs = () => {
+    const { change } = setup({ residual: [entry('qs', { kind: 'major', target: '2.0.0', direct: false })] })
+    return change
+  }
+
+  it('an override ruling that leaves the lock as it was is bad, lock unchanged, and nothing is committed', async () => {
+    const change = overrideQs()
+    assert.equal((await decideIn(change, [{ key: 'qs@1.0.0', kind: 'override', note: 'go' }])).ok, true)
+    const head = git(change, 'rev-parse', 'HEAD')
+    const { runner } = managerStub({ names: NAMES, stays: ['qs'] })
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.deepEqual(out.good, [])
+    assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
+    assert.match(out.refusal, /the rulings failed: qs@1\.0\.0 \(lock unchanged\)/)
+    assert.equal(git(change, 'rev-parse', 'HEAD'), head)
+    assert.equal(git(change, 'status', '--porcelain', '--', 'package.json', 'package-lock.json'), '')
+  })
+
+  it('an override ruling that moves the lock is good, with the bare name for one copy (Ru1)', async () => {
+    const change = overrideQs()
+    await decideIn(change, [{ key: 'qs@1.0.0', kind: 'override', note: 'go' }])
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: managerStub({ names: NAMES }).runner })
+    assert.equal(out.ok, true, out.refusal)
+    assert.deepEqual(out.good, ['qs@1.0.0'])
+    assert.deepEqual(JSON.parse(git(change, 'show', 'HEAD:package.json')).overrides, { qs: '2.0.0' })
+  })
+
+  it('a staged update that left the lock as it was is bad at apply --rulings', async () => {
+    const change = overrideQs()
+    await decideIn(change, [{ key: 'qs@1.0.0', kind: 'override', note: 'go' }])
+    const stub = managerStub({ names: NAMES, stays: ['qs'] })
+    assert.equal((await run(['stage', '--change', 'add-x', '--root', change], { runner: stub.runner })).ok, true)
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: stub.runner })
+    assert.equal(out.ok, false)
+    assert.deepEqual(out.good, [])
+    assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
   })
 })

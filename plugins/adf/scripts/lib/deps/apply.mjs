@@ -1,16 +1,16 @@
 // The update of one round: every loop entry of the plan in one batch, then the build and the
 // whole suite. A failing batch is restored and bisected, so the tree ends with exactly the good
-// entries applied (Ruling 7).
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+// entries applied (Ruling 7). An entry is good only when the lock file proves its update (Ru2).
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { commitPaths } from '../commit.mjs'
 import { CHANGES_DIR } from '../layout.mjs'
 import { depsOf, readSettings } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
-import { changedPaths, depsSdd, PNP_FILES, readRecord, step, writeRecord } from './exec.mjs'
+import { changedPaths, depsSdd, logsDir, PNP_FILES, readRecord, step, writeRecord } from './exec.mjs'
 import { refuseMain } from './isolate.mjs'
-import { ambiguousOverride, installedVersions } from './plan.mjs'
-import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD } from './manager.mjs'
+import { closedIn, overrideKeys, readLock } from './lock.mjs'
+import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD, rangeStyle } from './manager.mjs'
 
 // Halves the list: a passing half stays applied and is good, a failing single entry is bad.
 // `tryBatch(list)` applies the list on top of what is good, runs it and restores on a failure.
@@ -37,42 +37,60 @@ export function bisect(entries, tryBatch) {
 
 const readText = (path) => readFileSync(path, 'utf8')
 
-function setOverride(pkg, path, name, target) {
+// Sets one override key: `keys` is the path inside the override field, such as ['qs'] or npm's
+// ['parent@1.0.0', 'qs']. An npm parent key that already overrides the parent itself keeps that
+// value under ".".
+function setOverride(pkg, field, keys, target) {
   let node = pkg
-  for (const part of path.slice(0, -1)) {
-    if (node[part] === null || typeof node[part] !== 'object') node[part] = {}
+  for (const part of [...field, ...keys.slice(0, -1)]) {
+    if (typeof node[part] === 'string') node[part] = { '.': node[part] }
+    else if (node[part] === null || typeof node[part] !== 'object') node[part] = {}
     node = node[part]
   }
-  const last = path.at(-1)
-  node[last] = { ...(node[last] ?? {}), [name]: target }
+  node[keys.at(-1)] = target
+}
+
+// A failed check that is not a command: its reason goes to a log like a step's output.
+function guardStep(root, change, name, reason) {
+  const file = join(logsDir(root, change), `${name}.log`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${reason}\n`)
+  return { name, command: null, status: 1, log: relative(root, file), tail: [reason] }
 }
 
 // Makes the updates of the list on top of the tree: the manager's command for each entry, the
 // override fields, and one install after the overrides. A set runs only for a direct entry
-// (I4). Returns the failed step or null.
-export function updateEntries(root, manager, label, list, run) {
+// (I4), or for the root ancestors of a parent entry, each in its declared range style (Ru4).
+// Returns the failed step or null.
+export function updateEntries(root, change, manager, label, list, run) {
   const pkgFile = join(root, 'package.json')
   const commands = COMMANDS[manager]
-  // The last guard of every path that writes a resolution: no step starts with a bad one.
-  const installed = installedVersions(root, manager)
-  for (const entry of list) {
-    if (entry.kind === 'override' && ambiguousOverride(entry.package, { manager, findings: [], installed })) throw new Refusal(`${entry.key}: yarn.lock holds ${installed.get(entry.package).size} versions of ${entry.package}, and a resolution moves every copy; rule replace, fork, patch or debt`)
-  }
   const workspaceRoot = existsSync(join(root, 'pnpm-workspace.yaml'))
+  const set = (name, target) => commands.set(name, target, { workspaceRoot, style: rangeStyle(JSON.parse(readText(pkgFile)), name) })
   let overrides = false
+  let n = 0
   for (const [i, entry] of list.entries()) {
     if (entry.kind === 'override') {
+      // The last guard of every path that writes an override, on the lock as it is now: an
+      // earlier entry of this list may have moved the site or added a second copy (Ru14).
+      const lock = readLock(root, manager)
+      const copies = lock.versions(entry.package)
+      if (copies.size > 0 && !copies.has(entry.version)) continue
+      const keys = overrideKeys(manager, lock, entry.package, entry.version)
+      if (keys === null) return guardStep(root, change, `${label}-guard-${i + 1}`, `${entry.key}: no override key moves ${entry.package} ${entry.version} alone; the lock file holds ${[...copies].sort().join(', ')}; rule replace, fork, patch or debt`)
       const pkg = JSON.parse(readText(pkgFile))
-      // npm and pnpm scope the override to the installed version, so two sites of one package
-      // keep their own keys; yarn resolutions take the name (plan parks an ambiguous one).
-      setOverride(pkg, OVERRIDE_FIELD[manager], manager === 'yarn' ? entry.package : `${entry.package}@${entry.version}`, entry.target)
+      for (const k of keys) setOverride(pkg, OVERRIDE_FIELD[manager], k, entry.target)
       writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
       overrides = true
       continue
     }
-    if (entry.kind !== 'refresh' && entry.direct === false) throw new Refusal(`${entry.key} is transitive: a ${entry.kind} would add it as a direct dependency; rule override, replace or fork`)
-    const ran = run(`${label}-update-${i + 1}`, entry.kind === 'refresh' ? commands.refresh(entry.package) : commands.set(entry.package, entry.target, { workspaceRoot }))
-    if (ran.status !== 0) return ran
+    if (entry.kind !== 'refresh' && entry.kind !== 'parent' && entry.direct === false) throw new Refusal(`${entry.key} is transitive: a ${entry.kind} would add it as a direct dependency; rule override, replace or fork`)
+    const commandsOf = entry.kind === 'refresh' ? [commands.refresh(entry.package)] : entry.kind === 'parent' ? entry.parents.map((p) => set(p.package, p.target)) : [set(entry.package, entry.target)]
+    for (const command of commandsOf) {
+      n += 1
+      const ran = run(`${label}-update-${n}`, command)
+      if (ran.status !== 0) return ran
+    }
   }
   if (overrides) {
     const ran = run(`${label}-install`, commands.install)
@@ -103,7 +121,7 @@ export function applyBatch(root, change, round, entries, { runner, label: prefix
   // as they were before THIS try and reinstalls with the lock file. Returns the failed step or null.
   const attempt = (label, list) => {
     const before = { pkg: readText(pkgFile), lock: readText(lockFile) }
-    let failed = updateEntries(root, manager, label, list, run)
+    let failed = updateEntries(root, change, manager, label, list, run)
     const check = (record) => {
       if (record.status !== 0) failed = record
       return failed === null
@@ -118,20 +136,37 @@ export function applyBatch(root, change, round, entries, { runner, label: prefix
     return failed
   }
 
+  const start = { pkg: readText(pkgFile), lock: readText(lockFile) }
+  const before = readLock(root, manager)
   const first = attempt(prefix, entries)
-  if (first === null) return { ok: true, steps, good: entries.map((e) => e.key), bad: [] }
   const logs = new Map()
-  if (entries.length === 1) logs.set(entries[0].key, first.log)
-  let tries = 0
-  const tryBatch = (list) => {
-    if (list === entries) return false
-    tries += 1
-    const failed = attempt(`${prefix}-bisect-${tries}`, list)
-    if (failed !== null && list.length === 1) logs.set(list[0].key, failed.log)
-    return failed === null
+  let result
+  if (first === null) result = { good: entries, bad: [] }
+  else {
+    if (entries.length === 1) logs.set(entries[0].key, first.log)
+    let tries = 0
+    const tryBatch = (list) => {
+      if (list === entries) return false
+      tries += 1
+      const failed = attempt(`${prefix}-bisect-${tries}`, list)
+      if (failed !== null && list.length === 1) logs.set(list[0].key, failed.log)
+      return failed === null
+    }
+    result = bisect(entries, tryBatch)
   }
-  const result = bisect(entries, tryBatch)
-  return { ok: result.bad.length === 0, steps, good: result.good.map((e) => e.key), bad: result.bad.map((e) => ({ key: e.key, log: logs.get(e.key) })) }
+  // Proof of closure (Ru2): a good entry whose site the lock still holds, or holds below the
+  // target, did nothing. When no entry closed, the tree goes back to the start of the batch.
+  const after = readLock(root, manager)
+  const closed = result.good.filter((e) => closedIn(before, after, e))
+  const unchanged = result.good.filter((e) => !closed.includes(e))
+  if (closed.length === 0 && result.good.length > 0) {
+    writeFileSync(pkgFile, start.pkg)
+    writeFileSync(lockFile, start.lock)
+    const restored = run(`${prefix}-unchanged-restore`, commands.ci)
+    if (restored.status !== 0) throw new Refusal(`the clean install after an update that changed nothing failed: exit ${restored.status}, log ${restored.log}`)
+  }
+  const bad = [...result.bad.map((e) => ({ key: e.key, log: logs.get(e.key) })), ...unchanged.map((e) => ({ key: e.key, why: 'lock unchanged' }))]
+  return { ok: bad.length === 0, steps, good: closed.map((e) => e.key), bad }
 }
 
 const MAX_IDS = 5

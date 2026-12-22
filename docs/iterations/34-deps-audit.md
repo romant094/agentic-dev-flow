@@ -97,7 +97,7 @@ Every step writes a JSON record under `adf/changes/<name>/deps/`. Each record ha
 |---|---|---|
 | `baseline.json` | `deps.mjs baseline` | the clean install, build and tests on the code before any update |
 | `scan-r<N>.json` | `deps.mjs scan` | each finding: package, version, OSV id, aliases, scope, CVSS, KEV, EPSS, class, path |
-| `plan-r<N>.json` | `deps.mjs plan` | each finding's fix: target version, kind (patch, minor, major, none), the direct parent or the override |
+| `plan-r<N>.json` | `deps.mjs plan` | each finding's fix: target version, kind (refresh, bump, parent, override, major, none), the parents to bump |
 | `apply-r<N>.json` | `deps.mjs apply` | the batch, each step's exit code and log path, the bisect, the commit |
 | `residual.json` | `deps.mjs residual-check` | the model's checked reply on the residual |
 | `decisions.json` | `deps.mjs decide` | the developer's ruling on each residual finding |
@@ -136,15 +136,21 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
 5. **`scan`.** `osv-scanner --format json` on the lock file, then KEV (the CISA JSON feed) and
    EPSS (the FIRST API) in one request each, then the scope, the class and the settings' rules.
 6. **`plan`.** For the whole graph at once: the lowest fixed version from the OSV ranges; the
-   update kind; for a transitive package, the direct parent's lowest version that pulls a fixed
-   one, else an override (`overrides` for npm, `pnpm.overrides`, `resolutions` for yarn). The
-   `hold` and `exclude` rules apply here. A major update and a finding with no fix go to the
-   residual; they are never applied in the loop.
+   update kind; for a transitive package, `refresh`, then `parent` (each root ancestor from the
+   lock file to the newest version in its major, from the registry), then an override
+   (`overrides` for npm, `pnpm.overrides`, `resolutions` for yarn). The override key pins the
+   vulnerable copy only: the bare name with one installed version (npm ignores `name@version`
+   over an existing lock), `name@version` for pnpm, the parent key for npm and the lock
+   descriptor for yarn with more versions; with no such key the site is `override-ambiguous`.
+   The `hold` and `exclude` rules apply here. A major update and a finding with no fix go to the
+   residual after their `parent` round; they are never applied in the loop.
 7. **`apply`.** All patch and minor updates of the round in one batch, through the project's
    package manager; then the build and the whole suite. On a pass, one commit. On a failure, the
    script restores `package.json` and the lock file and bisects the batch: it halves the batch
    and runs the halves until it isolates each update that fails. A failing update goes to the
-   residual with its log path.
+   residual with its log path. A bump keeps the declared range style and installs the target
+   itself. After the batch the script reads the lock file: an update whose site the lock still
+   holds, or holds below the target, is bad with `why: "lock unchanged"`.
 8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
    holds findings and the round closed at least one; `residual` when a round closed none, or at
    `deps.maxRounds` (default 3); `done` when the gate is clean and no residual is left. New

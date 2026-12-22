@@ -4,7 +4,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readRecord, recordsDir } from './exec.mjs'
-import { ambiguousOverride, directSite, installedTop, installedVersions, targetOf } from './plan.mjs'
+import { overrideKeys, readLock } from './lock.mjs'
+import { directSite, installedTop, targetOf } from './plan.mjs'
 import { compare, kindOf } from './semver.mjs'
 
 const CLASS_ORDER = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
@@ -38,16 +39,17 @@ function fixOfSite(list, direct) {
 }
 
 // [{ key, keys, package, version, target, kind, direct, class, why, log?, ids }], one per open
-// gate site of the last scan. `why`: `major`, `none`, `broke-tests`, `override-ambiguous` (the
-// last plan's residual), `loop-exhausted` (a loop entry still open when the loop ended) or
-// `introduced` (a site that the last plan does not name).
+// gate site of the last scan. `why`: `major`, `none`, `broke-tests`, `override-ambiguous`,
+// `lock-unchanged` (the last plan's residual, or a loop entry whose update left the lock as it
+// was), `loop-exhausted` (a loop entry still open when the loop ended) or `introduced` (a site that
+// the last plan does not name).
 export function rulingSites(root, change) {
   const scanRound = lastScanRound(root, change)
   if (scanRound === 0) return []
   const scan = readRecord(root, change, `scan-r${scanRound}.json`)
   const planRound = lastPlanRound(root, change)
   const plan = planRound > 0 ? readRecord(root, change, `plan-r${planRound}.json`) : null
-  const bad = new Map((planRound > 0 ? (readRecord(root, change, `apply-r${planRound}.json`)?.bad ?? []) : []).map((b) => [b.key, b.log]))
+  const bad = new Map((planRound > 0 ? (readRecord(root, change, `apply-r${planRound}.json`)?.bad ?? []) : []).map((b) => [b.key, b]))
   const residual = new Map((plan?.residual ?? []).map((e) => [e.key, e]))
   const loop = new Map((plan?.loop ?? []).map((e) => [e.key, e]))
   const sites = new Map()
@@ -57,12 +59,13 @@ export function rulingSites(root, change) {
     sites.get(site).push(f)
   }
   let direct = null
-  let installed
-  // A yarn override of a package with a second installed copy is ambiguous, whichever step made it.
+  let lock
+  // An override that no key can scope to this copy alone is ambiguous, whichever step made it.
   const ambiguous = (item) => {
-    if (item.kind !== 'override' || scan.manager !== 'yarn') return item
-    installed ??= installedVersions(root, scan.manager)
-    return ambiguousOverride(item.package, { manager: scan.manager, findings: scan.findings, installed }) ? { ...item, why: 'override-ambiguous' } : item
+    if (item.kind !== 'override') return item
+    const manager = scan.manager ?? 'npm'
+    lock ??= readLock(root, manager)
+    return overrideKeys(manager, lock, item.package, item.version) === null ? { ...item, why: 'override-ambiguous' } : item
   }
   const items = []
   for (const [site, list] of sites) {
@@ -76,9 +79,10 @@ export function rulingSites(root, change) {
       let why
       let log = e.broke
       if (residual.has(site)) why = e.broke ? 'broke-tests' : (e.why ?? (e.kind === 'major' ? 'major' : 'none'))
+      else if (bad.get(site)?.why === 'lock unchanged') why = 'lock-unchanged'
       else if (bad.has(site)) {
         why = 'broke-tests'
-        log = bad.get(site)
+        log = bad.get(site).log
       } else why = 'loop-exhausted'
       items.push(ambiguous({ ...base, target: e.target, kind: e.kind, direct: e.direct, why, ...(log ? { log } : {}) }))
       continue

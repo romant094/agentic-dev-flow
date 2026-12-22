@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
 import { bisect } from '../lib/deps/apply.mjs'
-import { BERRY_LOCK, commitIn, git, host } from './git-host.mjs'
+import { lockText, managerStub } from './deps-locks.mjs'
+import { commitIn, git, host } from './git-host.mjs'
 
 const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, text))
 const NAMES = ['pkg-a', 'pkg-b', 'pkg-c', 'pkg-d']
@@ -15,11 +16,13 @@ const entry = (name, over = {}) => ({
 })
 const finding = (name) => ({ key: `${name}@1.0.0`, ids: [`GHSA-${name}`], gate: true })
 
-function setup({ manager = 'npm', names = NAMES, settings = {}, entries } = {}) {
+const lockOf = (manager, names) => lockText(manager, Object.fromEntries(names.map((n) => [n, '1.0.0'])))
+
+function setup({ manager = 'npm', names = NAMES, settings = {}, entries, pkg = pkgOf(names), lockText: text = lockOf(manager, names) } = {}) {
   const h = host()
   const lock = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock' }[manager]
-  commitIn(h.change, 'package.json', pkgOf(names), 'pkg')
-  commitIn(h.change, lock, 'lock0\n', 'lock')
+  commitIn(h.change, 'package.json', pkg, 'pkg')
+  commitIn(h.change, lock, text, 'lock')
   commitIn(h.change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: manager, ...settings } }), 'settings')
   write(join(h.change, '.superpowers/sdd/add-x/deps/isolated.json'), '{}')
   const deps = join(h.change, 'adf/changes/add-x/deps')
@@ -31,30 +34,11 @@ function setup({ manager = 'npm', names = NAMES, settings = {}, entries } = {}) 
   return { ...h, lock }
 }
 
-// Simulates the manager: a set command edits package.json and the lock file; the suite fails
-// while a package of `failing` is at its new version.
-function stub({ failing = [], buildFails = false } = {}) {
-  const calls = []
-  const runner = (command, { cwd }) => {
-    calls.push(command)
-    const pkgPath = join(cwd, 'package.json')
-    const set = /^(?:npm install|pnpm add(?: -w)?|yarn add) (\S+)@\^(\S+)$/.exec(command)
-    if (set) {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-      pkg.dependencies[set[1]] = `^${set[2]}`
-      writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
-      const lock = join(cwd, 'package-lock.json')
-      if (existsSync(lock)) writeFileSync(lock, `${readFileSync(lock, 'utf8')}${set[1]}\n`)
-    }
-    if (command === 'npm run build') return { status: buildFails ? 1 : 0, stdout: '', stderr: buildFails ? 'build broke\n' : '' }
-    if (command === 'npm test') {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
-      const broken = failing.filter((n) => pkg.dependencies[n] === '^1.0.1')
-      return { status: broken.length > 0 ? 1 : 0, stdout: broken.length > 0 ? `FAIL ${broken}\n` : 'ok\n', stderr: '' }
-    }
-    return { status: 0, stdout: '', stderr: '' }
-  }
-  return { calls, runner }
+// Simulates the manager over a lock file (deps-locks.mjs managerStub); the suite fails while a
+// package of `failing` is at its new version.
+function stub({ failing = [], buildFails = false, manager = 'npm', names = [...NAMES, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'qs'], ...rest } = {}) {
+  const fails = (command, pkg) => (command === 'npm run build' && buildFails) || (command === 'npm test' && failing.some((n) => pkg.dependencies?.[n] === '^1.0.1'))
+  return managerStub({ manager, names, fails, ...rest })
 }
 
 describe('bisect', () => {
@@ -96,7 +80,7 @@ describe('deps.mjs apply', () => {
     assert.equal(out.commit, null)
     assert.equal(git(change, 'rev-parse', 'HEAD'), head)
     assert.equal(readFileSync(join(change, 'package.json'), 'utf8'), pkgBefore)
-    assert.equal(readFileSync(join(change, lock), 'utf8'), 'lock0\n')
+    assert.equal(readFileSync(join(change, lock), 'utf8'), lockOf('npm', ['pkg-a', 'pkg-b']))
     assert.ok(calls.includes('npm ci'))
   })
 
@@ -142,12 +126,13 @@ describe('deps.mjs apply', () => {
   for (const [manager, path] of [['npm', ['overrides']], ['pnpm', ['pnpm', 'overrides']], ['yarn', ['resolutions']]]) {
     it(`an override writes the field of the manager: ${manager}`, async () => {
       const { change } = setup({ manager, names: ['qs'], entries: [entry('qs', { kind: 'override', target: '6.0.4', direct: false })] })
-      const { runner, calls } = stub()
+      const { runner, calls } = stub({ manager })
       const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
       assert.deepEqual(out.good, ['qs@1.0.0'])
       let node = JSON.parse(git(change, 'show', 'HEAD:package.json'))
       for (const part of path) node = node[part]
-      assert.deepEqual(node, manager === 'yarn' ? { qs: '6.0.4' } : { 'qs@1.0.0': '6.0.4' })
+      // One installed copy: the bare name; pnpm keeps the version key, which moves its lock (Ru1).
+      assert.deepEqual(node, manager === 'pnpm' ? { 'qs@1.0.0': '6.0.4' } : { qs: '6.0.4' })
       const install = { npm: 'npm install', pnpm: 'pnpm install', yarn: 'yarn install' }[manager]
       assert.ok(calls.includes(install))
     })
@@ -155,12 +140,27 @@ describe('deps.mjs apply', () => {
 })
 
 describe('deps.mjs apply, two sites of one package', () => {
-  it('two npm overrides of one package keep both keys', async () => {
+  it('two npm overrides of one package take the key of each parent', async () => {
+    const lock = { name: 'h', lockfileVersion: 3, packages: {
+      '': { dependencies: { a: '^1.0.0', b: '^1.0.0' } },
+      'node_modules/a': { version: '1.0.0', dependencies: { qs: '1.0.0' } },
+      'node_modules/qs': { version: '1.0.0' },
+      'node_modules/b': { version: '1.0.0', dependencies: { qs: '^2.0.0' } },
+      'node_modules/b/node_modules/qs': { version: '2.0.0' }
+    } }
     const two = [entry('qs', { kind: 'override', target: '1.0.4', direct: false }), entry('qs', { key: 'qs@2.0.0', keys: ['qs@2.0.0'], version: '2.0.0', kind: 'override', target: '2.0.1', direct: false })]
-    const { change } = setup({ names: ['qs'], entries: two })
-    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner: stub().runner })
+    const { change } = setup({ names: ['qs'], entries: two, pkg: pkgOf(['a', 'b']), lockText: `${JSON.stringify(lock, null, 2)}\n` })
+    // npm 10.9.8 moves each copy under its parent key (a real run); the stub writes that lock.
+    const moved = structuredClone(lock)
+    moved.packages['node_modules/qs'].version = '1.0.4'
+    moved.packages['node_modules/b/node_modules/qs'].version = '2.0.1'
+    const runner = (command, { cwd }) => {
+      if (command === 'npm install') writeFileSync(join(cwd, 'package-lock.json'), JSON.stringify(moved))
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
     assert.deepEqual(out.good, ['qs@1.0.0', 'qs@2.0.0'])
-    assert.deepEqual(JSON.parse(git(change, 'show', 'HEAD:package.json')).overrides, { 'qs@1.0.0': '1.0.4', 'qs@2.0.0': '2.0.1' })
+    assert.deepEqual(JSON.parse(git(change, 'show', 'HEAD:package.json')).overrides, { 'a@1.0.0': { qs: '1.0.4' }, 'b@1.0.0': { qs: '2.0.1' } })
   })
 })
 
@@ -242,6 +242,24 @@ describe('deps.mjs converge', () => {
     assert.equal((await go(change)).next, 'residual')
   })
 
+  it('an open refresh or parent entry whose lock did not change starts the next kind round (Ru2, Ru3)', async () => {
+    for (const kind of ['refresh', 'parent']) {
+      const change = records({ before: ['t@1'], after: ['t@1'] })
+      const e = { key: 't', keys: ['t@1'], kind }
+      write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify({ round: 1, entries: [e], loop: [e], residual: [] }))
+      write(join(change, 'adf/changes/add-x/deps/apply-r1.json'), JSON.stringify({ round: 1, good: [], bad: [{ key: 't', why: 'lock unchanged' }] }))
+      assert.equal((await go(change)).next, 'round', kind)
+    }
+  })
+
+  it('an override whose lock did not change is no reason for another round', async () => {
+    const change = records({ before: ['t@1'], after: ['t@1'] })
+    const e = { key: 't', keys: ['t@1'], kind: 'override' }
+    write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify({ round: 1, entries: [e], loop: [e], residual: [] }))
+    write(join(change, 'adf/changes/add-x/deps/apply-r1.json'), JSON.stringify({ round: 1, good: [], bad: [{ key: 't', why: 'lock unchanged' }] }))
+    assert.equal((await go(change)).next, 'residual')
+  })
+
   it('the round limit wins over an open refresh entry', async () => {
     const change = host().change
     const deps = join(change, 'adf/changes/add-x/deps')
@@ -288,7 +306,7 @@ describe('deps.mjs apply, yarn Plug\'n\'Play files', () => {
     const { change } = setup({ manager: 'yarn', names: ['pkg-a'] })
     commitIn(change, '.pnp.cjs', 'pnp0\n', 'pnp')
     commitIn(change, '.yarn/cache/pkg-a-1.0.0.zip', 'zip0\n', 'cache')
-    const { runner } = stub()
+    const { runner } = stub({ manager: 'yarn' })
     const yarn = (command, opts) => {
       if (command.startsWith('yarn add')) {
         writeFileSync(join(opts.cwd, '.pnp.cjs'), 'pnp1\n')
@@ -311,30 +329,105 @@ describe('deps.mjs apply, pnpm workspaces', () => {
   it('a direct bump at a pnpm workspace root runs `pnpm add -w`', async () => {
     const { change } = setup({ manager: 'pnpm', names: ['pkg-a'] })
     writeFileSync(join(change, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n')
-    const { runner, calls } = stub()
+    const { runner, calls } = stub({ manager: 'pnpm' })
     const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
     assert.deepEqual(out.good, ['pkg-a@1.0.0'])
-    assert.ok(calls.includes('pnpm add -w pkg-a@^1.0.1'))
+    assert.ok(calls.includes('pnpm add -w pkg-a@1.0.1'))
   })
 
   it('a direct bump of a single pnpm package runs `pnpm add` with no -w', async () => {
     const { change } = setup({ manager: 'pnpm', names: ['pkg-a'] })
-    const { runner, calls } = stub()
+    const { runner, calls } = stub({ manager: 'pnpm' })
     await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
-    assert.ok(calls.includes('pnpm add pkg-a@^1.0.1'))
+    assert.ok(calls.includes('pnpm add pkg-a@1.0.1'))
   })
 })
 
-describe('deps.mjs apply, a yarn resolution that would move a copy that is not vulnerable', () => {
-  it('refuses an override of a package that yarn.lock holds in two versions, and changes nothing', async () => {
-    const { change } = setup({ manager: 'yarn', names: ['qs'], entries: [entry('qs', { version: '6.0.0', key: 'qs@6.0.0', keys: ['qs@6.0.0'], kind: 'override', target: '6.0.4', direct: false })] })
-    commitIn(change, 'yarn.lock', BERRY_LOCK, 'lock2')
-    const pkgBefore = readFileSync(join(change, 'package.json'), 'utf8')
+describe('deps.mjs apply, proof of closure (Ru2)', () => {
+  it('an override that leaves the lock as it was is bad, lock unchanged, and the tree is restored', async () => {
+    const { change } = setup({ names: ['qs'], entries: [entry('qs', { kind: 'override', target: '1.0.4', direct: false })] })
+    const head = git(change, 'rev-parse', 'HEAD')
+    const { runner } = stub({ stays: ['qs'] })
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.good, [])
+    assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
+    assert.equal(out.commit, null)
+    assert.equal(git(change, 'rev-parse', 'HEAD'), head)
+    assert.equal(git(change, 'status', '--porcelain', '--', 'package.json', 'package-lock.json'), '')
+    const saved = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/apply-r1.json'), 'utf8'))
+    assert.deepEqual(saved.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
+  })
+
+  it('a refresh below the target is bad; the closed entries are committed', async () => {
+    const list = [entry('pkg-a'), entry('qs', { kind: 'refresh', target: '1.0.4', direct: false })]
+    const { change } = setup({ names: ['pkg-a', 'qs'], entries: list })
+    const { runner } = stub({ refreshTo: { qs: '1.0.2' } })
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.deepEqual(out.good, ['pkg-a@1.0.0'])
+    assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
+    assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
+  })
+})
+
+describe('deps.mjs apply, range style (Ru4)', () => {
+  it('an exact pin stays exact at the target, a caret stays caret, a tilde stays tilde', async () => {
+    const pkg = `${JSON.stringify({ name: 'h', dependencies: { 'pkg-a': '1.0.0', 'pkg-b': '^1.0.0' }, devDependencies: { 'pkg-c': '~1.0.0' } }, null, 2)}\n`
+    const { change } = setup({ names: ['pkg-a', 'pkg-b', 'pkg-c'], pkg })
     const { runner, calls } = stub()
     const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
-    assert.equal(out.ok, false)
-    assert.match(out.refusal, /qs@6\.0\.0: yarn\.lock holds 2 versions of qs/)
-    assert.equal(readFileSync(join(change, 'package.json'), 'utf8'), pkgBefore)
-    assert.deepEqual(calls, [])
+    assert.deepEqual(out.good, ['pkg-a@1.0.0', 'pkg-b@1.0.0', 'pkg-c@1.0.0'])
+    assert.deepEqual(calls.slice(0, 3), ['npm install --save-exact pkg-a@1.0.1', 'npm install pkg-b@1.0.1', 'npm install --save-prefix=~ pkg-c@1.0.1'])
+    const saved = JSON.parse(git(change, 'show', 'HEAD:package.json'))
+    assert.deepEqual([saved.dependencies, saved.devDependencies], [{ 'pkg-a': '1.0.1', 'pkg-b': '^1.0.1' }, { 'pkg-c': '~1.0.1' }])
+  })
+})
+
+describe('deps.mjs apply, parent bump (Ru3)', () => {
+  it('bumps each root ancestor to its planned target in its range style, and closes the site', async () => {
+    const pkg = `${JSON.stringify({ name: 'h', dependencies: { mkdirp: '0.5.1' } }, null, 2)}\n`
+    const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { mkdirp: '0.5.1' } }, 'node_modules/mkdirp': { version: '0.5.1', dependencies: { minimist: '0.0.8' } }, 'node_modules/minimist': { version: '0.0.8' } } })
+    const parent = entry('minimist', { key: 'minimist@0.0.8', keys: ['minimist@0.0.8'], version: '0.0.8', target: '0.2.4', kind: 'parent', direct: false, parents: [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }] })
+    const { change } = setup({ names: ['minimist'], entries: [parent], pkg, lockText: lock })
+    // mkdirp 0.5.6 depends on minimist ^1.2.6 (npm view).
+    const after = JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { mkdirp: '0.5.6' } }, 'node_modules/mkdirp': { version: '0.5.6', dependencies: { minimist: '^1.2.6' } }, 'node_modules/minimist': { version: '1.2.8' } } })
+    const calls = []
+    const runner = (command, { cwd }) => {
+      calls.push(command)
+      if (command === 'npm install --save-exact mkdirp@0.5.6') {
+        writeFileSync(join(cwd, 'package.json'), `${JSON.stringify({ name: 'h', dependencies: { mkdirp: '0.5.6' } }, null, 2)}\n`)
+        writeFileSync(join(cwd, 'package-lock.json'), after)
+      }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.deepEqual(out.good, ['minimist@0.0.8'])
+    assert.equal(calls[0], 'npm install --save-exact mkdirp@0.5.6')
+    assert.match(out.steps[0].log, /r1-update-1\.log$/)
+  })
+})
+
+describe('deps.mjs apply, the override guard per entry (Ru14)', () => {
+  it('an override that an earlier entry made ambiguous is bad and restored in the bisect, with no throw', async () => {
+    // pkg-a's update brings a second qs copy that the root depends on: no override key can then
+    // move qs 1.0.0 alone.
+    const list = [entry('pkg-a'), entry('qs', { kind: 'override', target: '1.0.4', direct: false })]
+    const { change } = setup({ names: ['pkg-a', 'qs'], entries: list })
+    const ambiguous = JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { 'pkg-a': '^1.0.1', qs: '^1.0.0' } }, 'node_modules/pkg-a': { version: '1.0.1', dependencies: { qs: '^2.0.0' } }, 'node_modules/pkg-a/node_modules/qs': { version: '2.0.0' }, 'node_modules/qs': { version: '1.0.0' } } })
+    const { runner } = stub()
+    const wrapped = (command, opts) => {
+      const out = runner(command, opts)
+      if (command === 'npm install pkg-a@1.0.1') writeFileSync(join(opts.cwd, 'package-lock.json'), ambiguous)
+      return out
+    }
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner: wrapped })
+    assert.equal(out.ok, true, out.refusal)
+    assert.deepEqual(out.good, ['pkg-a@1.0.0'])
+    assert.equal(out.bad.length, 1)
+    assert.equal(out.bad[0].key, 'qs@1.0.0')
+    assert.match(out.bad[0].log, /r1-bisect-\d+-guard-1\.log$/)
+    assert.match(readFileSync(join(change, out.bad[0].log), 'utf8'), /no override key moves qs 1\.0\.0 alone/)
+    assert.equal(JSON.parse(git(change, 'show', 'HEAD:package.json')).overrides, undefined)
+    assert.equal(git(change, 'status', '--porcelain', '--', 'package.json', 'package-lock.json'), '')
   })
 })

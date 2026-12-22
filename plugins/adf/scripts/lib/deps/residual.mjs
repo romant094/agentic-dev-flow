@@ -11,6 +11,7 @@ import { CHANGES_DIR, ROOT } from '../layout.mjs'
 import { renderSkeleton } from '../scope.mjs'
 import { depsOf, getSetting, readSettings } from '../settings.mjs'
 import { applyBatch, updateEntries } from './apply.mjs'
+import { closedIn, parseLock, readLock } from './lock.mjs'
 import { Refusal } from './baseline.mjs'
 import { changedPaths, depsSdd, PNP_FILES, readRecord, recordsDir, step, writeRecord } from './exec.mjs'
 import { refuseMain } from './isolate.mjs'
@@ -164,6 +165,9 @@ export function decide(root, change, { file }) {
 }
 
 const CODE_KINDS = new Set(['patch', 'fork', 'replace'])
+
+// The refusal for the rulings whose update failed or left the lock as it was (Ru2), or null.
+const failedRulings = (bad) => (bad.length > 0 ? `the rulings failed: ${bad.map((b) => `${b.key} (${b.why ?? `log ${b.log}`})`).join(', ')}; rule on these keys again with deps.mjs decide` : null)
 const STAGED = 'staged.json'
 
 const stagedFile = (root, change) => join(depsSdd(root, change), STAGED)
@@ -229,12 +233,18 @@ function applyStaged(root, change, staged, { decisions, items, settings, manager
     steps.push(ran)
     if (ran.status !== 0) return { ok: false, steps, refusal: `${name} failed: exit ${ran.status}, log ${ran.log}; the staged update and the edits stay in the tree: fix the code and run deps.mjs apply --rulings again, or deps.mjs unstage` }
   }
-  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, bad: [], commit: null }
+  // Proof of closure (Ru2): the lock file now against the one staged.json saved.
+  const before = parseLock(manager, staged.snapshot.lock)
+  const after = readLock(root, manager)
+  const unchanged = staged.keys.filter((k) => items.has(k) && !closedIn(before, after, items.get(k)))
+  const bad = unchanged.map((key) => ({ key, why: 'lock unchanged' }))
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys.filter((k) => !unchanged.includes(k)), bad, commit: null }
   writeRecord(root, change, 'apply-rulings.json', record)
-  const applied = new Set([...staged.keys, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
+  const applied = new Set([...record.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
   const commit = commitRulings(root, change, { manager, applied, items, extra: sessionFiles(root) })
   rmSync(stagedFile(root, change), { force: true })
-  return { ok: true, ...record, commit }
+  const failed = failedRulings(bad)
+  return { ok: bad.length === 0, ...record, commit, ...(failed ? { refusal: failed } : {}) }
 }
 
 export function applyRulings(root, change, { runner } = {}) {
@@ -259,7 +269,7 @@ export function applyRulings(root, change, { runner } = {}) {
   const broken = entries.length === 0 ? batch.steps.find((st) => st.status !== 0) : undefined
   const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
   // The rulings whose update failed go back to decide.
-  const failed = batch.bad.length > 0 ? `the rulings failed: ${batch.bad.map((b) => `${b.key} (log ${b.log})`).join(', ')}; rule on these keys again with deps.mjs decide` : null
+  const failed = failedRulings(batch.bad)
   writeRecord(root, change, 'apply-rulings.json', record)
   if (applied.size === 0 || broken || !touches) {
     const refusal = broken ? `${broken.name} failed: log ${broken.log}` : failed
@@ -283,7 +293,7 @@ export function stage(root, change, { runner } = {}) {
     steps.push(ran)
     return ran
   }
-  const failed = updateEntries(root, manager, 'stage', entries, run)
+  const failed = updateEntries(root, change, manager, 'stage', entries, run)
   if (failed !== null) {
     restore(root, manager, snapshot, run, 'stage-restore')
     return { ok: false, steps, refusal: `${failed.name} failed: exit ${failed.status}, log ${failed.log}; package.json and the lock file are restored` }

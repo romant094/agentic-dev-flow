@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
-import { installedTop, installedVersions, planFindings } from '../lib/deps/plan.mjs'
-import { BERRY_LOCK } from './git-host.mjs'
+import { parseLock } from '../lib/deps/lock.mjs'
+import { installedTop, planFindings } from '../lib/deps/plan.mjs'
+import { NPM_LOCK, YARN_LOCK } from './deps-locks.mjs'
 
 const fixedIn = (fixed) => [{ id: 'GHSA-x', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }]
 const finding = (over = {}) => ({
@@ -175,45 +176,77 @@ describe('installedTop', () => {
   })
 })
 
-describe('planFindings, yarn overrides (I6)', () => {
+describe('planFindings, override keys (Ru1)', () => {
   const qs = (version, fixed) => finding({ package: 'qs', key: `qs@${version}`, version, affected: fixedIn(fixed) })
   const previous = (...versions) => ({ entries: versions.map((v) => ({ key: `qs@${v}`, kind: 'refresh' })) })
+  const mm = finding({ package: 'minimist', key: 'minimist@1.2.8', version: '1.2.8', affected: fixedIn('1.2.9') })
+  const mmPrev = { entries: [{ key: 'minimist@1.2.8', kind: 'refresh' }] }
 
-  it('two installed versions of one package make a yarn override ambiguous', () => {
-    const entries = planFindings(scanOf(qs('6.0.0', '6.0.4'), qs('5.0.0', '5.0.2')), { pkg, manager: 'yarn', previous: previous('6.0.0', '5.0.0') })
-    assert.deepEqual(entries.map((e) => [e.key, e.kind, e.why]), [['qs@6.0.0', 'override', 'override-ambiguous'], ['qs@5.0.0', 'override', 'override-ambiguous']])
+  it('two installed versions: a yarn override takes the lock descriptor and is not parked', () => {
+    const lock = parseLock('yarn', YARN_LOCK)
+    const entries = planFindings(scanOf(mm), { pkg, manager: 'yarn', previous: mmPrev, lock })
+    assert.deepEqual(entries.map((e) => [e.key, e.kind, e.why]), [['minimist@1.2.8', 'override', undefined]])
   })
 
-  it('one installed version makes a plain yarn override, and npm is never ambiguous', () => {
+  it('two installed versions: an npm override takes the parent key and is not parked', () => {
+    const entries = planFindings(scanOf(mm), { pkg, previous: mmPrev, lock: parseLock('npm', NPM_LOCK) })
+    assert.deepEqual(entries.map((e) => [e.kind, e.why]), [['override', undefined]])
+  })
+
+  it('no key moves the copy alone: the override is ambiguous and goes to the residual', () => {
+    // The root and rc both resolve the top-level copy 1.2.8; mkdirp keeps its own 0.0.8.
+    const rootToo = JSON.parse(NPM_LOCK)
+    rootToo.packages[''].dependencies.minimist = '^1.2.0'
+    rootToo.packages['node_modules/minimist'] = { version: '1.2.8' }
+    delete rootToo.packages['node_modules/rc/node_modules/minimist']
+    rootToo.packages['node_modules/mkdirp/node_modules/minimist'] = { version: '0.0.8' }
+    const entries = planFindings(scanOf(mm), { pkg, previous: mmPrev, lock: parseLock('npm', JSON.stringify(rootToo)) })
+    assert.deepEqual(entries.map((e) => [e.kind, e.why]), [['override', 'override-ambiguous']])
+  })
+
+  it('one installed version is never ambiguous', () => {
     assert.equal(planFindings(scanOf(qs('6.0.0', '6.0.4')), { pkg, manager: 'yarn', previous: previous('6.0.0') })[0].why, undefined)
-    const npm = planFindings(scanOf(qs('6.0.0', '6.0.4'), qs('5.0.0', '5.0.2')), { pkg, previous: previous('6.0.0', '5.0.0') })
-    assert.deepEqual(npm.map((e) => e.why), [undefined, undefined])
   })
 })
 
-describe('installedVersions', () => {
-  it('yarn lists every version of a package that the lock file holds', () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'adf-iv-')))
-    writeFileSync(join(root, 'yarn.lock'), BERRY_LOCK)
-    const got = installedVersions(root, 'yarn')
-    assert.deepEqual([...got.get('qs')].sort(), ['5.2.0', '6.0.0'])
-    assert.deepEqual([...got.get('resolve')], ['1.22.0'])
-    assert.ok(got.has('@s/a'))
+describe('planFindings, parent bump (Ru3)', () => {
+  const mm = (fixed) => finding({ package: 'minimist', key: 'minimist@1.2.0', version: '1.2.0', affected: fixedIn(fixed) })
+  const mkdirp = [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }]
+  const prev = (...kinds) => ({ entries: kinds.map((kind) => ({ key: 'minimist@1.2.0', kind })) })
+
+  it('a transitive in-range fix goes refresh, then parent, then override', () => {
+    const parentsOf = () => mkdirp
+    const r1 = planFindings(scanOf(mm('1.2.6')), { pkg, parentsOf })
+    const r2 = planFindings(scanOf(mm('1.2.6')), { pkg, parentsOf, previous: prev('refresh') })
+    const r3 = planFindings(scanOf(mm('1.2.6')), { pkg, parentsOf, previous: prev('refresh', 'parent') })
+    assert.deepEqual([r1[0].kind, r2[0].kind, r3[0].kind], ['refresh', 'parent', 'override'])
+    assert.deepEqual(r2[0].parents, mkdirp)
   })
 
-  it('npm and pnpm have no such listing', () => {
-    assert.equal(installedVersions('/nowhere', 'npm'), null)
-    assert.equal(installedVersions('/nowhere', 'pnpm'), null)
+  it('a transitive fix in a higher major goes parent first, then major', () => {
+    const parentsOf = () => mkdirp
+    const [first] = planFindings(scanOf(mm('2.0.0')), { pkg, parentsOf })
+    assert.deepEqual([first.kind, first.target, first.direct, first.parents], ['parent', '2.0.0', false, mkdirp])
+    assert.equal(planFindings(scanOf(mm('2.0.0')), { pkg, parentsOf, previous: prev('parent') })[0].kind, 'major')
   })
-})
 
-describe('planFindings, a yarn resolution and a copy that is not vulnerable', () => {
-  it('a second installed version that no finding names still makes the override ambiguous', () => {
-    const qs = finding({ package: 'qs', key: 'qs@6.0.0', version: '6.0.0', affected: fixedIn('6.0.4') })
-    const previous = { entries: [{ key: 'qs@6.0.0', kind: 'refresh' }] }
-    const installed = new Map([['qs', new Set(['6.0.0', '5.2.0'])]])
-    assert.equal(planFindings(scanOf(qs), { pkg, manager: 'yarn', previous, installed })[0].why, 'override-ambiguous')
-    assert.equal(planFindings(scanOf(qs), { pkg, manager: 'yarn', previous, installed: new Map([['qs', new Set(['6.0.0'])]]) })[0].why, undefined)
+  it('no ancestor with a newer version in its major skips the parent kind', () => {
+    assert.equal(planFindings(scanOf(mm('1.2.6')), { pkg, previous: prev('refresh') })[0].kind, 'override')
+    assert.equal(planFindings(scanOf(mm('2.0.0')), { pkg })[0].kind, 'major')
+  })
+
+  it('a direct site and a held major never take the parent kind', () => {
+    const parentsOf = () => mkdirp
+    assert.equal(planFindings(scanOf(finding()), { pkg, top, parentsOf })[0].kind, 'bump')
+    const held = planFindings(scanOf(mm('2.0.0')), { pkg, parentsOf, hold: [{ package: 'minimist', maxMajor: 1, reason: 'r' }] })
+    assert.equal(held[0].kind, 'major')
+  })
+
+  it('an update whose lock did not change parks the same kind again as lock-unchanged', () => {
+    const f = finding({ package: 'qs', key: 'qs@6.0.0', version: '6.0.0', affected: fixedIn('6.0.4') })
+    const previous = { entries: [{ key: 'qs@6.0.0', kind: 'override' }] }
+    const [e] = planFindings(scanOf(f), { pkg, previous, unchanged: new Map([['qs@6.0.0', 'override']]) })
+    assert.deepEqual([e.kind, e.why], ['override', 'lock-unchanged'])
   })
 })
 
@@ -289,18 +322,38 @@ describe('deps.mjs plan', () => {
     assert.equal(out.residual[0].broke, 'adf/changes/c/deps/logs/r1-tests.log')
   })
 
-  it('a yarn override that is ambiguous goes to the residual', async () => {
+  it('a transitive site with an older root ancestor plans a parent bump to the newest version in its major', async () => {
+    const root = setup()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { mkdirp: '0.5.1', rc: '1.2.8' } }))
+    writeFileSync(join(root, 'package-lock.json'), NPM_LOCK)
+    const dir = join(root, 'adf', 'changes', 'c', 'deps')
+    mkdirSync(dir, { recursive: true })
+    const mm = finding({ package: 'minimist', key: 'minimist@0.0.8#G', version: '0.0.8', affected: fixedIn('0.2.4') })
+    writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [mm] }))
+    const calls = []
+    const runner = (command) => {
+      calls.push(command)
+      return { status: 0, stdout: command === 'npm view mkdirp versions --json' ? '["0.5.0","0.5.1","0.5.6","1.0.0-beta","1.0.4"]' : '', stderr: '' }
+    }
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner })
+    assert.equal(out.ok, true, out.refusal)
+    assert.deepEqual(calls, ['npm view mkdirp versions --json'])
+    assert.deepEqual(out.loop.map((e) => [e.key, e.kind, e.target, e.parents]), [['minimist@0.0.8', 'parent', '0.2.4', [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }]]])
+  })
+
+  it('an override whose lock did not change goes to the residual as lock-unchanged; a refresh goes on', async () => {
     const root = setup()
     const dir = join(root, 'adf', 'changes', 'c', 'deps')
     mkdirSync(dir, { recursive: true })
-    const qs = (version, fixed) => finding({ package: 'qs', key: `qs@${version}#G`, version, affected: fixedIn(fixed) })
-    writeFileSync(join(dir, 'scan-r2.json'), JSON.stringify({ round: 2, manager: 'yarn', findings: [qs('6.0.0', '6.0.4'), qs('5.0.0', '5.0.2')] }))
-    const refresh = (v) => ({ key: `qs@${v}`, keys: [`qs@${v}#G`], package: 'qs', version: v, target: null, kind: 'refresh', direct: false, class: 'runtime-high', gate: true })
-    writeFileSync(join(dir, 'plan-r1.json'), JSON.stringify({ round: 1, entries: [refresh('6.0.0'), refresh('5.0.0')], loop: [], residual: [] }))
-    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root])
+    const site = (name) => finding({ package: name, key: `${name}@1.0.0#G`, version: '1.0.0', affected: fixedIn('1.0.4') })
+    writeFileSync(join(dir, 'scan-r2.json'), JSON.stringify({ round: 2, manager: 'npm', findings: [site('qs'), site('ms')] }))
+    const e = (name, kind) => ({ key: `${name}@1.0.0`, keys: [`${name}@1.0.0#G`], package: name, version: '1.0.0', target: '1.0.4', kind, direct: false, class: 'runtime-high', gate: true })
+    writeFileSync(join(dir, 'plan-r1.json'), JSON.stringify({ round: 1, entries: [e('qs', 'override'), e('ms', 'refresh')], loop: [e('qs', 'override'), e('ms', 'refresh')], residual: [] }))
+    writeFileSync(join(dir, 'apply-r1.json'), JSON.stringify({ round: 1, steps: [], good: [], bad: [{ key: 'qs@1.0.0', why: 'lock unchanged' }, { key: 'ms@1.0.0', why: 'lock unchanged' }], commit: null }))
+    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner: () => ({ status: 1, stdout: '', stderr: 'offline' }) })
     assert.equal(out.ok, true, out.refusal)
-    assert.deepEqual(out.loop, [])
-    assert.deepEqual(out.residual.map((e) => [e.key, e.why]), [['qs@6.0.0', 'override-ambiguous'], ['qs@5.0.0', 'override-ambiguous']])
+    assert.deepEqual(out.residual.map((x) => [x.key, x.kind, x.why, x.broke]), [['qs@1.0.0', 'override', 'lock-unchanged', undefined]])
+    assert.deepEqual(out.loop.map((x) => [x.key, x.kind]), [['ms@1.0.0', 'override']])
   })
 
   it('refuses without a scan record', async () => {

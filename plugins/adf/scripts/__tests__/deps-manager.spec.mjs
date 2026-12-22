@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chooseManager, COMMANDS, OVERRIDE_FIELD } from '../lib/deps/manager.mjs'
+import { chooseManager, COMMANDS, OVERRIDE_FIELD, parseVersions, rangeStyle } from '../lib/deps/manager.mjs'
 
 function project({ files = [], pkg } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'adf-deps-mgr-'))
@@ -39,12 +39,40 @@ test('a foreign packageManager and a missing lock file are refusals', () => {
 })
 
 test('commands and override fields exist for each manager', () => {
-  assert.equal(COMMANDS.npm.set('lodash', '4.17.21'), 'npm install lodash@^4.17.21')
-  assert.equal(COMMANDS.pnpm.set('lodash', '4.17.21'), 'pnpm add lodash@^4.17.21')
-  assert.equal(COMMANDS.pnpm.set('lodash', '4.17.21', { workspaceRoot: true }), 'pnpm add -w lodash@^4.17.21')
-  assert.equal(COMMANDS.yarn.set('lodash', '4.17.21', { workspaceRoot: true }), 'yarn add lodash@^4.17.21')
+  assert.equal(COMMANDS.pnpm.set('lodash', '4.17.21', { workspaceRoot: true }), 'pnpm add -w lodash@4.17.21')
   assert.equal(COMMANDS.pnpm.refresh('lodash'), 'pnpm update -r lodash --depth Infinity')
   assert.equal(COMMANDS.pnpm.prodList, 'pnpm list --prod --depth Infinity --json -r')
   assert.equal(COMMANDS.yarn.install, 'yarn install')
   assert.deepEqual(OVERRIDE_FIELD.pnpm, ['pnpm', 'overrides'])
+})
+
+// Each form was checked by a real run (npm 10.9.8, pnpm 8.15.8, yarn 4.5.0): the declared range
+// style stays and the lock file holds the target itself, not the newest version in range (P12).
+test('set keeps the declared range style and pins the target', () => {
+  const set = (m, style) => COMMANDS[m].set('lodash', '4.17.21', { style })
+  assert.equal(set('npm', 'exact'), 'npm install --save-exact lodash@4.17.21')
+  assert.equal(set('npm', 'caret'), 'npm install lodash@4.17.21')
+  assert.equal(set('npm', 'tilde'), 'npm install --save-prefix=~ lodash@4.17.21')
+  assert.equal(set('pnpm', 'exact'), 'pnpm add --save-exact lodash@4.17.21')
+  assert.equal(set('pnpm', 'caret'), 'pnpm add lodash@4.17.21')
+  assert.equal(set('pnpm', 'tilde'), 'pnpm add --save-prefix=~ lodash@4.17.21')
+  assert.equal(set('yarn', 'exact'), 'yarn add lodash@4.17.21')
+  assert.equal(set('yarn', 'caret'), 'yarn add lodash@^4.17.21 && yarn set resolution lodash@npm:^4.17.21 npm:4.17.21')
+  assert.equal(set('yarn', 'tilde'), 'yarn add lodash@~4.17.21 && yarn set resolution lodash@npm:~4.17.21 npm:4.17.21')
+  assert.equal(COMMANDS.npm.set('lodash', '4.17.21'), 'npm install lodash@4.17.21')
+})
+
+test('rangeStyle reads the declared range of the root manifest', () => {
+  const pkg = { dependencies: { a: '1.2.3', b: '^1.2.3', c: '~1.2.3', d: '=1.2.3', e: '>=1.0.0' }, devDependencies: { f: '1.0.0' } }
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => rangeStyle(pkg, n)), ['exact', 'caret', 'tilde', 'exact', 'caret', 'exact', 'caret'])
+})
+
+test('the versions command and its JSON: npm and pnpm print an array or one string, yarn an object', () => {
+  assert.equal(COMMANDS.npm.versions('mkdirp'), 'npm view mkdirp versions --json')
+  assert.equal(COMMANDS.pnpm.versions('mkdirp'), 'pnpm view mkdirp versions --json')
+  assert.equal(COMMANDS.yarn.versions('mkdirp'), 'yarn npm info mkdirp --fields versions --json')
+  assert.deepEqual(parseVersions('["0.5.1","0.5.6"]'), ['0.5.1', '0.5.6'])
+  assert.deepEqual(parseVersions('"1.0.0"'), ['1.0.0'])
+  assert.deepEqual(parseVersions('{"name":"mkdirp","versions":["0.5.6","1.0.0"]}'), ['0.5.6', '1.0.0'])
+  assert.deepEqual(parseVersions('not json'), [])
 })

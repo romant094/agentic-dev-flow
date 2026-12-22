@@ -3,6 +3,9 @@ import { Refusal } from './baseline.mjs'
 import { readRecord, writeRecord } from './exec.mjs'
 
 const gateKeys = (scan) => new Set(scan.findings.filter((f) => f.gate).map((f) => f.key))
+// A refresh or a parent bump that left the lock as it was (Ru2) has a next kind to try (Ru3).
+const STEPS_ON = new Set(['refresh', 'parent'])
+const goesOn = (plan, bad) => bad.why === 'lock unchanged' && STEPS_ON.has((plan?.entries ?? []).find((e) => e.key === bad.key)?.kind)
 
 export function converge(root, change, round, { maxRounds }) {
   const before = readRecord(root, change, `scan-r${round}.json`)
@@ -21,6 +24,7 @@ export function converge(root, change, round, { maxRounds }) {
     if ((plan?.residual ?? []).length > 0) residual = true
     // A failed update goes to the residual while its findings are still open.
     for (const bad of readRecord(root, change, `apply-r${n}.json`)?.bad ?? []) {
+      if (goesOn(plan, bad)) continue
       const keys = (plan?.entries ?? []).find((e) => e.key === bad.key)?.keys ?? []
       if (keys.some((k) => present.has(k))) residual = true
     }
@@ -28,9 +32,10 @@ export function converge(root, change, round, { maxRounds }) {
   // A round cannot close a finding whose site this round's plan put in the residual.
   const plan = readRecord(root, change, `plan-r${round}.json`)
   const parked = new Set((plan?.residual ?? []).flatMap((e) => e.keys ?? []))
-  // A refresh that did not close its finding has not had its override round yet (Ruling 7).
-  const broke = new Set((readRecord(root, change, `apply-r${round}.json`)?.bad ?? []).map((b) => b.key))
-  const refreshing = new Set((plan?.loop ?? []).filter((e) => e.kind === 'refresh' && !broke.has(e.key)).flatMap((e) => e.keys ?? []))
+  // A refresh or a parent bump that did not close its finding has not had its next round yet
+  // (Ruling 7, Ru3).
+  const broke = new Set((readRecord(root, change, `apply-r${round}.json`)?.bad ?? []).filter((b) => !goesOn(plan, b)).map((b) => b.key))
+  const refreshing = new Set((plan?.loop ?? []).filter((e) => STEPS_ON.has(e.kind) && !broke.has(e.key)).flatMap((e) => e.keys ?? []))
   let next = 'round'
   if (open.length === 0) next = residual ? 'residual' : 'done'
   else if (round + 1 > maxRounds) next = 'residual'

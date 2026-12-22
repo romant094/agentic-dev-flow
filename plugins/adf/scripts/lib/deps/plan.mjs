@@ -1,18 +1,22 @@
-// The plan of one round: the fix each finding gets (Rulings 7 and 8), from the scan record. No
-// registry is read: `refresh` against `override` follows from the previous round's plan.
+// The plan of one round: the fix each finding gets (Rulings 7 and 8, Ru3), from the scan record
+// and the lock file. A transitive site goes refresh, parent, override, then major or none; the
+// kinds the earlier plans tried decide the next one. The registry is read only for a parent bump:
+// the newest version of each root ancestor in its own major.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readSchema, validateJson } from '../json-schema.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
-import { readRecord, writeRecord } from './exec.mjs'
-import { LOCKFILES } from './manager.mjs'
+import { readRecord, step, writeRecord } from './exec.mjs'
+import { overrideKeys, parseLock, pnpmRoot, readLock, readText } from './lock.mjs'
+import { COMMANDS, LOCKFILES, parseVersions } from './manager.mjs'
 import { compare, kindOf, lowestFixed, parse } from './semver.mjs'
 
 const SCHEMA = join(import.meta.dirname, '..', '..', '..', 'schema', 'deps', 'plan.schema.json')
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
 const CLASS_ORDER = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
-const LOOP = new Set(['refresh', 'bump', 'override'])
+const LOOP = new Set(['refresh', 'bump', 'parent', 'override'])
+const TRANSITIVE = new Set(['refresh', 'parent', 'override'])
 
 const safe = (fn) => {
   try {
@@ -43,50 +47,6 @@ export function targetOf(finding) {
   return target
 }
 
-const readText = (path) => {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return null
-  }
-}
-
-// The versions of a pnpm lock block: its dependency sections at `indent`, each name two spaces
-// deeper, as `name: version` or as `name:` with a `version:` line under it. The peer suffix is
-// cut: `(...)` from lockfile v6 on, `_<peer>@<version>` in v5. A semver version has no `_`.
-function pnpmBlock(lines, from, indent) {
-  const out = new Map()
-  const clean = (v) => {
-    const version = v.trim().replace(/^['"]|['"]$/g, '').split('(')[0]
-    return /^\d/.test(version) ? version.split('_')[0] : version
-  }
-  let section = false
-  let name = null
-  for (let k = from; k < lines.length; k += 1) {
-    const line = lines[k]
-    if (line.trim() === '') continue
-    const depth = line.length - line.trimStart().length
-    const text = line.trim()
-    if (depth < indent) break
-    if (depth === indent) {
-      section = /^(dependencies|devDependencies|optionalDependencies):\s*$/.test(text)
-      if (!section && indent === 0) continue
-      name = null
-      continue
-    }
-    if (!section) continue
-    if (depth === indent + 2) {
-      const m = /^(['"]?)(.+?)\1:\s*(.*)$/.exec(text)
-      name = m ? m[2] : null
-      if (m && m[3] !== '') out.set(name, clean(m[3]))
-    } else if (depth === indent + 4 && name) {
-      const m = /^version:\s*(.+)$/.exec(text)
-      if (m) out.set(name, clean(m[1]))
-    }
-  }
-  return out
-}
-
 // The versions installed at the top level, by package name, from the lock file: npm's
 // `node_modules/<name>` entries, pnpm's root importer. Null for yarn, whose lock file has no
 // top level.
@@ -96,11 +56,7 @@ export function installedTop(root, manager) {
   if (manager === 'pnpm') {
     const text = readText(join(root, LOCKFILES.pnpm))
     if (text === null) return top
-    const lines = text.split(/\r?\n/)
-    const importers = lines.findIndex((l) => /^importers:\s*$/.test(l))
-    if (importers === -1) return pnpmBlock(lines, 0, 0)
-    const dot = lines.findIndex((l, k) => k > importers && /^ {2}(['"]?)\.\1:\s*$/.test(l))
-    return dot === -1 ? top : pnpmBlock(lines, dot + 1, 4)
+    return pnpmRoot(text.split(/\r?\n/))
   }
   let lock
   try {
@@ -114,32 +70,6 @@ export function installedTop(root, manager) {
   }
   for (const [name, meta] of Object.entries(lock?.dependencies ?? {})) if (!top.has(name) && typeof meta?.version === 'string') top.set(name, meta.version)
   return top
-}
-
-// The versions of each package that a Yarn Berry lock file holds, from every `name@<range>` key of
-// a block and its `version:` line. Null for npm and pnpm, whose overrides name the version.
-export function installedVersions(root, manager) {
-  if (manager !== 'yarn') return null
-  const out = new Map()
-  let names = []
-  for (const line of (readText(join(root, LOCKFILES.yarn)) ?? '').split(/\r?\n/)) {
-    if (/^\S.*:$/.test(line) && !line.startsWith('#')) {
-      names = [...new Set(line.slice(0, -1).split(',').map((k) => /^(@?[^@]+)@/.exec(k.trim().replace(/^"|"$/g, ''))?.[1]).filter(Boolean))]
-      continue
-    }
-    const m = /^ {2}version:\s*"?([^"\s]+)"?\s*$/.exec(line)
-    if (m) for (const name of names) out.set(name, new Set([...(out.get(name) ?? []), m[1]]))
-  }
-  return out
-}
-
-// A yarn resolution pins a package by name and moves every installed copy of it, so one name with
-// a second installed version is ambiguous. The findings name the vulnerable versions; `installed`
-// (installedVersions) adds the copies that are not vulnerable.
-export function ambiguousOverride(name, { manager, findings, installed = null }) {
-  if (manager !== 'yarn') return false
-  const seen = new Set([...(installed?.get(name) ?? []), ...findings.filter((f) => f.package === name).map((f) => f.version)])
-  return seen.size > 1
 }
 
 // The versions of each package among the findings of a scan.
@@ -162,11 +92,15 @@ export function directSite({ pkg = {}, top = new Map(), manager = 'npm', finding
   }
 }
 
-// `broken` maps a site key to the log of an earlier apply that it broke. `top` is installedTop.
-export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), installed = null } = {}) {
+// `broken` maps a site key to the log of an earlier apply that it broke; `unchanged` maps a site
+// key to the kind whose update left the lock as it was (Ru2). `top` is installedTop, `lock` the
+// parsed lock file (lock.mjs). `parentsOf(name, version)` gives the root ancestors of a site that
+// have a newer version in their major: [{ package, version, target }].
+export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [] } = {}) {
   const findings = scan.findings.filter((x) => !x.rule)
   const isDirectSite = directSite({ pkg, top, manager, findings: scan.findings })
-  const tried = new Set((previous?.entries ?? []).filter((e) => e.kind === 'refresh' || e.kind === 'override').map((e) => e.key))
+  const tried = new Map()
+  for (const e of previous?.entries ?? []) if (TRANSITIVE.has(e.kind)) tried.set(e.key, new Set([...(tried.get(e.key) ?? []), e.kind]))
   const groups = new Map()
   for (const f of findings) {
     const site = `${f.package}@${f.version}`
@@ -184,19 +118,51 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
     if (target !== null) {
       const cap = hold.find((h) => h.package === name && h.maxMajor < parse(target).major)
       const major = kindOf(version, target) === 'major'
+      const kinds = tried.get(site) ?? new Set()
       if (cap) entry.held = cap.reason
-      entry.kind = major || cap ? 'major' : isDirect ? 'bump' : tried.has(site) ? 'override' : 'refresh'
+      if (isDirect || cap) entry.kind = major || cap ? 'major' : 'bump'
+      else {
+        // A parent bump comes when no in-range fix is left: after a refresh, or for a major target.
+        const parents = !kinds.has('parent') && !kinds.has('override') && (major || kinds.has('refresh')) ? parentsOf(name, version) : []
+        if (parents.length > 0) {
+          entry.kind = 'parent'
+          entry.parents = parents
+        } else if (major) entry.kind = 'major'
+        else entry.kind = kinds.size > 0 ? 'override' : 'refresh'
+      }
     }
-    // Yarn resolutions pin a package by name: with two installed versions, one override would
-    // move both (I6), the vulnerable one and a copy that is not.
-    if (entry.kind === 'override' && ambiguousOverride(name, { manager, findings: scan.findings, installed })) entry.why = 'override-ambiguous'
+    // No override key moves this copy alone (lock.mjs overrideKeys).
+    if (entry.kind === 'override' && overrideKeys(manager, lock, name, version) === null) entry.why = 'override-ambiguous'
+    // The same update again would leave the lock as it is.
+    if (unchanged.get(site) === entry.kind && !entry.why) entry.why = 'lock-unchanged'
     if (broken.has(site)) entry.broke = broken.get(site)
     if (entry.gate || LOOP.has(entry.kind)) entries.push(entry)
   }
   return entries
 }
 
-export function plan(root, change, round) {
+// The root ancestors of a site with a newer version in their own major, from the lock file and the
+// registry: one `versions` step per package, logged as r<n>-versions-<name>.
+function parentFinder(root, change, round, { manager, pkg, lock, runner }) {
+  const declared = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
+  const known = new Map()
+  const newest = (name, version) => {
+    if (!known.has(name)) {
+      const ran = step(root, change, `r${round}-versions-${name.replace(/[^A-Za-z0-9.-]/g, '-')}`, COMMANDS[manager].versions(name), { runner, keepStdout: true })
+      known.set(name, ran.status === 0 ? parseVersions(ran.stdout) : [])
+    }
+    const same = known.get(name).filter((v) => parse(v)?.pre.length === 0 && compare(v, version) > 0 && kindOf(version, v) !== 'major')
+    return same.reduce((a, b) => (a === null || compare(b, a) > 0 ? b : a), null)
+  }
+  return (name, version) =>
+    lock
+      .ancestors(name, version)
+      .filter((a) => declared.has(a.package) && parse(a.version ?? '') !== null)
+      .map((a) => ({ package: a.package, version: a.version, target: newest(a.package, a.version) }))
+      .filter((a) => a.target !== null)
+}
+
+export function plan(root, change, round, { runner } = {}) {
   const scan = readRecord(root, change, `scan-r${round}.json`)
   if (scan === null) throw new Refusal(`no scan record scan-r${round}.json: run deps.mjs scan --round ${round} first`)
   let pkg
@@ -205,11 +171,22 @@ export function plan(root, change, round) {
   } catch (error) {
     throw new Refusal(`package.json of ${root} is unreadable: ${error.message}`)
   }
-  const previous = round > 1 ? readRecord(root, change, `plan-r${round - 1}.json`) : null
+  // Every kind an earlier plan tried for a site; the bad entries of every earlier apply.
+  const roundsBefore = Array.from({ length: round - 1 }, (_, k) => k + 1)
+  const previous = { entries: roundsBefore.flatMap((k) => readRecord(root, change, `plan-r${k}.json`)?.entries ?? []) }
   const broken = new Map()
-  for (let k = 1; k < round; k += 1) for (const b of readRecord(root, change, `apply-r${k}.json`)?.bad ?? []) if (!broken.has(b.key)) broken.set(b.key, b.log)
+  const unchanged = new Map()
+  for (const k of roundsBefore) {
+    const kinds = new Map((readRecord(root, change, `plan-r${k}.json`)?.entries ?? []).map((e) => [e.key, e.kind]))
+    for (const b of readRecord(root, change, `apply-r${k}.json`)?.bad ?? []) {
+      if (b.why === 'lock unchanged') unchanged.set(b.key, kinds.get(b.key))
+      else if (!broken.has(b.key)) broken.set(b.key, b.log)
+    }
+  }
   const manager = scan.manager ?? 'npm'
-  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, installed: installedVersions(root, manager), hold: depsOf(readSettings(root)).hold ?? [], previous, broken })
+  const lock = readLock(root, manager)
+  const parentsOf = parentFinder(root, change, round, { manager, pkg, lock, runner })
+  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, lock, hold: depsOf(readSettings(root)).hold ?? [], previous, broken, unchanged, parentsOf })
   const parked = (e) => !LOOP.has(e.kind) || e.broke || e.why
   const record = {
     round,

@@ -16,7 +16,7 @@
 //       osv-scanner over the lock file, KEV and EPSS, the class and gate of each finding; writes
 //       deps/scan-r<n>.json: { ok, round, manager, enrichment, notes, expired, findings } or a refusal
 //   deps.mjs plan --change <c> --round <n> --root <worktree>
-//       the fix of each scan finding (refresh, bump, override, major, none); writes deps/plan-r<n>.json:
+//       the fix of each scan finding (refresh, bump, parent, override, major, none); writes deps/plan-r<n>.json:
 //       { ok, round, entries, loop, residual } or a refusal
 //   deps.mjs apply --change <c> --round <n> --root <worktree>
 //       the plan's loop entries in one batch, the build and the suite; a failure is restored and
@@ -154,7 +154,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, runtim
       const round = Number(values.round)
       if (!Number.isInteger(round) || round < 1) usage('plan needs --round <n>, a whole number from 1')
       try {
-        return plan(root, values.change, round)
+        return plan(root, values.change, round, { runner })
       } catch (error) {
         if (error instanceof Refusal) return { ok: false, refusal: error.message }
         throw error

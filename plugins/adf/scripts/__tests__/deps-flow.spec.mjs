@@ -21,7 +21,9 @@ const fetcher = async (url) => {
 }
 
 // osv-scanner answers the texts of `osv` in call order. A package manager command edits
-// package.json and the lock file as the real one would; every install, build and suite passes.
+// package.json and the lock file as the real one would: a set installs the target, the install
+// after an override moves the top-level copy, a refresh changes nothing; every install, build and
+// suite passes.
 function stub(osv = ['osv-r1.json', 'osv-r2.json', 'osv-r3.json'].map(fixture)) {
   const calls = []
   let scans = 0
@@ -32,15 +34,21 @@ function stub(osv = ['osv-r1.json', 'osv-r2.json', 'osv-r3.json'].map(fixture)) 
       return { status: 1, stdout: osv[scans - 1], stderr: '' }
     }
     const lockPath = join(cwd, 'package-lock.json')
-    const set = /^npm install (\S+)@\^(\S+)$/.exec(command)
+    const pkgPath = join(cwd, 'package.json')
+    const set = /^npm install(?: --save-exact| --save-prefix=~)? (\S+)@(\d\S*)$/.exec(command)
     if (set || /^npm (update|install$)/.test(command)) {
       const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
       if (set) {
-        const pkgPath = join(cwd, 'package.json')
-        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
         pkg.dependencies[set[1]] = `^${set[2]}`
         writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
         lock.packages[`node_modules/${set[1]}`] = { version: set[2] }
+      }
+      if (command === 'npm install') {
+        for (const [key, target] of Object.entries(pkg.overrides ?? {})) {
+          const at = `node_modules/${/^(@?[^@]+)/.exec(key)[1]}`
+          if (typeof target === 'string' && lock.packages[at]) lock.packages[at].version = target
+        }
       }
       lock.log.push(command)
       writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`)
@@ -103,8 +111,9 @@ describe('the dependency audit loop', () => {
     const kinds = (p) => Object.fromEntries(p.entries.map((e) => [e.key, e.kind]))
     assert.deepEqual(kinds(p1), { 'minimist@1.2.0': 'bump', 'pkg-m@1.0.0': 'major', 'pkg-t@1.0.0': 'refresh' })
     assert.deepEqual(p1.residual.map((e) => e.key), ['pkg-m@1.0.0'])
+    // The refresh leaves the lock as it was, so its entry is bad (Ru2) and the next round goes on.
     const a1 = await d('apply', '--round', '1')
-    assert.deepEqual([a1.ok, a1.good, a1.bad], [true, ['minimist@1.2.0', 'pkg-t@1.0.0'], []])
+    assert.deepEqual([a1.ok, a1.good, a1.bad], [true, ['minimist@1.2.0'], [{ key: 'pkg-t@1.0.0', why: 'lock unchanged' }]])
     await d('scan', '--round', '2')
     const c1 = await d('converge', '--round', '1')
     assert.deepEqual(c1, { ok: true, next: 'round', open: ['pkg-m@1.0.0#GHSA-mmmm-mmmm-mmmm', 'pkg-t@1.0.0#GHSA-tttt-tttt-tttt'], closed: ['minimist@1.2.0#GHSA-xvch-5gv4-984h'], introduced: [] })
@@ -131,9 +140,9 @@ describe('the dependency audit loop', () => {
     assert.match(listed, /"file": "src\/use\.js"/)
 
     const subjects = git(change, 'log', '--format=%s', `${base}..HEAD`).split('\n')
-    assert.deepEqual(subjects, ['fix(deps): update 1 package for GHSA-tttt-tttt-tttt', 'fix(deps): update 2 packages for GHSA-tttt-tttt-tttt, GHSA-xvch-5gv4-984h'])
+    assert.deepEqual(subjects, ['fix(deps): update 1 package for GHSA-tttt-tttt-tttt', 'fix(deps): update 1 package for GHSA-xvch-5gv4-984h'])
     const pkg = JSON.parse(readFileSync(join(change, 'package.json'), 'utf8'))
-    assert.deepEqual(pkg.overrides, { 'pkg-t@1.0.0': '1.0.5' })
+    assert.deepEqual(pkg.overrides, { 'pkg-t': '1.0.5' })
     assert.equal(pkg.dependencies.minimist, '^1.2.6')
   })
 
@@ -174,7 +183,7 @@ describe('the dependency audit loop', () => {
     const input = await d('residual-input')
     assert.equal(input.items, 1)
     const items = JSON.parse(/## Items\n\n```json\n([\s\S]*?)\n```/.exec(readFileSync(input.file, 'utf8'))[1])
-    assert.deepEqual(items.map((i) => [i.key, i.why, i.target]), [['pkg-t@1.0.0', 'loop-exhausted', '1.0.5']])
+    assert.deepEqual(items.map((i) => [i.key, i.why, i.target]), [['pkg-t@1.0.0', 'lock-unchanged', '1.0.5']])
 
     const decided = await d('decide', '--file', rulingsFile([{ key: 'pkg-t@1.0.0', kind: 'debt', note: 'later' }]))
     assert.equal(decided.ok, true, JSON.stringify(decided))

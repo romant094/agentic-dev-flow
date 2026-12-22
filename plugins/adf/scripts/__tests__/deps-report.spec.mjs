@@ -93,6 +93,14 @@ describe('deps.mjs report', () => {
     assert.match(out.summary, /Broken updates:/)
   })
 
+  it('names an update that left the lock as it was (Ru2)', async () => {
+    const dev = finding('devp', { class: 'dev', gate: false })
+    const h = setup({ first: [dev], last: [dev], extra: { 'apply-r1.json': { good: [], bad: [{ key: 'devp@1.0.0', why: 'lock unchanged' }] } } })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    assert.match(out.summary, /- devp@1\.0\.0: lock unchanged; still open/)
+  })
+
   it('a report with no broken update has no such section', async () => {
     const out = await report(setup({ first: [finding('fixed')], last: [] }))
     assert.doesNotMatch(out.summary, /Broken updates/)

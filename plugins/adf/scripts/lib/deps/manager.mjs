@@ -4,13 +4,48 @@ import { join } from 'node:path'
 
 export const LOCKFILES = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock' }
 
-// `set` takes the entry's name and target, and `{ workspaceRoot }` when the root holds a pnpm
-// workspace: pnpm refuses `add` there without -w, and refuses -w outside a workspace. Only the root
-// manifest declares a direct entry, so npm and yarn Berry add at the root as they are.
+// `set(name, target, { workspaceRoot, style })` installs the target itself and keeps the declared
+// range style (Ruling Ru4, P12): `style` is `exact`, `caret` or `tilde` (rangeStyle). pnpm refuses
+// `add` at a workspace root without -w, and refuses -w outside a workspace. Only the root manifest
+// declares a direct entry, so npm and yarn Berry add at the root as they are. Yarn Berry saves a
+// version as an exact pin and resolves a range to its newest version, so a caret or a tilde is
+// added as a range and its descriptor is then set to the target. Each form was checked by a real
+// run (npm 10.9.8, pnpm 8.15.8, yarn 4.5.0); each keeps a devDependency where it is.
+const PREFIX = { npm: { exact: ' --save-exact', caret: '', tilde: ' --save-prefix=~' } }
+PREFIX.pnpm = PREFIX.npm
+const yarnSet = (n, v, style) => {
+  if (style === 'exact') return `yarn add ${n}@${v}`
+  const range = `${style === 'tilde' ? '~' : '^'}${v}`
+  return `yarn add ${n}@${range} && yarn set resolution ${n}@npm:${range} npm:${v}`
+}
 export const COMMANDS = {
-  npm: { ci: 'npm ci', install: 'npm install', refresh: (n) => `npm update ${n}`, set: (n, v) => `npm install ${n}@^${v}`, prodList: null },
-  pnpm: { ci: 'pnpm install --frozen-lockfile', install: 'pnpm install', refresh: (n) => `pnpm update -r ${n} --depth Infinity`, set: (n, v, { workspaceRoot = false } = {}) => `pnpm add${workspaceRoot ? ' -w' : ''} ${n}@^${v}`, prodList: 'pnpm list --prod --depth Infinity --json -r' },
-  yarn: { ci: 'yarn install --immutable', install: 'yarn install', refresh: (n) => `yarn up -R ${n}`, set: (n, v) => `yarn add ${n}@^${v}`, prodList: null }
+  npm: { ci: 'npm ci', install: 'npm install', refresh: (n) => `npm update ${n}`, set: (n, v, { style = 'caret' } = {}) => `npm install${PREFIX.npm[style] ?? ''} ${n}@${v}`, versions: (n) => `npm view ${n} versions --json`, prodList: null },
+  pnpm: { ci: 'pnpm install --frozen-lockfile', install: 'pnpm install', refresh: (n) => `pnpm update -r ${n} --depth Infinity`, set: (n, v, { workspaceRoot = false, style = 'caret' } = {}) => `pnpm add${workspaceRoot ? ' -w' : ''}${PREFIX.pnpm[style] ?? ''} ${n}@${v}`, versions: (n) => `pnpm view ${n} versions --json`, prodList: 'pnpm list --prod --depth Infinity --json -r' },
+  yarn: { ci: 'yarn install --immutable', install: 'yarn install', refresh: (n) => `yarn up -R ${n}`, set: (n, v, { style = 'caret' } = {}) => yarnSet(n, v, style), versions: (n) => `yarn npm info ${n} --fields versions --json`, prodList: null }
+}
+
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
+
+// The style of the range that the root manifest declares for a package: `exact` for a version
+// (`1.2.3`, `=1.2.3`), `tilde` for `~`, else `caret`.
+export function rangeStyle(pkg, name) {
+  const range = DEP_FIELDS.map((f) => pkg?.[f]?.[name]).find((r) => typeof r === 'string')
+  if (range === undefined) return 'caret'
+  if (/^=?v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*)?$/.test(range.trim())) return 'exact'
+  return range.trim().startsWith('~') ? 'tilde' : 'caret'
+}
+
+// The versions in the output of a `versions` command: npm and pnpm print a JSON array, or one
+// string for a package with one version; yarn prints { name, versions }.
+export function parseVersions(text) {
+  try {
+    const value = JSON.parse(text)
+    if (typeof value === 'string') return [value]
+    const list = Array.isArray(value) ? value : value?.versions
+    return Array.isArray(list) ? list.filter((v) => typeof v === 'string') : []
+  } catch {
+    return []
+  }
 }
 
 // The field of package.json that holds the overrides, as a path.
