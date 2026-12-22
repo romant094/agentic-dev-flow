@@ -95,14 +95,16 @@ describe('deps.mjs report', () => {
     assert.deepEqual(out.debts, ['dbt@1.0.0 GHSA-dbt: due 2027-01-13, runtime-high: no fix yet (deps-01)', 'med@1.0.0 GHSA-med: due 2027-03-14, runtime-medium: open after the last scan; no fix (deps-02)', 'low@1.0.0 GHSA-low: due 2027-06-12, runtime-low: open after the last scan; no fix (deps-03)'])
   })
 
-  it('the debt reason says what the records show: not tried, tried and why, no fix, major only (N3)', async () => {
+  it('the debt reason says what the records show: not tried, tried and why, no fix, major only (N3, F1, F5, F6)', async () => {
     const ranged = (name, fixed, over = {}) => finding(name, { class: 'runtime-medium', gate: false, affected: [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, ...(fixed ? [{ fixed }] : [])] }] }], ...over })
-    const sites = [ranged('nt', '1.0.1'), ranged('tr', '1.0.2'), ranged('mj', '2.0.0'), ranged('nf', null), ranged('pk', '1.0.3')]
+    const sites = [ranged('nt', '1.0.1'), ranged('tr', '1.0.2'), ranged('mj', '2.0.0'), ranged('nf', null), ranged('pk', '1.0.3'), ranged('sk', '1.0.4'), ranged('pa', '1.0.5')]
+    const entry = (name, over) => ({ key: `${name}@1.0.0`, keys: [`${name}@1.0.0#GHSA-${name}`], package: name, version: '1.0.0', ...over })
     const h = setup({
       first: [finding('fixed')],
       last: sites,
       extra: {
-        'plan-r2.json': { round: 2, entries: [{ key: 'tr@1.0.0', keys: ['tr@1.0.0#GHSA-tr'], package: 'tr', version: '1.0.0', target: '1.0.2', kind: 'bump' }, { key: 'pk@1.0.0', keys: ['pk@1.0.0#GHSA-pk'], package: 'pk', version: '1.0.0', target: '1.0.3', kind: 'override', why: 'override-ambiguous' }] },
+        // F1: the plan judged sk major only (its safe version is in a higher major): no entry, a skipped one.
+        'plan-r2.json': { round: 2, entries: [entry('tr', { target: '1.0.2', kind: 'bump' }), entry('pk', { target: '1.0.3', kind: 'override', why: 'override-ambiguous' }), entry('pa', { target: '1.0.5', kind: 'parent', parents: [{ package: 'pp', version: '1.0.0', target: '1.4.0' }] })], skipped: [entry('sk', { target: '2.0.1', kind: 'major' })] },
         'apply-r2.json': { good: [], bad: [{ key: 'tr@1.0.0', log: 'adf/changes/add-x/deps/logs/r2-tests.log' }] }
       }
     })
@@ -111,11 +113,18 @@ describe('deps.mjs report', () => {
     const why = Object.fromEntries(listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt').map((r) => [r.what.split(' ')[0], r.reason]))
     assert.deepEqual(why, {
       'nt@1.0.0': 'runtime-medium: open after the last scan; not tried',
-      'tr@1.0.0': 'runtime-medium: open after the last scan; tried, bump to 1.0.2: the tests broke, log adf/changes/add-x/deps/logs/r2-tests.log',
+      // F6: the record file of the change, which survives the archive, and no log path.
+      'tr@1.0.0': 'runtime-medium: open after the last scan; tried, bump to 1.0.2: the tests broke (record deps/apply-r2.json)',
       'mj@1.0.0': 'runtime-medium: open after the last scan; major only',
       'nf@1.0.0': 'runtime-medium: open after the last scan; no fix',
-      'pk@1.0.0': 'runtime-medium: open after the last scan; tried, override parked as override-ambiguous'
+      'pk@1.0.0': 'runtime-medium: open after the last scan; tried, override parked as override-ambiguous',
+      'sk@1.0.0': 'runtime-medium: open after the last scan; major only',
+      // F5: a parent bump names the parents' moves.
+      'pa@1.0.0': 'runtime-medium: open after the last scan; tried, parent (pp 1.0.0 -> 1.4.0) left it open'
     })
+    const titles = listTree(join(h.change, 'docs/tech-debt')).entries.map((e) => e.title)
+    assert.equal(titles.length, 7)
+    assert.deepEqual(titles.filter((t) => /logs\//.test(t)), [])
   })
 
   it('a direct package\'s debt is anchored at package.json; with no debt root the report refuses and names the route (N12)', async () => {

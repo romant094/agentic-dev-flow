@@ -59,9 +59,13 @@ export function converge(root, change, round, { maxRounds }) {
   const refreshing = new Set((plan?.loop ?? []).filter((e) => STEPS_ON.has(e.kind) && !broke.has(e.key)).flatMap((e) => e.keys ?? []))
   // A site whose registry check failed tries the parent bump again next round.
   for (const e of plan?.entries ?? []) if (e.parentCheck === 'failed') for (const k of e.keys ?? []) refreshing.add(k)
-  // The open sites of any class with a patch or minor fix that no plan of the audit tried (N2).
+  // The open sites of any class with a patch or minor fix that no plan of the audit judged (N2).
   const tried = new Set()
-  for (let n = 1; n <= round; n += 1) for (const e of readRecord(root, change, `plan-r${n}.json`)?.entries ?? []) tried.add(e.key)
+  // A site a plan judged major or none (its `skipped`) has no patch or minor fix to try (F1).
+  for (let n = 1; n <= round; n += 1) {
+    const judged = readRecord(root, change, `plan-r${n}.json`)
+    for (const e of [...(judged?.entries ?? []), ...(judged?.skipped ?? [])]) tried.add(e.key)
+  }
   const untried = minorFixSites(after).filter((s) => !tried.has(s)).sort()
   let next = 'round'
   if (untried.length > 0 && round + 1 <= maxRounds) next = 'round'

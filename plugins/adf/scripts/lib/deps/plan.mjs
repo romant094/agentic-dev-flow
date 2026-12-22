@@ -199,7 +199,7 @@ export function safeVersion(name, lowest, { versions, vulns }) {
 // `lowestFix: { version, advisory }` and the advisories that hold the releases passed over as
 // `unsafeBy` (F7); a failed check keeps the lowest fix as the target, with `targetCheck:
 // "failed"` and `targetCheckReason`.
-export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [], safeTarget = (name, lowest) => ({ target: lowest, failed: null }) } = {}) {
+export function judgeSites(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [], safeTarget = (name, lowest) => ({ target: lowest, failed: null }) } = {}) {
   const findings = scan.findings.filter((x) => !x.rule)
   const isDirectSite = directSite({ pkg, top, manager, findings: scan.findings })
   const tried = new Map()
@@ -264,10 +264,17 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
     // The same update again would leave the lock as it is.
     if (unchanged.get(site) === entry.kind && !entry.why) entry.why = 'lock-unchanged'
     if (broken.has(site)) entry.broke = broken.get(site)
-    if (entry.gate || LOOP.has(entry.kind)) entries.push(entry)
+    entries.push(entry)
   }
   return entries
 }
+
+// A judged site that is no gate finding and has no patch or minor fix (major or none) needs no
+// update and no ruling: the plan record keeps it under `skipped` (F1).
+const kept = (entry) => entry.gate || LOOP.has(entry.kind)
+
+// The plan entries: the judged sites in the gate or with an update kind.
+export const planFindings = (scan, options) => judgeSites(scan, options).filter(kept)
 
 const logName = (name) => name.replace(/[^A-Za-z0-9.-]/g, '-')
 
@@ -356,13 +363,15 @@ export async function plan(root, change, round, { runner, fetcher } = {}) {
   for (const f of scan.findings.filter((x) => !x.rule)) bySite.set(`${f.package}@${f.version}`, [...(bySite.get(`${f.package}@${f.version}`) ?? []), f])
   const names = [...new Set([...bySite.values()].filter((list) => siteFix(list) !== null).map((list) => list[0].package))]
   const safeTarget = await targetFinder(root, change, round, names, { fetcher, versionsOf })
-  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, lock, hold: depsOf(readSettings(root)).hold ?? [], previous, broken, unchanged, parentsOf, safeTarget })
+  const judged = judgeSites(scan, { pkg, top: installedTop(root, manager), manager, lock, hold: depsOf(readSettings(root)).hold ?? [], previous, broken, unchanged, parentsOf, safeTarget })
+  const entries = judged.filter(kept)
   const parked = (e) => !LOOP.has(e.kind) || e.broke || e.why
   const record = {
     round,
     entries,
     loop: entries.filter((e) => !parked(e)),
-    residual: entries.filter(parked)
+    residual: entries.filter(parked),
+    skipped: judged.filter((e) => !kept(e))
   }
   const errors = validateJson(readSchema(SCHEMA), record)
   if (errors.length > 0) throw new Error(`plan record does not match its schema: ${errors.join('; ')}`)

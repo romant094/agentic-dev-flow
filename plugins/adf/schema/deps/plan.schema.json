@@ -9,7 +9,8 @@
     "round": { "type": "integer", "minimum": 1 },
     "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
     "loop": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
-    "residual": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+    "residual": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "skipped": { "description": "the judged sites that are no gate finding and have no patch or minor fix (kind major or none): no update and no ruling, but judged, so no untried fix (F1).", "type": "array", "items": { "$ref": "#/$defs/entry" } }
   },
   "$defs": {
     "entry": {

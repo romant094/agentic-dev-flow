@@ -292,6 +292,29 @@ describe('deps.mjs converge', () => {
     assert.equal((await go(capped)).next, 'residual')
   })
 
+  // F1: the reviewer's probe. A non-gate site whose lowest fix is a patch step, but whose only
+  // safe version is in a higher major, is planned `major` and gets no loop or residual entry. The
+  // plan still records it as judged, so it is no untried fix and the loop stops at once.
+  it('a non-gate site that the plan judged major only is no untried fix: the rounds stop at once (F1)', async () => {
+    const { change } = host()
+    write(join(change, 'package.json'), JSON.stringify({ dependencies: { lib: '1.2.0' } }))
+    write(join(change, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/lib': { version: '1.2.0' } } }))
+    const deps = join(change, 'adf/changes/add-x/deps')
+    const f = { key: 'lib@1.2.0#G1', package: 'lib', version: '1.2.0', ids: ['G1'], class: 'runtime-medium', gate: false, affected: [{ id: 'G1', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.1' }] }] }] }
+    const scan = (round) => JSON.stringify({ round, manager: 'npm', findings: [f], stale: [], notes: [], expired: [], enrichment: { kev: 'ok', epss: 'ok' } })
+    // Every 1.x release from 1.2.1 up is inside another advisory: the safe version is 2.0.0.
+    const runner = () => ({ status: 0, stdout: '["1.2.0","1.2.1","1.3.0","2.0.0"]', stderr: '' })
+    const other = { id: 'G2', affected: [{ package: { name: 'lib', ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '1.2.1' }, { fixed: '2.0.0' }] }] }] }
+    const fetcher = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ vulns: [other] }) })
+    write(join(deps, 'scan-r1.json'), scan(1))
+    write(join(deps, 'scan-r2.json'), scan(2))
+    const plan = await run(['plan', '--change', 'add-x', '--round', '1', '--root', change], { runner, fetcher })
+    assert.deepEqual([plan.entries, plan.loop, plan.residual], [[], [], []])
+    assert.deepEqual(plan.skipped.map((e) => [e.key, e.kind, e.target]), [['lib@1.2.0', 'major', '2.0.0']])
+    const out = await go(change)
+    assert.deepEqual([out.next, out.untried], ['done', []])
+  })
+
   it('an override whose lock did not change is no reason for another round', async () => {
     const change = records({ before: ['t@1'], after: ['t@1'] })
     const e = { key: 't', keys: ['t@1'], kind: 'override' }

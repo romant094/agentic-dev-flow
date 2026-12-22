@@ -9,6 +9,7 @@ import { appendRecord, listRecords } from '../ledger.mjs'
 import { readDebtRoot, readRegistry } from '../registry.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
+import { parentMoves } from './brief.mjs'
 import { appliedFixes, fixText, installedView } from './context.mjs'
 import { readRecord, recordsDir, writeRecord } from './exec.mjs'
 import { LOCKFILES } from './manager.mjs'
@@ -86,9 +87,14 @@ function fixesOf(root, change, manager) {
 
 const BROKE = [[/-build\.log$/, 'the build'], [/-tests\.log$/, 'the tests'], [/-update-\d+\.log$/, 'the update command'], [/-install\.log$/, 'the install']]
 
+const KIND_WHY = { major: 'major only', none: 'no fix' }
+
 // Why an open Medium or Low site is debt, from the records (N3): `no fix` when an advisory has
-// none, `major only` when the fix is a major step, `not tried` when no plan named the site, else
-// `tried, <why>` with what the last plan or apply record says.
+// none, `major only` when the fix is a major step, the same when the last plan that judged the
+// site found no patch or minor fix (kind none or major, F1), `not tried` when no plan judged the
+// site, else `tried, <why>` with what the last plan or apply record says. A broken update names
+// its apply record in the change, which the archive keeps, not its log (F6); a parent bump names
+// the parents' moves (F5).
 function debtWhy(root, change, list) {
   const targets = list.map(targetOf)
   if (targets.includes(null)) return 'no fix'
@@ -96,13 +102,16 @@ function debtWhy(root, change, list) {
   if (kindOf(list[0].version, target) === 'major') return 'major only'
   const key = site(list[0])
   const dir = existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []
-  const entries = dir.filter((f) => /^plan-r\d+\.json$/.test(f)).flatMap((f) => (readRecord(root, change, f)?.entries ?? []).filter((e) => e.key === key))
+  const judged = (record) => [...(record?.entries ?? []), ...(record?.skipped ?? [])]
+  const entries = dir.filter((f) => /^plan-r\d+\.json$/.test(f)).flatMap((f) => judged(readRecord(root, change, f)).filter((e) => e.key === key))
   if (entries.length === 0) return 'not tried'
   const last = entries.at(-1)
-  const bad = applyRecords(root, change).flatMap((f) => readRecord(root, change, f)?.bad ?? []).filter((b) => b.key === key).at(-1)
+  if (KIND_WHY[last.kind]) return KIND_WHY[last.kind]
+  const bad = applyRecords(root, change).flatMap((f) => (readRecord(root, change, f)?.bad ?? []).map((b) => ({ ...b, record: f }))).filter((b) => b.key === key).at(-1)
+  const move = last.kind === 'parent' && (last.parents ?? []).length > 0 ? `parent (${parentMoves(last)})` : `${last.kind} to ${last.target}`
   if (last.why) return `tried, ${last.kind} parked as ${last.why}`
-  if (bad) return `tried, ${last.kind} to ${last.target}: ${bad.why ?? `${BROKE.find(([pattern]) => pattern.test(bad.log ?? ''))?.[1] ?? 'a step'} broke, log ${bad.log ?? 'none'}`}`
-  return `tried, ${last.kind} to ${last.target} left it open`
+  if (bad) return `tried, ${move}: ${bad.why ?? `${BROKE.find(([pattern]) => pattern.test(bad.log ?? ''))?.[1] ?? 'a step'} broke`} (record deps/${bad.record})`
+  return `tried, ${move} left it open`
 }
 
 // The anchor of a site's debt entry: the root manifest for a package it declares, else the lock
