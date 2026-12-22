@@ -86,7 +86,7 @@ if (isMain(import.meta.url)) {
   const pluginDirs = readdirSync(join(root, 'plugins'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
   const coveredFiles = listFiles(root, pluginDirs.flatMap((p) => COVERED_DIRS.map((s) => `plugins/${p}/${s}`)))
   const topFiles = readdirSync(root, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name)
-  const files = [...new Set([...listFiles(root, ['plugins', 'scripts', '.claude-plugin', 'docs']), ...topFiles])]
+  const files = [...new Set([...listFiles(root, ['plugins', 'scripts', '.claude-plugin', 'docs', 'site/scripts', '.github']), ...topFiles])]
   const extraLinkPages = ['README.md', 'CHANGELOG.md']
     .filter((path) => existsSync(join(root, path)))
     .map((path) => ({ path, text: read(path) }))
