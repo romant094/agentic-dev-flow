@@ -96,6 +96,25 @@ describe('closedIn (Ru2): the installed version at the site is the target or new
     assert.equal(closedIn(npm(BEFORE), after({ 'node_modules/a/node_modules/qs': null }), site), false)
   })
 
+  // Re-review R1: root a reaches b -> minimist ^1.2.0 (the site, 1.2.0) and c -> minimist 0.0.8,
+  // a copy of another site that the update does not touch.
+  it('a copy of another site below the target under the same root does not keep the site open (npm)', () => {
+    const tree = (v) => npm({ '': { dependencies: { a: '^1.0.0' } }, 'node_modules/a': { version: '1.0.0', dependencies: { b: '^1.0.0', c: '^1.0.0' } }, 'node_modules/b': { version: '1.0.0', dependencies: { minimist: '^1.2.0' } }, 'node_modules/minimist': { version: v }, 'node_modules/c': { version: '1.0.0', dependencies: { minimist: '0.0.8' } }, 'node_modules/c/node_modules/minimist': { version: '0.0.8' } })
+    const mm = { package: 'minimist', version: '1.2.0', target: '1.2.6', direct: false }
+    assert.equal(closedIn(tree('1.2.0'), tree('1.2.8'), mm), true)
+    assert.equal(closedIn(tree('1.2.0'), tree('1.2.3'), mm), false)
+  })
+
+  it('a copy of another site below the target under the same root does not keep the site open (pnpm, yarn)', () => {
+    const pnpm = (v) => parseLock('pnpm', ["lockfileVersion: '6.0'", '', 'dependencies:', '  a:', '    specifier: ^1.0.0', '    version: 1.0.0', '', 'packages:', '', '  /a@1.0.0:', '    dependencies:', '      b: 1.0.0', '      c: 1.0.0', '', '  /b@1.0.0:', '    dependencies:', `      minimist: ${v}`, '', '  /c@1.0.0:', '    dependencies:', '      minimist: 0.0.8', '', `  /minimist@${v}:`, '    dev: false', '', '  /minimist@0.0.8:', '    dev: false', ''].join('\n'))
+    const yarn = (v) => parseLock('yarn', ['"app@workspace:.":', '  version: 0.0.0-use.local', '  dependencies:', '    a: "npm:^1.0.0"', '', '"a@npm:^1.0.0":', '  version: 1.0.0', '  dependencies:', '    b: "npm:^1.0.0"', '    c: "npm:^1.0.0"', '', '"b@npm:^1.0.0":', '  version: 1.0.0', '  dependencies:', '    minimist: "npm:^1.2.0"', '', '"c@npm:^1.0.0":', '  version: 1.0.0', '  dependencies:', '    minimist: "npm:0.0.8"', '', '"minimist@npm:^1.2.0":', `  version: ${v}`, '', '"minimist@npm:0.0.8":', '  version: 0.0.8', ''].join('\n'))
+    const mm = { package: 'minimist', version: '1.2.0', target: '1.2.6', direct: false }
+    for (const lock of [pnpm, yarn]) {
+      assert.equal(closedIn(lock('1.2.0'), lock('1.2.8'), mm), true)
+      assert.equal(closedIn(lock('1.2.0'), lock('1.2.3'), mm), false)
+    }
+  })
+
   it('a transitive site that the lock still holds, or moved below the target, is open', () => {
     assert.equal(closedIn(npm(BEFORE), npm(BEFORE), site), false)
     assert.equal(closedIn(npm(BEFORE), after({ 'node_modules/a/node_modules/qs': { version: '1.0.2' } }), site), false)

@@ -64,35 +64,17 @@ const addTo = (map, key, value) => map.set(key, new Set([...(map.get(key) ?? [])
 // The graph questions every parser answers, from its root dependencies ([{ package, version,
 // node }]), the children of a node and the name and version of a node:
 // - ancestors(name, version): the root dependencies whose subtree holds that copy;
-// - rootVersion(name): the version of the copy the root itself depends on, or null;
-// - reachable(rootNames, name): the versions of `name` that those root dependencies reach.
+// - rootVersion(name): the version of the copy the root itself depends on, or null.
+// Each parser also gives dependents(name, version), the nodes that resolve `name` to that copy,
+// and resolvedBy(dependent, name, before), the versions of `name` that node resolves to now
+// (none when it is gone or no longer depends on it).
 function graphOf(rootsOf, children, info) {
-  const walk = (start, visit) => {
-    const seen = new Set()
-    const stack = [start]
-    while (stack.length > 0) {
-      const at = stack.pop()
-      if (at === null || at === undefined || seen.has(at)) continue
-      seen.add(at)
-      if (visit(at) === false) return
-      stack.push(...children(at))
-    }
-  }
   return {
     ancestors(name, version) {
       const roots = rootsOf().filter((r) => r.package !== name)
       return ancestorsIn(roots, children, (node) => info(node)?.name === name && info(node)?.version === version)
     },
-    rootVersion: (name) => rootsOf().find((r) => r.package === name)?.version ?? null,
-    reachable(rootNames, name) {
-      const out = new Set()
-      for (const r of rootsOf().filter((x) => rootNames.includes(x.package))) {
-        walk(r.node, (node) => {
-          if (node !== r.node && info(node)?.name === name && typeof info(node)?.version === 'string') out.add(info(node).version)
-        })
-      }
-      return out
-    }
+    rootVersion: (name) => rootsOf().find((r) => r.package === name)?.version ?? null
   }
 }
 
@@ -177,6 +159,16 @@ function npmLock(text) {
       }
       return [...out.values()]
     },
+    dependents: (name, version) =>
+      Object.keys(packages)
+        .filter((path) => !packages[path]?.link && depNames(path).includes(name) && packages[resolve(path, name)]?.version === version)
+        .map((path) => ({ at: path, package: nameOf(path), version: packages[path]?.version })),
+    // npm keeps the install path of a dependent across its update.
+    resolvedBy(dependent, name) {
+      if (!packages[dependent.at] || packages[dependent.at].link || !depNames(dependent.at).includes(name)) return []
+      const to = resolve(dependent.at, name)
+      return to === null || typeof packages[to]?.version !== 'string' ? [] : [packages[to].version]
+    },
     ...graphOf(
       () => depNames('').map((d) => ({ package: d, node: resolve('', d) })).filter((r) => r.node !== null).map((r) => ({ ...r, version: packages[r.node]?.version })),
       (path) => depNames(path).map((d) => resolve(path, d)),
@@ -184,6 +176,20 @@ function npmLock(text) {
     ),
     descriptors: () => []
   }
+}
+
+const splitId = (id) => {
+  const at = id.lastIndexOf('@')
+  return at > 0 ? { name: id.slice(0, at), version: id.slice(at + 1) } : null
+}
+
+// The versions of a dependent to look at in the new lock: its own version when the lock still
+// holds it, else the versions of that package that the old lock did not hold (its update).
+function sameOrNew(dependent, before, versionsOf) {
+  const now = [...new Set(versionsOf(dependent.package))]
+  if (now.includes(dependent.version)) return [dependent.version]
+  const old = before?.versions(dependent.package) ?? new Set()
+  return now.filter((v) => !old.has(v))
 }
 
 // The name and version of a pnpm package key: `/name@1.0.0(peer@1)` (v6), `name@1.0.0` (v9) or
@@ -222,13 +228,21 @@ function pnpmLock(text) {
     versions: (name) => versions.get(name) ?? new Set(),
     names: () => [...versions.keys()],
     parents: () => null,
+    dependents: (name, version) => [
+      ...(root.get(name) === version ? [{ at: '.', package: null, version: null }] : []),
+      ...[...edges].filter(([, deps]) => deps.get(name) === version).map(([id]) => ({ at: id, package: splitId(id)?.name ?? null, version: splitId(id)?.version ?? null }))
+    ],
+    resolvedBy(dependent, name, before) {
+      if (dependent.at === '.') return root.has(name) ? [root.get(name)] : []
+      return sameOrNew(dependent, before, (n) => [...edges.keys()].filter((id) => splitId(id).name === n).map((id) => splitId(id).version)).flatMap((v) => {
+        const to = edges.get(`${dependent.package}@${v}`)?.get(name)
+        return to === undefined ? [] : [to]
+      })
+    },
     ...graphOf(
       () => [...root].map(([d, v]) => ({ package: d, version: v, node: `${d}@${v}` })),
       (id) => [...(edges.get(id) ?? [])].map(([d, v]) => `${d}@${v}`),
-      (id) => {
-        const at = id.lastIndexOf('@')
-        return at > 0 ? { name: id.slice(0, at), version: id.slice(at + 1) } : null
-      }
+      (id) => splitId(id)
     ),
     descriptors: () => []
   }
@@ -269,6 +283,13 @@ function yarnLock(text) {
     versions: (name) => versions.get(name) ?? new Set(),
     names: () => [...versions.keys()],
     parents: () => null,
+    dependents: (name, version) => blocks.filter((b) => b.deps.some((d) => isCopy(byDescriptor.get(d) ?? {}, name, version))).map((b) => ({ at: b.descriptors[0], package: b.name, version: b.version })),
+    resolvedBy(dependent, name, before) {
+      const versionsOf = (n) => blocks.filter((b) => b.name === n).map((b) => b.version)
+      return sameOrNew(dependent, before, versionsOf).flatMap((v) =>
+        blocks.filter((b) => b.name === dependent.package && b.version === v).flatMap((b) => b.deps.filter((d) => descriptorName(d) === name).map((d) => byDescriptor.get(d)?.version).filter((x) => typeof x === 'string'))
+      )
+    },
     ...graphOf(
       () => (rootBlock?.deps ?? []).map((d) => byDescriptor.get(d)).filter(Boolean).map((b) => ({ package: b.name, version: b.version, node: b })),
       (b) => b.deps.map((d) => byDescriptor.get(d)),
@@ -310,10 +331,9 @@ export function overrideKeys(manager, lock, name, version) {
 // newer, judged per site:
 // - a direct site: the copy the root depends on (npm top level, pnpm root importer, yarn root
 //   workspace). A transitive copy of the same version that shared it is its own site.
-// - a transitive site: the lock no longer holds the version, and every copy of the package that
-//   its root ancestors (from `before`, and the root itself when it depended on the site) now
-//   reach is the target or newer. A site that moved to an
-//   older copy already in the lock is open.
+// - a transitive site: the lock no longer holds the version, and each dependent that resolved to
+//   the site in `before` now resolves to the target or newer, or is gone. Copies of the package
+//   that belong to other sites do not count; a site that moved to an older copy is open.
 // `before` must hold the site, else nothing is proven.
 export function closedIn(before, after, { package: name, version, target, direct = false }) {
   if (!before.versions(name).has(version)) return false
@@ -323,8 +343,5 @@ export function closedIn(before, after, { package: name, version, target, direct
     return before.rootVersion(name) === version && now !== null && atTarget(now)
   }
   if (after.versions(name).has(version)) return false
-  const ancestors = before.ancestors(name, version).map((a) => a.package)
-  // The root may depend on that copy too: its copy counts as one the site reaches.
-  const own = before.rootVersion(name) === version ? [after.rootVersion(name)].filter((v) => v !== null) : []
-  return [...after.reachable(ancestors, name), ...own].every(atTarget)
+  return before.dependents(name, version).every((d) => after.resolvedBy(d, name, before).every(atTarget))
 }

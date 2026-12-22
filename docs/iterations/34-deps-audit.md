@@ -151,8 +151,8 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    and runs the halves until it isolates each update that fails. A failing update goes to the
    residual with its log path. A bump keeps the declared range style and installs the target
    itself; another range that the target satisfies stays, and only the lock moves. After the
-   batch the script reads the lock file, per site: the root's copy for a direct finding, every
-   copy the root ancestors reach for a transitive one. A site below the target is bad with
+   batch the script reads the lock file, per site: the root's copy for a direct finding, and for a transitive one
+   what each package that depended on the copy now resolves to. A site below the target is bad with
    `why: "lock unchanged"`. A failed registry check of a parent bump is recorded in the plan
    entry (`parentCheck`) and tried again in the next round.
 8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
