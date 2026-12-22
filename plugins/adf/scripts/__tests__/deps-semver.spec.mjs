@@ -47,6 +47,24 @@ test('affects reads an OSV range: fixed excluded, last_affected included, an ope
   assert.equal(affects('1.2.9', [{ introduced: '0' }, { fixed: '1.2.6' }, { introduced: '1.3.0' }, { fixed: '1.3.2' }]), false)
 })
 
+// F4: the OSV schema recommends sorted events but does not require them; its reference
+// pseudocode sorts them, and a version at or above every `limit` is outside the range.
+test('affects and lowestFixed sort the events and honor limit, as the OSV reference pseudocode does (F4)', () => {
+  const unsorted = [{ fixed: '1.3.2' }, { introduced: '1.3.0' }, { fixed: '1.2.6' }, { introduced: '0' }]
+  assert.equal(affects('1.3.1', unsorted), true)
+  assert.equal(affects('1.2.9', unsorted), false)
+  assert.equal(affects('1.0.0', unsorted), true)
+  assert.equal(lowestFixed('1.3.0', unsorted), '1.3.2')
+  assert.equal(lowestFixed('1.0.0', unsorted), '1.2.6')
+  assert.equal(lowestFixed('1.2.7', unsorted), null)
+  const limited = [{ introduced: '0' }, { limit: '2.0.0' }]
+  assert.equal(affects('1.9.9', limited), true)
+  assert.equal(affects('2.0.0', limited), false)
+  assert.equal(affects('3.0.0', [{ introduced: '0' }, { limit: '2.0.0' }, { limit: '4.0.0' }]), true)
+  assert.equal(affects('5.0.0', [{ introduced: '0' }, { limit: '*' }]), true)
+  assert.equal(lowestFixed('2.1.0', [{ introduced: '0' }, { fixed: '3.0.0' }, { limit: '2.0.0' }]), null)
+})
+
 describe('satisfies (Ru4, finding 8)', () => {
   it('reads comparators, x-ranges, stars, hyphens, carets, tildes and ||', () => {
     const yes = [['1.2.3', '>=1.0.0'], ['1.2.3', '1.x'], ['1.2.3', '1.2.x'], ['1.2.3', '*'], ['1.2.3', ''], ['1.2.3', 'x'], ['1.2.3', '1'], ['1.2.3', '>1.2.2 <2'], ['1.2.3', '1.0.0 - 1.2.3'], ['1.2.3', '1.0 - 1.2'], ['1.2.3', '^1.0.0'], ['0.2.5', '^0.2.1'], ['1.2.9', '~1.2.0'], ['2.0.0', '<1 || >=2'], ['1.2.3', '=1.2.3'], ['1.2.3', '<=1.2.3']]

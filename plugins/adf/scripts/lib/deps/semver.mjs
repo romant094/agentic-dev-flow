@@ -37,35 +37,59 @@ export function kindOf(from, to) {
   return b.minor > a.minor ? 'minor' : 'patch'
 }
 
-export function lowestFixed(installed, events) {
-  let start = null
-  for (const e of events) {
-    if (e.introduced !== undefined) start = e.introduced
-    const end = e.fixed ?? e.last_affected
-    if (end === undefined || start === null) continue
-    const inside = (start === '0' || compare(installed, start) >= 0) && compare(installed, end) < (e.fixed ? 0 : 1)
-    if (inside) return e.fixed ?? null
-    start = null
-  }
-  return null
-}
-
-// Whether one OSV range's events put a version inside an affected interval: from an `introduced`
-// up to its `fixed` (excluded) or `last_affected` (included); an interval with no end stays open.
-export function affects(version, events) {
-  let start = null
-  for (const e of events) {
-    if (e.introduced !== undefined) start = e.introduced
-    const end = e.fixed ?? e.last_affected
-    if (end === undefined || start === null) continue
-    if (parse(end) === null || (start !== '0' && parse(start) === null)) {
-      start = null
+// The events of one OSV range as the OSV reference pseudocode reads them
+// (https://ossf.github.io/osv-schema/, "Evaluation"): sorted by version, `introduced: "0"` first,
+// an `introduced` before an end at the same version. The schema only recommends sorted events.
+// An event whose version is not semver is dropped. `limits` are the `limit` versions; `*` is no
+// limit.
+const ORDER = { introduced: 0, last_affected: 1, fixed: 2 }
+function eventsOf(events) {
+  const sorted = []
+  const limits = []
+  for (const e of events ?? []) {
+    if (e?.limit !== undefined) {
+      if (e.limit === '*' || parse(e.limit) !== null) limits.push(e.limit)
       continue
     }
-    if ((start === '0' || compare(version, start) >= 0) && compare(version, end) < (e.fixed ? 0 : 1)) return true
-    start = null
+    const kind = ['introduced', 'fixed', 'last_affected'].find((k) => e?.[k] !== undefined)
+    if (kind === undefined) continue
+    const at = e[kind]
+    if (!(kind === 'introduced' && at === '0') && parse(at) === null) continue
+    sorted.push({ kind, at })
   }
-  return start !== null && (start === '0' || (parse(start) !== null && compare(version, start) >= 0))
+  const low = (v) => (v === '0' ? '0.0.0-0' : v)
+  sorted.sort((a, b) => compare(low(a.at), low(b.at)) || ORDER[a.kind] - ORDER[b.kind])
+  return { sorted, limits }
+}
+
+// The OSV `BeforeLimits`: with no limit (an implicit `*`), true; else true when the version is
+// below at least one limit.
+const beforeLimits = (version, limits) => limits.length === 0 || limits.some((l) => l === '*' || compare(version, l) < 0)
+
+// Whether one OSV range's events put a version inside an affected interval: the OSV reference
+// walk over the sorted events, from an `introduced` up to its `fixed` (excluded) or
+// `last_affected` (included); an interval with no end stays open; a version at or above every
+// `limit` is outside.
+export function affects(version, events) {
+  const { sorted, limits } = eventsOf(events)
+  if (!beforeLimits(version, limits)) return false
+  let vulnerable = false
+  for (const e of sorted) {
+    if (e.kind === 'introduced' && (e.at === '0' || compare(version, e.at) >= 0)) vulnerable = true
+    else if (e.kind === 'fixed' && compare(version, e.at) >= 0) vulnerable = false
+    else if (e.kind === 'last_affected' && compare(version, e.at) > 0) vulnerable = false
+  }
+  return vulnerable
+}
+
+// The fix of the interval that holds the installed version: the first end event above it, when
+// that end is a `fixed`; null when the range does not hold the version or its interval ends at a
+// `last_affected` or not at all.
+export function lowestFixed(installed, events) {
+  if (!affects(installed, events)) return null
+  const { sorted } = eventsOf(events)
+  const end = sorted.find((e) => (e.kind === 'fixed' && compare(e.at, installed) > 0) || (e.kind === 'last_affected' && compare(e.at, installed) >= 0))
+  return end?.kind === 'fixed' ? end.at : null
 }
 
 // Whether a version satisfies an npm range (node-semver syntax for releases): `||` sets of
