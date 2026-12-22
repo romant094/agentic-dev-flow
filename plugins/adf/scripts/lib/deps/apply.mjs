@@ -52,6 +52,7 @@ function setOverride(pkg, path, name, target) {
 export function updateEntries(root, manager, label, list, run) {
   const pkgFile = join(root, 'package.json')
   const commands = COMMANDS[manager]
+  const workspaceRoot = existsSync(join(root, 'pnpm-workspace.yaml'))
   let overrides = false
   for (const [i, entry] of list.entries()) {
     if (entry.kind === 'override') {
@@ -64,7 +65,7 @@ export function updateEntries(root, manager, label, list, run) {
       continue
     }
     if (entry.kind !== 'refresh' && entry.direct === false) throw new Refusal(`${entry.key} is transitive: a ${entry.kind} would add it as a direct dependency; rule override, replace or fork`)
-    const ran = run(`${label}-update-${i + 1}`, entry.kind === 'refresh' ? commands.refresh(entry.package) : commands.set(entry.package, entry.target))
+    const ran = run(`${label}-update-${i + 1}`, entry.kind === 'refresh' ? commands.refresh(entry.package) : commands.set(entry.package, entry.target, { workspaceRoot }))
     if (ran.status !== 0) return ran
   }
   if (overrides) {

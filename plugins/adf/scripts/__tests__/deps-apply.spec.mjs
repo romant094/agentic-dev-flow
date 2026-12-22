@@ -38,7 +38,7 @@ function stub({ failing = [], buildFails = false } = {}) {
   const runner = (command, { cwd }) => {
     calls.push(command)
     const pkgPath = join(cwd, 'package.json')
-    const set = /^(?:npm install|pnpm add|yarn add) (\S+)@\^(\S+)$/.exec(command)
+    const set = /^(?:npm install|pnpm add(?: -w)?|yarn add) (\S+)@\^(\S+)$/.exec(command)
     if (set) {
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
       pkg.dependencies[set[1]] = `^${set[2]}`
@@ -302,5 +302,25 @@ describe('deps.mjs apply, yarn Plug\'n\'Play files', () => {
     assert.ok(files.includes('.pnp.cjs'))
     assert.ok(files.includes('.yarn/cache/pkg-a-1.0.1.zip'))
     assert.equal(git(change, 'status', '--porcelain'), '')
+  })
+})
+
+describe('deps.mjs apply, pnpm workspaces', () => {
+  // pnpm 8.15.8 refuses `pnpm add` at a workspace root without -w (ERR_PNPM_ADDING_TO_ROOT), and
+  // refuses -w outside a workspace (--workspace-root may only be used inside a workspace).
+  it('a direct bump at a pnpm workspace root runs `pnpm add -w`', async () => {
+    const { change } = setup({ manager: 'pnpm', names: ['pkg-a'] })
+    writeFileSync(join(change, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n')
+    const { runner, calls } = stub()
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.deepEqual(out.good, ['pkg-a@1.0.0'])
+    assert.ok(calls.includes('pnpm add -w pkg-a@^1.0.1'))
+  })
+
+  it('a direct bump of a single pnpm package runs `pnpm add` with no -w', async () => {
+    const { change } = setup({ manager: 'pnpm', names: ['pkg-a'] })
+    const { runner, calls } = stub()
+    await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.ok(calls.includes('pnpm add pkg-a@^1.0.1'))
   })
 })
