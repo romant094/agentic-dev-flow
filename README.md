@@ -15,6 +15,8 @@ ADF (agentic dev flow) runs each change through one cycle of commands. Each comm
 
 To install ADF in Claude Code or in Codex, see [Quick start](#quick-start).
 
+Read the user guide on the site: <https://romant094.github.io/agentic-dev-flow/>. Its source is in [`docs/guide/`](docs/guide/README.md).
+
 ## Commands
 
 Each command is a skill of the core plugin `adf`. In Codex, invoke the skill by the name that `/skills` lists. See [the Codex page](docs/guide/getting-started/codex.md#command-forms).
