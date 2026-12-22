@@ -252,6 +252,13 @@ describe('deps.mjs converge', () => {
     }
   })
 
+  it('a site whose registry check failed starts another round, to try parent again (finding 2)', async () => {
+    const change = records({ before: ['t@1'], after: ['t@1'] })
+    const e = { key: 't', keys: ['t@1'], kind: 'major', parentCheck: 'failed' }
+    write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify({ round: 1, entries: [e], loop: [], residual: [e] }))
+    assert.equal((await go(change)).next, 'round')
+  })
+
   it('an override whose lock did not change is no reason for another round', async () => {
     const change = records({ before: ['t@1'], after: ['t@1'] })
     const e = { key: 't', keys: ['t@1'], kind: 'override' }
@@ -264,18 +271,18 @@ describe('deps.mjs converge', () => {
     const change = host().change
     const deps = join(change, 'adf/changes/add-x/deps')
     const refresh = { key: 't', keys: ['t@1'], kind: 'refresh' }
-    write(join(deps, 'scan-r3.json'), JSON.stringify(scanOf(3, 't@1')))
-    write(join(deps, 'scan-r4.json'), JSON.stringify(scanOf(4, 't@1')))
-    write(join(deps, 'plan-r3.json'), JSON.stringify({ round: 3, entries: [refresh], loop: [refresh], residual: [] }))
-    assert.equal((await go(change, 3)).next, 'residual')
+    write(join(deps, 'scan-r5.json'), JSON.stringify(scanOf(5, 't@1')))
+    write(join(deps, 'scan-r6.json'), JSON.stringify(scanOf(6, 't@1')))
+    write(join(deps, 'plan-r5.json'), JSON.stringify({ round: 5, entries: [refresh], loop: [refresh], residual: [] }))
+    assert.equal((await go(change, 5)).next, 'residual')
   })
 
-  it('round 3 of 3 goes to the residual', async () => {
+  it('round 5 of 5 (the default limit) goes to the residual', async () => {
     const change = host().change
     const deps = join(change, 'adf/changes/add-x/deps')
-    write(join(deps, 'scan-r3.json'), JSON.stringify(scanOf(3, 'a@1', 'b@1')))
-    write(join(deps, 'scan-r4.json'), JSON.stringify(scanOf(4, 'b@1')))
-    assert.equal((await go(change, 3)).next, 'residual')
+    write(join(deps, 'scan-r5.json'), JSON.stringify(scanOf(5, 'a@1', 'b@1')))
+    write(join(deps, 'scan-r6.json'), JSON.stringify(scanOf(6, 'b@1')))
+    assert.equal((await go(change, 5)).next, 'residual')
   })
 
   it('a new finding from an update enters the next round', async () => {
@@ -403,6 +410,21 @@ describe('deps.mjs apply, range style (Ru4)', () => {
   })
 })
 
+describe('deps.mjs apply, another range (finding 8)', () => {
+  // npm 10.9.8 and pnpm 8.15.8 (real runs): after `npm install name@target` the range goes back
+  // into package.json, and `npm install` keeps the target in the lock under that range.
+  it('a range the target satisfies stays as it is, and the lock gets the target', async () => {
+    const pkg = `${JSON.stringify({ name: 'h', dependencies: { 'pkg-a': '>=1.0.0', 'pkg-b': '<1.0.1' } }, null, 2)}\n`
+    const { change } = setup({ names: ['pkg-a', 'pkg-b'], pkg })
+    const { runner, calls } = stub()
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.deepEqual(out.good, ['pkg-a@1.0.0', 'pkg-b@1.0.0'])
+    assert.deepEqual(calls.slice(0, 3), ['npm install pkg-a@1.0.1', 'npm install', 'npm install pkg-b@1.0.1'])
+    const saved = JSON.parse(git(change, 'show', 'HEAD:package.json'))
+    assert.deepEqual(saved.dependencies, { 'pkg-a': '>=1.0.0', 'pkg-b': '^1.0.1' })
+  })
+})
+
 describe('deps.mjs apply, parent bump (Ru3)', () => {
   it('bumps each root ancestor to its planned target in its range style, and closes the site', async () => {
     const pkg = `${JSON.stringify({ name: 'h', dependencies: { mkdirp: '0.5.1' } }, null, 2)}\n`
@@ -424,6 +446,18 @@ describe('deps.mjs apply, parent bump (Ru3)', () => {
     assert.deepEqual(out.good, ['minimist@0.0.8'])
     assert.equal(calls[0], 'npm install --save-exact mkdirp@0.5.6')
     assert.match(out.steps[0].log, /r1-update-1\.log$/)
+  })
+})
+
+describe('deps.mjs apply, a parent entry with no parents (finding 5)', () => {
+  it('refuses before any step, with no TypeError', async () => {
+    const bad = entry('qs', { kind: 'parent', direct: false })
+    const { change } = setup({ names: ['qs'], entries: [bad] })
+    const { runner, calls } = stub()
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /qs@1\.0\.0: a parent entry names no parents/)
+    assert.deepEqual(calls, [])
   })
 })
 

@@ -73,21 +73,53 @@ describe('overrideKeys (Ru1)', () => {
   })
 })
 
-describe('closedIn (Ru2)', () => {
-  const lockOf = (...versions) => ({ versions: () => new Set(versions) })
-  const site = { package: 'minimist', version: '0.0.8', target: '0.2.4' }
+describe('closedIn (Ru2): the installed version at the site is the target or newer', () => {
+  const npm = (packages) => parseLock('npm', JSON.stringify({ lockfileVersion: 3, packages }))
+  // The root depends on a and b; a pins qs 1.0.0 (nested), b takes qs ^1.0.1 (top level).
+  const BEFORE = { '': { dependencies: { a: '^1.0.0', b: '^1.0.0' } }, 'node_modules/a': { version: '1.0.0', dependencies: { qs: '1.0.0' } }, 'node_modules/a/node_modules/qs': { version: '1.0.0' }, 'node_modules/b': { version: '1.0.0', dependencies: { qs: '^1.0.1' } }, 'node_modules/qs': { version: '1.0.1' } }
+  const site = { package: 'qs', version: '1.0.0', target: '1.0.4', direct: false }
+  const after = (over) => {
+    const packages = structuredClone(BEFORE)
+    for (const [path, meta] of Object.entries(over)) {
+      if (meta === null) delete packages[path]
+      else packages[path] = meta
+    }
+    return npm(packages)
+  }
 
-  it('closed when the site version is gone and every new copy is the target or newer', () => {
-    assert.equal(closedIn(lockOf('0.0.8', '1.2.8'), lockOf('0.2.4', '1.2.8'), site), true)
-    assert.equal(closedIn(lockOf('0.0.8'), lockOf('1.2.8'), site), true)
-    assert.equal(closedIn(lockOf('0.0.8'), lockOf(), site), true)
-    // Two sites of one package in one batch: 0.0.8 -> 0.2.4 and 1.2.0 -> 1.2.6.
-    assert.equal(closedIn(lockOf('0.0.8', '1.2.0'), lockOf('0.2.4', '1.2.6'), { package: 'minimist', version: '1.2.0', target: '1.2.6' }), true)
+  it('a transitive site is closed when every copy its root ancestors reach is the target or newer', () => {
+    assert.equal(closedIn(npm(BEFORE), after({ 'node_modules/a/node_modules/qs': { version: '1.0.4' } }), site), true)
+    assert.equal(closedIn(npm(BEFORE), after({ 'node_modules/a': { version: '1.1.0' }, 'node_modules/a/node_modules/qs': null }), site), true)
   })
 
-  it('open when the lock still holds the site, the new copy is below the target, or the lock never held it', () => {
-    assert.equal(closedIn(lockOf('0.0.8'), lockOf('0.0.8'), site), false)
-    assert.equal(closedIn(lockOf('0.0.8'), lockOf('0.0.10'), site), false)
-    assert.equal(closedIn(lockOf(), lockOf(), site), false)
+  it('a transitive site that moved to an existing copy below the target is open (finding 3)', () => {
+    assert.equal(closedIn(npm(BEFORE), after({ 'node_modules/a/node_modules/qs': null }), site), false)
+  })
+
+  it('a transitive site that the lock still holds, or moved below the target, is open', () => {
+    assert.equal(closedIn(npm(BEFORE), npm(BEFORE), site), false)
+    assert.equal(closedIn(npm(BEFORE), after({ 'node_modules/a/node_modules/qs': { version: '1.0.2' } }), site), false)
+    assert.equal(closedIn(parseLock('npm', ''), parseLock('npm', ''), site), false)
+  })
+
+  // A real yarn 4.5.0 case (review finding 1): the root pins lodash 4.17.15 and async 2.6.4 takes
+  // ^4.17.14, which shares the root's block. `yarn add lodash@4.17.20` moves the root descriptor
+  // only; the async copy stays 4.17.15 and is its own transitive site.
+  const yarnLodash = (root, blocks) => parseLock('yarn', ['__metadata:', '  version: 8', '', '"app@workspace:.":', '  version: 0.0.0-use.local', '  dependencies:', '    async: "npm:2.6.4"', `    lodash: "npm:${root}"`, '', '"async@npm:2.6.4":', '  version: 2.6.4', '  dependencies:', '    lodash: "npm:^4.17.14"', '', ...blocks, ''].join('\n'))
+  const yBefore = yarnLodash('4.17.15', ['"lodash@npm:4.17.15, lodash@npm:^4.17.14":', '  version: 4.17.15'])
+  const yAfter = yarnLodash('4.17.20', ['"lodash@npm:4.17.20":', '  version: 4.17.20', '', '"lodash@npm:^4.17.14":', '  version: 4.17.15'])
+
+  it('a direct bump is closed on the root copy, though a transitive copy keeps the old version (finding 1)', () => {
+    const direct = { package: 'lodash', version: '4.17.15', target: '4.17.20', direct: true }
+    assert.equal(closedIn(yBefore, yAfter, direct), true)
+    assert.equal(closedIn(yBefore, yBefore, direct), false)
+    assert.equal(closedIn(yBefore, yAfter, { ...direct, direct: false }), false)
+  })
+
+  it('pnpm: the root importer and the ancestors give the versions', () => {
+    const pnpm = (rootV, mkdirpDep) => parseLock('pnpm', ["lockfileVersion: '6.0'", '', 'dependencies:', '  mkdirp:', '    specifier: 0.5.1', `    version: ${rootV}`, '', 'packages:', '', `  /mkdirp@${rootV}:`, '    dependencies:', `      minimist: ${mkdirpDep}`, '', `  /minimist@${mkdirpDep}:`, '    dev: false', ''].join('\n'))
+    const mm = { package: 'minimist', version: '0.0.8', target: '0.2.4', direct: false }
+    assert.equal(closedIn(pnpm('0.5.1', '0.0.8'), pnpm('0.5.6', '1.2.8'), mm), true)
+    assert.equal(closedIn(pnpm('0.5.1', '0.0.8'), pnpm('0.5.1', '0.0.8'), mm), false)
   })
 })

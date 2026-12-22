@@ -86,7 +86,7 @@ export function residualInput(root, change, { runtime = 'claude-code' } = {}) {
 function kindRefusal(item, kind) {
   if (kind === 'major' && item.direct === false) return `${item.key} is transitive: a major update would add it as a direct dependency; offer override with the major target, or replace or fork of its parent`
   if (kind === 'override' && item.direct === true) return `${item.key} is a direct dependency: npm refuses an override of it (EOVERRIDE); offer major`
-  if (kind === 'override' && item.why === 'override-ambiguous') return `${item.key}: yarn resolutions pin every installed version of ${item.package}; offer replace, fork, patch or debt`
+  if (kind === 'override' && item.why === 'override-ambiguous') return `${item.key}: no override key pins this copy of ${item.package} alone (the root or a workspace member depends on it, or the lock file has no entry for it); offer replace, fork, patch or debt`
   return null
 }
 
@@ -265,10 +265,15 @@ function applyStaged(root, change, staged, { decisions, items, settings, manager
   // Proof of closure (Ru2): the lock file now against the one staged.json saved.
   const before = parseLock(manager, staged.snapshot.lock)
   const after = readLock(root, manager)
-  const unchanged = staged.keys.filter((k) => items.has(k) && !closedIn(before, after, items.get(k)))
+  // Each staged key is a site: staged.json keeps its entry; an older staged.json falls back to
+  // the residual item, then to the key itself (name@version, no target).
+  const siteOf = (key) => staged.entries?.find((e) => e.key === key) ?? items.get(key) ?? { package: key.slice(0, key.lastIndexOf('@')), version: key.slice(key.lastIndexOf('@') + 1), target: null }
+  const unchanged = staged.keys.filter((k) => !closedIn(before, after, siteOf(k)))
   if (unchanged.length > 0) {
-    // No commit: the edits and the staged update stay in the tree for the developer.
+    // No commit: the edits and the staged update stay in the tree for the developer. The run is
+    // a record all the same; nothing changed, so it asks for no rescan.
     const bad = unchanged.map((key) => ({ key, why: 'lock unchanged' }))
+    writeRecord(root, change, nextRunRecord(root, change), { round: lastPlanRound(root, change), rescanRound: null, steps, good: [], code: [], bad, commit: null })
     return { ok: false, steps, good: [], bad, commit: null, refusal: `${failedRulings(bad)}; nothing is committed, and the staged update and the edits stay in the tree: run deps.mjs unstage, or fix the update and run deps.mjs apply --rulings again` }
   }
   const code = decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)
@@ -320,7 +325,7 @@ export function applyRulings(root, change, { runner } = {}) {
 }
 
 // The update of the major and override rulings, with no build and no suite, so the session can
-// edit the code for it before apply --rulings: writes staged.json { at, keys, snapshot }.
+// edit the code for it before apply --rulings: writes staged.json { at, keys, entries, snapshot }.
 export function stage(root, change, { runner } = {}) {
   const { decisions, items, manager } = rulingsContext(root, change)
   if (readStaged(root, change)) throw new Refusal('an update is staged already: edit the code and run deps.mjs apply --rulings, or deps.mjs unstage')
@@ -340,7 +345,8 @@ export function stage(root, change, { runner } = {}) {
   }
   const keys = entries.map((e) => e.key)
   mkdirSync(depsSdd(root, change), { recursive: true })
-  writeFileSync(stagedFile(root, change), `${JSON.stringify({ at: new Date().toISOString(), keys, snapshot }, null, 2)}\n`)
+  const sites = entries.map(({ key, package: name, version, target, direct }) => ({ key, package: name, version, target, direct }))
+  writeFileSync(stagedFile(root, change), `${JSON.stringify({ at: new Date().toISOString(), keys, entries: sites, snapshot }, null, 2)}\n`)
   return { ok: true, keys, steps, next: `edit the code for the update, commit nothing, then deps.mjs apply --rulings --change ${change}` }
 }
 

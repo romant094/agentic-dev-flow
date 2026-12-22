@@ -95,12 +95,20 @@ export function directSite({ pkg = {}, top = new Map(), manager = 'npm', finding
 // `broken` maps a site key to the log of an earlier apply that it broke; `unchanged` maps a site
 // key to the kind whose update left the lock as it was (Ru2). `top` is installedTop, `lock` the
 // parsed lock file (lock.mjs). `parentsOf(name, version)` gives the root ancestors of a site that
-// have a newer version in their major: [{ package, version, target }].
+// have a newer version in their major: { parents: [{ package, version, target }], failed } (a bare
+// list is read as no failure). A failed registry check is kept in the entry as `parentCheck:
+// "failed"` with `parentCheckReason`, and the next round asks again before an override.
 export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [] } = {}) {
   const findings = scan.findings.filter((x) => !x.rule)
   const isDirectSite = directSite({ pkg, top, manager, findings: scan.findings })
   const tried = new Map()
-  for (const e of previous?.entries ?? []) if (TRANSITIVE.has(e.kind)) tried.set(e.key, new Set([...(tried.get(e.key) ?? []), e.kind]))
+  // The sites whose last planned entry could not ask the registry: parent was not really tried.
+  const recheck = new Set()
+  for (const e of previous?.entries ?? []) {
+    if (TRANSITIVE.has(e.kind)) tried.set(e.key, new Set([...(tried.get(e.key) ?? []), e.kind]))
+    if (e.parentCheck === 'failed') recheck.add(e.key)
+    else recheck.delete(e.key)
+  }
   const groups = new Map()
   for (const f of findings) {
     const site = `${f.package}@${f.version}`
@@ -122,8 +130,15 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
       if (cap) entry.held = cap.reason
       if (isDirect || cap) entry.kind = major || cap ? 'major' : 'bump'
       else {
-        // A parent bump comes when no in-range fix is left: after a refresh, or for a major target.
-        const parents = !kinds.has('parent') && !kinds.has('override') && (major || kinds.has('refresh')) ? parentsOf(name, version) : []
+        // A parent bump comes when no in-range fix is left: after a refresh, or for a major target;
+        // and again when the last round could not ask the registry.
+        const wanted = !kinds.has('parent') && (recheck.has(site) || (!kinds.has('override') && (major || kinds.has('refresh'))))
+        const found = wanted ? parentsOf(name, version) : { parents: [], failed: null }
+        const { parents, failed } = Array.isArray(found) ? { parents: found, failed: null } : found
+        if (failed) {
+          entry.parentCheck = 'failed'
+          entry.parentCheckReason = failed
+        }
         if (parents.length > 0) {
           entry.kind = 'parent'
           entry.parents = parents
@@ -142,24 +157,30 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
 }
 
 // The root ancestors of a site with a newer version in their own major, from the lock file and the
-// registry: one `versions` step per package, logged as r<n>-versions-<name>.
+// registry: one `versions` step per package, logged as r<n>-versions-<name>. Returns { parents,
+// failed }: `failed` names the registry command that failed and its log, else null.
 function parentFinder(root, change, round, { manager, pkg, lock, runner }) {
   const declared = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
   const known = new Map()
-  const newest = (name, version) => {
+  const versionsOf = (name) => {
     if (!known.has(name)) {
       const ran = step(root, change, `r${round}-versions-${name.replace(/[^A-Za-z0-9.-]/g, '-')}`, COMMANDS[manager].versions(name), { runner, keepStdout: true })
-      known.set(name, ran.status === 0 ? parseVersions(ran.stdout) : [])
+      known.set(name, ran.status === 0 ? { list: parseVersions(ran.stdout), failed: null } : { list: [], failed: `${ran.command}: exit ${ran.status}, log ${ran.log}` })
     }
-    const same = known.get(name).filter((v) => parse(v)?.pre.length === 0 && compare(v, version) > 0 && kindOf(version, v) !== 'major')
-    return same.reduce((a, b) => (a === null || compare(b, a) > 0 ? b : a), null)
+    return known.get(name)
   }
-  return (name, version) =>
-    lock
-      .ancestors(name, version)
-      .filter((a) => declared.has(a.package) && parse(a.version ?? '') !== null)
-      .map((a) => ({ package: a.package, version: a.version, target: newest(a.package, a.version) }))
-      .filter((a) => a.target !== null)
+  return (name, version) => {
+    const parents = []
+    const failed = []
+    for (const a of lock.ancestors(name, version).filter((x) => declared.has(x.package) && parse(x.version ?? '') !== null)) {
+      const { list, failed: why } = versionsOf(a.package)
+      if (why) failed.push(why)
+      const same = list.filter((v) => parse(v)?.pre.length === 0 && compare(v, a.version) > 0 && kindOf(a.version, v) !== 'major')
+      const target = same.reduce((x, y) => (x === null || compare(y, x) > 0 ? y : x), null)
+      if (target !== null) parents.push({ package: a.package, version: a.version, target })
+    }
+    return { parents, failed: failed.length > 0 ? failed.join('; ') : null }
+  }
 }
 
 export function plan(root, change, round, { runner } = {}) {

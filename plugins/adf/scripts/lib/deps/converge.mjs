@@ -36,6 +36,8 @@ export function converge(root, change, round, { maxRounds }) {
   // (Ruling 7, Ru3).
   const broke = new Set((readRecord(root, change, `apply-r${round}.json`)?.bad ?? []).filter((b) => !goesOn(plan, b)).map((b) => b.key))
   const refreshing = new Set((plan?.loop ?? []).filter((e) => STEPS_ON.has(e.kind) && !broke.has(e.key)).flatMap((e) => e.keys ?? []))
+  // A site whose registry check failed tries the parent bump again next round.
+  for (const e of plan?.entries ?? []) if (e.parentCheck === 'failed') for (const k of e.keys ?? []) refreshing.add(k)
   let next = 'round'
   if (open.length === 0) next = residual ? 'residual' : 'done'
   else if (round + 1 > maxRounds) next = 'residual'

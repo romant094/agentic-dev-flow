@@ -50,7 +50,7 @@ export const DEFAULTS = Object.freeze({
   deps: null
 })
 // The fields of `deps` when the key or a field is absent (the schema's description says what each does).
-export const DEPS_DEFAULTS = Object.freeze({ packageManager: null, buildCommand: null, runtimeScope: 'dependencies', bundleStats: null, maxRounds: 3, hold: [], exclude: [], accept: [] })
+export const DEPS_DEFAULTS = Object.freeze({ packageManager: null, buildCommand: null, runtimeScope: 'dependencies', bundleStats: null, maxRounds: 5, hold: [], exclude: [], accept: [] })
 export const KEYS = Object.keys(DEFAULTS)
 // What /adf:init writes into a new project: every key, the test-first proof on with no share.
 export const INITIAL = Object.freeze({ ...DEFAULTS, testFirstShares: [] })

@@ -61,6 +61,41 @@ export function pnpmRoot(lines) {
 
 const addTo = (map, key, value) => map.set(key, new Set([...(map.get(key) ?? []), value]))
 
+// The graph questions every parser answers, from its root dependencies ([{ package, version,
+// node }]), the children of a node and the name and version of a node:
+// - ancestors(name, version): the root dependencies whose subtree holds that copy;
+// - rootVersion(name): the version of the copy the root itself depends on, or null;
+// - reachable(rootNames, name): the versions of `name` that those root dependencies reach.
+function graphOf(rootsOf, children, info) {
+  const walk = (start, visit) => {
+    const seen = new Set()
+    const stack = [start]
+    while (stack.length > 0) {
+      const at = stack.pop()
+      if (at === null || at === undefined || seen.has(at)) continue
+      seen.add(at)
+      if (visit(at) === false) return
+      stack.push(...children(at))
+    }
+  }
+  return {
+    ancestors(name, version) {
+      const roots = rootsOf().filter((r) => r.package !== name)
+      return ancestorsIn(roots, children, (node) => info(node)?.name === name && info(node)?.version === version)
+    },
+    rootVersion: (name) => rootsOf().find((r) => r.package === name)?.version ?? null,
+    reachable(rootNames, name) {
+      const out = new Set()
+      for (const r of rootsOf().filter((x) => rootNames.includes(x.package))) {
+        walk(r.node, (node) => {
+          if (node !== r.node && info(node)?.name === name && typeof info(node)?.version === 'string') out.add(info(node).version)
+        })
+      }
+      return out
+    }
+  }
+}
+
 // Depth-first from each root dependency: the root dependencies whose subtree holds the node `goal`.
 function ancestorsIn(roots, children, isGoal) {
   const out = []
@@ -125,7 +160,6 @@ function npmLock(text) {
     const name = nameOf(path)
     if (name && typeof meta?.version === 'string') addTo(versions, name, meta.version)
   }
-  const isCopy = (path, name, version) => nameOf(path) === name && packages[path]?.version === version
   return {
     versions: (name) => versions.get(name) ?? new Set(),
     names: () => [...versions.keys()],
@@ -143,10 +177,11 @@ function npmLock(text) {
       }
       return [...out.values()]
     },
-    ancestors(name, version) {
-      const roots = depNames('').filter((d) => d !== name).map((d) => ({ package: d, node: resolve('', d) })).filter((r) => r.node !== null).map((r) => ({ ...r, version: packages[r.node]?.version }))
-      return ancestorsIn(roots, (path) => depNames(path).map((d) => resolve(path, d)), (path) => isCopy(path, name, version))
-    },
+    ...graphOf(
+      () => depNames('').map((d) => ({ package: d, node: resolve('', d) })).filter((r) => r.node !== null).map((r) => ({ ...r, version: packages[r.node]?.version })),
+      (path) => depNames(path).map((d) => resolve(path, d)),
+      (path) => ({ name: nameOf(path), version: packages[path]?.version })
+    ),
     descriptors: () => []
   }
 }
@@ -187,10 +222,14 @@ function pnpmLock(text) {
     versions: (name) => versions.get(name) ?? new Set(),
     names: () => [...versions.keys()],
     parents: () => null,
-    ancestors(name, version) {
-      const roots = [...root].filter(([d]) => d !== name).map(([d, v]) => ({ package: d, version: v, node: `${d}@${v}` }))
-      return ancestorsIn(roots, (id) => [...(edges.get(id) ?? [])].map(([d, v]) => `${d}@${v}`), (id) => id === `${name}@${version}`)
-    },
+    ...graphOf(
+      () => [...root].map(([d, v]) => ({ package: d, version: v, node: `${d}@${v}` })),
+      (id) => [...(edges.get(id) ?? [])].map(([d, v]) => `${d}@${v}`),
+      (id) => {
+        const at = id.lastIndexOf('@')
+        return at > 0 ? { name: id.slice(0, at), version: id.slice(at + 1) } : null
+      }
+    ),
     descriptors: () => []
   }
 }
@@ -230,10 +269,11 @@ function yarnLock(text) {
     versions: (name) => versions.get(name) ?? new Set(),
     names: () => [...versions.keys()],
     parents: () => null,
-    ancestors(name, version) {
-      const roots = (rootBlock?.deps ?? []).map((d) => byDescriptor.get(d)).filter((b) => b && b.name !== name).map((b) => ({ package: b.name, version: b.version, node: b }))
-      return ancestorsIn(roots, (b) => b.deps.map((d) => byDescriptor.get(d)), (b) => isCopy(b, name, version))
-    },
+    ...graphOf(
+      () => (rootBlock?.deps ?? []).map((d) => byDescriptor.get(d)).filter(Boolean).map((b) => ({ package: b.name, version: b.version, node: b })),
+      (b) => b.deps.map((d) => byDescriptor.get(d)),
+      (b) => ({ name: b.name, version: b.version })
+    ),
     // The descriptors of the blocks that resolve `name` to `version`.
     descriptors: (name, version) => blocks.filter((b) => isCopy(b, name, version)).flatMap((b) => b.descriptors)
   }
@@ -266,13 +306,25 @@ export function overrideKeys(manager, lock, name, version) {
   return parents !== null && parents.length > 0 ? parents.map((p) => [`${p.package}@${p.version}`, name]) : null
 }
 
-// Ruling Ru2: an update reached the lock when `before` held the site, `after` holds no copy at the
-// site's version, and no copy the update added lies between the site and its target (a copy
-// below the site comes from another site of the same package in the batch).
-export function closedIn(before, after, { package: name, version, target }) {
-  const was = before.versions(name)
-  const now = after.versions(name)
-  if (!was.has(version) || now.has(version)) return false
-  if (target === null || target === undefined || parse(target) === null || parse(version) === null) return true
-  return [...now].filter((v) => !was.has(v)).every((v) => parse(v) === null || compare(v, version) < 0 || compare(v, target) >= 0)
+// Ruling Ru2: an update closed its site when the installed version at the site is the target or
+// newer, judged per site:
+// - a direct site: the copy the root depends on (npm top level, pnpm root importer, yarn root
+//   workspace). A transitive copy of the same version that shared it is its own site.
+// - a transitive site: the lock no longer holds the version, and every copy of the package that
+//   its root ancestors (from `before`, and the root itself when it depended on the site) now
+//   reach is the target or newer. A site that moved to an
+//   older copy already in the lock is open.
+// `before` must hold the site, else nothing is proven.
+export function closedIn(before, after, { package: name, version, target, direct = false }) {
+  if (!before.versions(name).has(version)) return false
+  const atTarget = (v) => target === null || target === undefined || parse(target) === null || (parse(v) !== null && compare(v, target) >= 0)
+  if (direct === true) {
+    const now = after.rootVersion(name)
+    return before.rootVersion(name) === version && now !== null && atTarget(now)
+  }
+  if (after.versions(name).has(version)) return false
+  const ancestors = before.ancestors(name, version).map((a) => a.package)
+  // The root may depend on that copy too: its copy counts as one the site reaches.
+  const own = before.rootVersion(name) === version ? [after.rootVersion(name)].filter((v) => v !== null) : []
+  return [...after.reachable(ancestors, name), ...own].every(atTarget)
 }

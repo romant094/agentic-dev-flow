@@ -117,7 +117,7 @@ test('deps is null by default and takes the documented object', () => {
   const other = tmp()
   recordDeps(other, { buildCommand: 'npm run build' })
   assert.equal(recordDeps(other, { packageManager: 'pnpm' }).value.buildCommand, 'npm run build')
-  assert.equal(depsOf(DEFAULTS).maxRounds, 3)
+  assert.equal(depsOf(DEFAULTS).maxRounds, 5)
 })
 
 test('settingsOf reads a settings text over the defaults and names the given place in an error', () => {

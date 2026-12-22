@@ -63,8 +63,16 @@ test('set keeps the declared range style and pins the target', () => {
 })
 
 test('rangeStyle reads the declared range of the root manifest', () => {
-  const pkg = { dependencies: { a: '1.2.3', b: '^1.2.3', c: '~1.2.3', d: '=1.2.3', e: '>=1.0.0' }, devDependencies: { f: '1.0.0' } }
-  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => rangeStyle(pkg, n)), ['exact', 'caret', 'tilde', 'exact', 'caret', 'exact', 'caret'])
+  const pkg = { dependencies: { a: '1.2.3', b: '^1.2.3', c: '~1.2.3', d: '=1.2.3', e: '>=1.0.0', h: '1.x', i: '*', j: '<1.2.4' }, devDependencies: { f: '1.0.0' } }
+  const styles = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'].map((n) => rangeStyle(pkg, n, '1.2.5'))
+  // Any other range keeps its text when the target satisfies it, else it becomes a caret (finding 8).
+  assert.deepEqual(styles, ['exact', 'caret', 'tilde', 'exact', 'keep', 'exact', 'caret', 'keep', 'keep', 'caret'])
+})
+
+// yarn 4.5.0 (real run): `yarn set resolution` pins the lock descriptor of the declared range, so
+// the manifest keeps `>=4.0.0`, `4.x` or `*`.
+test('set with the keep style: yarn pins the declared descriptor, quoted for the shell', () => {
+  assert.equal(COMMANDS.yarn.set('lodash', '4.17.20', { style: 'keep', range: '>=4.0.0' }), "yarn set resolution 'lodash@npm:>=4.0.0' npm:4.17.20")
 })
 
 test('the versions command and its JSON: npm and pnpm print an array or one string, yarn an object', () => {

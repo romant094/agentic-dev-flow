@@ -139,6 +139,7 @@
           }
         },
         "maxRounds": {
+          "description": "The most rounds of the update loop. The default is 5: a transitive finding needs up to three rounds (refresh, parent, override), and one that an update brings in starts later.",
           "type": "integer",
           "minimum": 1
         },

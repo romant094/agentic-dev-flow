@@ -49,3 +49,82 @@ export function lowestFixed(installed, events) {
   }
   return null
 }
+
+// Whether a version satisfies an npm range (node-semver syntax for releases): `||` sets of
+// space-separated comparators, `<`, `<=`, `>`, `>=`, `=`, x-ranges (`1.x`, `1`, `*`, ''),
+// hyphens (`1.0.0 - 1.2`), carets and tildes. A range it cannot read is false.
+const PARTIAL = /^v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-[0-9A-Za-z.-]+)?$/
+
+function partialOf(text) {
+  const m = PARTIAL.exec(text)
+  if (!m) return null
+  const nums = [m[1], m[2], m[3]].map((x) => (x === undefined || /^[xX*]$/.test(x) ? null : Number(x)))
+  const known = nums.indexOf(null) === -1 ? 3 : nums.indexOf(null)
+  if (nums.slice(known).some((x) => x !== null)) return null
+  return { nums, known }
+}
+
+// [lower inclusive, upper exclusive] of a partial version: 1.2 is [1.2.0, 1.3.0).
+const low = ({ nums, known }) => [0, 1, 2].map((i) => (i < known ? nums[i] : 0)).join('.')
+const high = ({ nums, known }) => {
+  if (known === 0) return null
+  if (known === 3) return null
+  const out = nums.slice(0, known)
+  out[known - 1] += 1
+  return [...out, ...Array(3 - known).fill(0)].join('.')
+}
+
+function comparator(token) {
+  const m = /^(<=|>=|<|>|=|\^|~)?\s*(.*)$/.exec(token)
+  const [op = '', rest] = [m[1], m[2]]
+  const p = partialOf(rest)
+  if (p === null) return null
+  const lo = low(p)
+  const hi = high(p)
+  const ge = (x) => (v) => compare(v, x) >= 0
+  const lt = (x) => (v) => compare(v, x) < 0
+  const all = () => true
+  if (op === '^') {
+    const [a, b, c] = [p.nums[0] ?? 0, p.nums[1] ?? 0, p.nums[2] ?? 0]
+    let upper
+    if (a > 0 || p.known === 1) upper = `${a + 1}.0.0`
+    else if (b > 0 || p.known === 2) upper = `0.${b + 1}.0`
+    else upper = `0.0.${c + 1}`
+    return p.known === 0 ? [all] : [ge(lo), lt(upper)]
+  }
+  if (op === '~') {
+    if (p.known === 0) return [all]
+    const upper = p.known === 1 ? `${p.nums[0] + 1}.0.0` : `${p.nums[0]}.${p.nums[1] + 1}.0`
+    return [ge(lo), lt(upper)]
+  }
+  if (op === '' || op === '=') return p.known === 0 ? [all] : p.known === 3 ? [(v) => compare(v, lo) === 0] : [ge(lo), lt(hi)]
+  if (op === '>=') return [ge(lo)]
+  if (op === '<') return p.known === 0 ? [() => false] : [lt(lo)]
+  if (op === '>') return p.known === 0 ? [() => false] : p.known === 3 ? [(v) => compare(v, lo) > 0] : [ge(hi)]
+  if (op === '<=') return p.known === 0 ? [all] : p.known === 3 ? [(v) => compare(v, lo) <= 0] : [lt(hi)]
+  return null
+}
+
+export function satisfies(version, range) {
+  if (parse(version) === null || typeof range !== 'string') return false
+  return range.split('||').some((set) => {
+    const text = set.trim()
+    const hyphen = /^(\S+)\s+-\s+(\S+)$/.exec(text)
+    let tests
+    if (hyphen) {
+      const a = partialOf(hyphen[1])
+      const b = partialOf(hyphen[2])
+      if (a === null || b === null) return false
+      tests = [(v) => compare(v, low(a)) >= 0, b.known === 3 ? (v) => compare(v, low(b)) <= 0 : b.known === 0 ? () => true : (v) => compare(v, high(b)) < 0]
+    } else {
+      const parts = text === '' ? ['*'] : text.replace(/(<=|>=|<|>|=|\^|~)\s+/g, '$1').split(/\s+/)
+      tests = []
+      for (const part of parts) {
+        const got = comparator(part)
+        if (got === null) return false
+        tests.push(...got)
+      }
+    }
+    return tests.every((t) => t(version))
+  })
+}

@@ -1,7 +1,7 @@
 // lib/deps/semver.mjs: precedence, the kind of a step, the lowest fixed version of an OSV range.
-import { test } from 'node:test'
+import { describe, it, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compare, kindOf, lowestFixed, parse } from '../lib/deps/semver.mjs'
+import { compare, kindOf, lowestFixed, parse, satisfies } from '../lib/deps/semver.mjs'
 
 test('compare orders by semver 2.0 precedence', () => {
   assert.equal(compare('1.2.3', '1.10.0'), -1)
@@ -32,4 +32,13 @@ test('lowestFixed picks the fix of the range that holds the installed version', 
   assert.equal(lowestFixed('1.2.0', two), '1.2.6')
   assert.equal(lowestFixed('1.2.7', two), null)
   assert.equal(lowestFixed('1.0.0', [{ introduced: '0' }, { last_affected: '2.0.0' }]), null)
+})
+
+describe('satisfies (Ru4, finding 8)', () => {
+  it('reads comparators, x-ranges, stars, hyphens, carets, tildes and ||', () => {
+    const yes = [['1.2.3', '>=1.0.0'], ['1.2.3', '1.x'], ['1.2.3', '1.2.x'], ['1.2.3', '*'], ['1.2.3', ''], ['1.2.3', 'x'], ['1.2.3', '1'], ['1.2.3', '>1.2.2 <2'], ['1.2.3', '1.0.0 - 1.2.3'], ['1.2.3', '1.0 - 1.2'], ['1.2.3', '^1.0.0'], ['0.2.5', '^0.2.1'], ['1.2.9', '~1.2.0'], ['2.0.0', '<1 || >=2'], ['1.2.3', '=1.2.3'], ['1.2.3', '<=1.2.3']]
+    const no = [['2.0.0', '1.x'], ['1.3.0', '1.2.x'], ['1.2.3', '<1.2.3'], ['0.3.0', '^0.2.1'], ['1.3.0', '~1.2.0'], ['1.5.0', '<1 || >=2'], ['1.2.4', '1.0.0 - 1.2.3'], ['1.2.3', 'latest'], ['1.2.3', 'npm:other@1']]
+    for (const [v, r] of yes) assert.equal(satisfies(v, r), true, `${v} ${r}`)
+    for (const [v, r] of no) assert.equal(satisfies(v, r), false, `${v} ${r}`)
+  })
 })

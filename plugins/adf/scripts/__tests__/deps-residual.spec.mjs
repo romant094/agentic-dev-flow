@@ -410,6 +410,17 @@ describe('rulingSites, an override that no key scopes to one copy', () => {
     assert.deepEqual(rulingSites(change, 'add-x').map((i) => [i.key, i.kind, i.why]), [['qs@6.0.0', 'override', 'override-ambiguous']])
   })
 
+  it('decide refuses an override of an ambiguous site with the reason after Ru1 (finding 4)', async () => {
+    const { change } = host()
+    commitIn(change, 'package.json', JSON.stringify({ name: 'h', dependencies: { other: '^1.0.0' } }), 'pkg')
+    commitIn(change, 'package-lock.json', JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { other: '^1.0.0', qs: '6.0.0' } }, 'node_modules/qs': { version: '6.0.0' }, 'node_modules/other': { version: '1.0.0', dependencies: { qs: '^5.0.0' } }, 'node_modules/other/node_modules/qs': { version: '5.2.0' } } }), 'lock')
+    write(join(change, 'adf/changes/add-x/deps/scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [qs] }))
+    const out = await decideIn(change, [{ key: 'qs@6.0.0', kind: 'override', note: '' }])
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /qs@6\.0\.0: no override key pins this copy of qs alone/)
+    assert.doesNotMatch(out.errors.join('\n'), /yarn/)
+  })
+
   it('a yarn lock with a second copy takes the descriptor of the site, so the override is not ambiguous (Ru1)', () => {
     const { change } = host()
     commitIn(change, 'package.json', JSON.stringify({ name: 'h', dependencies: { other: '^1.0.0' } }), 'pkg')
@@ -466,7 +477,21 @@ describe('deps.mjs apply --rulings, proof of closure (Ru2)', () => {
     assert.equal(readFileSync(join(change, 'src/b.js'), 'utf8'), 'export const b = 1\n')
     assert.deepEqual(JSON.parse(readFileSync(join(change, 'package.json'), 'utf8')).overrides, { qs: '2.0.0' })
     assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), true)
-    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings-1.json')), false)
+    // The refusal is a record too (finding 6): the run is in the history, with no rescan.
+    const saved = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/apply-rulings-1.json'), 'utf8'))
+    assert.deepEqual([saved.good, saved.bad, saved.commit, saved.rescanRound], [[], [{ key: 'qs@1.0.0', why: 'lock unchanged' }], null, null])
+  })
+
+  it('a staged key that no residual item holds any more is checked for closure too (finding 6)', async () => {
+    const change = overrideQs()
+    await decideIn(change, [{ key: 'qs@1.0.0', kind: 'override', note: 'go' }])
+    const stub = managerStub({ names: NAMES, stays: ['qs'] })
+    assert.equal((await run(['stage', '--change', 'add-x', '--root', change], { runner: stub.runner })).ok, true)
+    const scan = join(change, 'adf/changes/add-x/deps/scan-r1.json')
+    writeFileSync(scan, JSON.stringify({ ...JSON.parse(readFileSync(scan, 'utf8')), findings: [] }))
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: stub.runner })
+    assert.equal(out.ok, false)
+    assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
   })
 
   it('a ruling whose findings carry no advisory id names the keys in the commit subject', async () => {

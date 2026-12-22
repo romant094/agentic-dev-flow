@@ -10,7 +10,7 @@ import { Refusal } from './baseline.mjs'
 import { changedPaths, depsSdd, logsDir, PNP_FILES, readRecord, step, writeRecord } from './exec.mjs'
 import { refuseMain } from './isolate.mjs'
 import { closedIn, overrideKeys, readLock } from './lock.mjs'
-import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD, rangeStyle } from './manager.mjs'
+import { chooseManager, COMMANDS, declaredRange, LOCKFILES, OVERRIDE_FIELD, rangeStyle } from './manager.mjs'
 
 // Halves the list: a passing half stays applied and is good, a failing single entry is bad.
 // `tryBatch(list)` applies the list on top of what is good, runs it and restores on a failure.
@@ -66,7 +66,16 @@ export function updateEntries(root, change, manager, label, list, run) {
   const pkgFile = join(root, 'package.json')
   const commands = COMMANDS[manager]
   const workspaceRoot = existsSync(join(root, 'pnpm-workspace.yaml'))
-  const set = (name, target) => commands.set(name, target, { workspaceRoot, style: rangeStyle(JSON.parse(readText(pkgFile)), name) })
+  // The steps of one set: a command, or `{ range }` that writes the declared range back (Ru4,
+  // the keep style of npm and pnpm, followed by the install).
+  const set = (name, target) => {
+    const pkg = JSON.parse(readText(pkgFile))
+    const style = rangeStyle(pkg, name, target)
+    const declared = declaredRange(pkg, name)
+    if (style !== 'keep') return [commands.set(name, target, { workspaceRoot, style })]
+    if (manager === 'yarn') return [commands.set(name, target, { style, range: declared.range })]
+    return [commands.set(name, target, { workspaceRoot, style: 'caret' }), { name, ...declared }, commands.install]
+  }
   let overrides = false
   let n = 0
   for (const [i, entry] of list.entries()) {
@@ -85,8 +94,14 @@ export function updateEntries(root, change, manager, label, list, run) {
       continue
     }
     if (entry.kind !== 'refresh' && entry.kind !== 'parent' && entry.direct === false) throw new Refusal(`${entry.key} is transitive: a ${entry.kind} would add it as a direct dependency; rule override, replace or fork`)
-    const commandsOf = entry.kind === 'refresh' ? [commands.refresh(entry.package)] : entry.kind === 'parent' ? entry.parents.map((p) => set(p.package, p.target)) : [set(entry.package, entry.target)]
+    const commandsOf = entry.kind === 'refresh' ? [commands.refresh(entry.package)] : entry.kind === 'parent' ? entry.parents.flatMap((p) => set(p.package, p.target)) : set(entry.package, entry.target)
     for (const command of commandsOf) {
+      if (typeof command !== 'string') {
+        const pkg = JSON.parse(readText(pkgFile))
+        pkg[command.field] = { ...(pkg[command.field] ?? {}), [command.name]: command.range }
+        writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`)
+        continue
+      }
       n += 1
       const ran = run(`${label}-update-${n}`, command)
       if (ran.status !== 0) return ran
@@ -154,6 +169,8 @@ export function applyBatch(root, change, round, entries, { runner, label: prefix
   }
   // Back to the start of the batch: package.json, the lock file and a clean install. The lock
   // file must then be the one of the start.
+  // A malformed entry refuses before any step runs.
+  for (const e of entries) if (e.kind === 'parent' && (!Array.isArray(e.parents) || e.parents.length === 0)) throw new Refusal(`${e.key}: a parent entry names no parents; run deps.mjs plan again`)
   const start = { pkg: readText(pkgFile), lock: readText(lockFile) }
   let restores = 0
   const restoreStart = () => {

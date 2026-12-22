@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
+import { readSchema, validateJson } from '../lib/json-schema.mjs'
 import { parseLock } from '../lib/deps/lock.mjs'
 import { installedTop, planFindings } from '../lib/deps/plan.mjs'
 import { NPM_LOCK, YARN_LOCK } from './deps-locks.mjs'
@@ -242,6 +243,17 @@ describe('planFindings, parent bump (Ru3)', () => {
     assert.equal(held[0].kind, 'major')
   })
 
+  it('a failed registry check is recorded in the entry, and the next round tries parent again before override (finding 2)', () => {
+    const offline = () => ({ parents: [], failed: 'npm view mkdirp versions --json: exit 1, log adf/changes/c/deps/logs/r2-versions-mkdirp.log' })
+    const [e] = planFindings(scanOf(mm('1.2.6')), { pkg, parentsOf: offline, previous: prev('refresh') })
+    assert.deepEqual([e.kind, e.parentCheck, e.parentCheckReason], ['override', 'failed', 'npm view mkdirp versions --json: exit 1, log adf/changes/c/deps/logs/r2-versions-mkdirp.log'])
+    const retry = { entries: [{ key: 'minimist@1.2.0', kind: 'refresh' }, { key: 'minimist@1.2.0', kind: 'override', parentCheck: 'failed' }] }
+    const [next] = planFindings(scanOf(mm('1.2.6')), { pkg, parentsOf: () => mkdirp, previous: retry })
+    assert.deepEqual([next.kind, next.parents, next.parentCheck], ['parent', mkdirp, undefined])
+    const [major] = planFindings(scanOf(mm('2.0.0')), { pkg, parentsOf: offline })
+    assert.deepEqual([major.kind, major.parentCheck], ['major', 'failed'])
+  })
+
   it('an update whose lock did not change parks the same kind again as lock-unchanged', () => {
     const f = finding({ package: 'qs', key: 'qs@6.0.0', version: '6.0.0', affected: fixedIn('6.0.4') })
     const previous = { entries: [{ key: 'qs@6.0.0', kind: 'override' }] }
@@ -341,6 +353,21 @@ describe('deps.mjs plan', () => {
     assert.deepEqual(out.loop.map((e) => [e.key, e.kind, e.target, e.parents]), [['minimist@0.0.8', 'parent', '0.2.4', [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }]]])
   })
 
+  it('offline, the plan records the failed registry check in the entry and its log (finding 2)', async () => {
+    const root = setup()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { mkdirp: '0.5.1', rc: '1.2.8' } }))
+    writeFileSync(join(root, 'package-lock.json'), NPM_LOCK)
+    const dir = join(root, 'adf', 'changes', 'c', 'deps')
+    mkdirSync(dir, { recursive: true })
+    const mm = finding({ package: 'minimist', key: 'minimist@0.0.8#G', version: '0.0.8', affected: fixedIn('0.2.4') })
+    writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [mm] }))
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: () => ({ status: 1, stdout: '', stderr: 'ENOTFOUND registry.npmjs.org' }) })
+    assert.equal(out.ok, true, out.refusal)
+    const [e] = out.entries
+    assert.deepEqual([e.kind, e.parentCheck], ['major', 'failed'])
+    assert.equal(e.parentCheckReason, 'npm view mkdirp versions --json: exit 1, log adf/changes/c/deps/logs/r1-versions-mkdirp.log')
+  })
+
   it('an override whose lock did not change goes to the residual as lock-unchanged; a refresh goes on', async () => {
     const root = setup()
     const dir = join(root, 'adf', 'changes', 'c', 'deps')
@@ -354,6 +381,15 @@ describe('deps.mjs plan', () => {
     assert.equal(out.ok, true, out.refusal)
     assert.deepEqual(out.residual.map((x) => [x.key, x.kind, x.why, x.broke]), [['qs@1.0.0', 'override', 'lock-unchanged', undefined]])
     assert.deepEqual(out.loop.map((x) => [x.key, x.kind]), [['ms@1.0.0', 'override']])
+  })
+
+  it('the plan schema needs a non-empty parents list for kind parent (finding 5)', () => {
+    const schema = readSchema(join(import.meta.dirname, '..', '..', 'schema', 'deps', 'plan.schema.json'))
+    const e = { key: 'm@1.0.0', keys: ['m@1.0.0'], package: 'm', version: '1.0.0', target: '2.0.0', kind: 'parent', direct: false, class: 'runtime-high', gate: true }
+    const record = (entry) => ({ round: 1, entries: [entry], loop: [entry], residual: [] })
+    assert.notDeepEqual(validateJson(schema, record(e)), [])
+    assert.notDeepEqual(validateJson(schema, record({ ...e, parents: [] })), [])
+    assert.deepEqual(validateJson(schema, record({ ...e, parents: [{ package: 'p', version: '1.0.0', target: '1.0.1' }] })), [])
   })
 
   it('refuses without a scan record', async () => {

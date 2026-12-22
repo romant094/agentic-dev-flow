@@ -15,6 +15,7 @@
     "entry": {
       "type": "object",
       "additionalProperties": false,
+      "allOf": [{ "if": { "properties": { "kind": { "const": "parent" } } }, "then": { "required": ["parents"] } }],
       "required": ["key", "keys", "package", "version", "target", "kind", "direct", "class", "gate"],
       "properties": {
         "key": { "type": "string", "minLength": 1 },
@@ -29,6 +30,8 @@
         "held": { "type": "string" },
         "broke": { "type": "string" },
         "why": { "type": "string", "enum": ["override-ambiguous", "lock-unchanged"] },
+        "parentCheck": { "description": "failed: the registry check for a parent bump failed; the next round asks again.", "type": "string", "enum": ["failed"] },
+        "parentCheckReason": { "description": "the registry command that failed and its log.", "type": "string", "minLength": 1 },
         "parents": {
           "description": "kind parent: the root dependencies that lead to the site, each bumped to the newest version in its major.",
           "type": "array",

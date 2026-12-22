@@ -150,11 +150,14 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    script restores `package.json` and the lock file and bisects the batch: it halves the batch
    and runs the halves until it isolates each update that fails. A failing update goes to the
    residual with its log path. A bump keeps the declared range style and installs the target
-   itself. After the batch the script reads the lock file: an update whose site the lock still
-   holds, or holds below the target, is bad with `why: "lock unchanged"`.
+   itself; another range that the target satisfies stays, and only the lock moves. After the
+   batch the script reads the lock file, per site: the root's copy for a direct finding, every
+   copy the root ancestors reach for a transitive one. A site below the target is bad with
+   `why: "lock unchanged"`. A failed registry check of a parent bump is recorded in the plan
+   entry (`parentCheck`) and tried again in the next round.
 8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
    holds findings and the round closed at least one; `residual` when a round closed none, or at
-   `deps.maxRounds` (default 3); `done` when the gate is clean and no residual is left. New
+   `deps.maxRounds` (default 5); `done` when the gate is clean and no residual is left. New
    findings that an update brought in enter the next `plan` like any other.
 9. **Residual.** `deps.mjs residual-input` writes one compact prompt from the records: each open
    finding, its plan entry, the advisory text, the changelog range of a major update, and the
@@ -232,7 +235,7 @@ A new key `deps` in `schema/settings.schema.json`. `/adf:init` asks for it in a 
   "buildCommand": "npm run build",
   "runtimeScope": "dependencies",
   "bundleStats": null,
-  "maxRounds": 3,
+  "maxRounds": 5,
   "hold": [{ "package": "react", "maxMajor": 18, "reason": "the move to 19 is its own change" }],
   "exclude": [{ "package": "legacy-lib", "reason": "...", "until": "2027-03-01" }],
   "accept": [{ "id": "GHSA-xxxx-xxxx-xxxx", "reason": "not_affected: ...", "until": "2027-03-01" }]
