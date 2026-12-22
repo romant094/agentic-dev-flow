@@ -44,7 +44,7 @@ A block is an area of the code. A block id is in kebab-case. `debt.mjs add --blo
 
 ### An entry
 
-A block index holds tables with these columns: `ID`, `Title`, `Anchors`, `Class`, `Source`, `Tracker`. A last column `Precedent` is optional.
+A block index holds tables with these columns: `ID`, `Title`, `Anchors`, `Class`, `Source`, `Tracker`. The columns `Due` and `Precedent` are optional, in that order after `Tracker`.
 
 | Column | Meaning |
 |---|---|
@@ -53,13 +53,14 @@ A block index holds tables with these columns: `ID`, `Title`, `Anchors`, `Class`
 | `Class` | `defect` (the code is wrong), `debt` (a compromise taken knowingly) or `decision` (a decision still to be made). |
 | `Source` | The change or the store that the entry came from. |
 | `Tracker` | The key of the tracker issue that mirrors the entry. It is empty until a tracker plugin writes it. |
+| `Due` | The date, `YYYY-MM-DD`, that a policy set for the entry, such as the due date of a [/adf:deps-audit](../cycle/deps-audit.md) debt. `debt.mjs add --due` writes it. |
 | `Precedent` | The id of a resolved entry whose fix this entry may reuse. |
 
-The tree has no status, assignee, priority or estimate column. The tree owns the content of the debt. A tracker plugin owns the planning.
+The tree has no status, assignee, priority or estimate column. A `Due` date is a fact of the entry, not a plan. The tree owns the content of the debt. A tracker plugin owns the planning.
 
 ### Resolved debt
 
-When a change resolves an entry, `/adf:archive` moves its row to `resolved.md` of the block. The `resolved.md` table has the columns `ID`, `Title`, `Anchors`, `Class`, `Tracker`, `Resolved by` and `Date`. It drops the `Source` and `Precedent` columns of the block index. Later changes read how the debt was fixed. Open-debt counts ignore a resolved row.
+When a change resolves an entry, `/adf:archive` moves its row to `resolved.md` of the block. The `resolved.md` table has the columns `ID`, `Title`, `Anchors`, `Class`, `Tracker`, `Resolved by` and `Date`. It drops the `Source`, `Due` and `Precedent` columns of the block index. Later changes read how the debt was fixed. Open-debt counts ignore a resolved row.
 
 ### ADF records
 

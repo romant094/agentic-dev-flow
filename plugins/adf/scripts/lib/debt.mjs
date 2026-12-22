@@ -23,9 +23,16 @@ export const ADF_BLOCK = 'adf'
 export const LEGACY_ADF_BLOCK = 'flow'
 const isAdfBlock = (block) => block === ADF_BLOCK || block === LEGACY_ADF_BLOCK
 export const DEBT_COLUMNS = ['ID', 'Title', 'Anchors', 'Class', 'Source', 'Tracker']
-// The optional last column of a block's table: the resolved entry whose fix this one may reuse.
+// The optional columns of a block's table, in this order after Tracker: the date a policy set for
+// the entry (the dependency audit's due-dated debt), and the resolved entry whose fix this one may
+// reuse.
+export const DUE = 'Due'
 export const PRECEDENT = 'Precedent'
-const PRECEDENT_COLUMNS = [...DEBT_COLUMNS, PRECEDENT]
+const OPTIONAL_COLUMNS = [DUE, PRECEDENT]
+// The column lists a block's table may have: the base, then each optional subset in order.
+const BLOCK_COLUMNS = [[], [DUE], [PRECEDENT], [DUE, PRECEDENT]].map((extra) => [...DEBT_COLUMNS, ...extra])
+// The columns of a new table for an entry: the optional ones it fills.
+const columnsFor = ({ due, precedent }) => [...DEBT_COLUMNS, ...(due !== null ? [DUE] : []), ...(precedent !== null ? [PRECEDENT] : [])]
 // A block's resolved debt, beside its index.
 export const RESOLVED_FILE = 'resolved.md'
 export const RESOLVED_COLUMNS = ['ID', 'Title', 'Anchors', 'Class', 'Tracker', 'Resolved by', 'Date']
@@ -36,8 +43,9 @@ export const DEBT_CLASSES = ['defect', 'debt', 'decision']
 export const ADF_CLASSES = ['defect', 'deferred wording', 'decision']
 const ADF_COVERS = "Defects of the flow's own plugins, kept here until the maintainer files them upstream"
 // A column the tree never carries: planning belongs to the tracker, and a count disagrees with
-// the rows as soon as one changes.
-const PLANNING = /^(status|state|assignee|owner|priority|estimate|effort|due|deadline|sprint|milestone|count|total|points)$/i
+// the rows as soon as one changes. `Due` is no planning column: it is the date a policy set for the
+// entry when it was written, not a plan.
+const PLANNING = /^(status|state|assignee|owner|priority|estimate|effort|deadline|sprint|milestone|count|total|points)$/i
 // A number of entries stated in prose or a heading.
 const COUNT = /\b\d+\s+(?:open\s+)?(?:entries|entry|items|rows|records)\b/i
 const BLOCK_ID = /^[a-z][a-z0-9-]*$/
@@ -184,6 +192,7 @@ function entryOf(block, columns, cells, subBlock) {
     class: at('Class'),
     source: at('Source'),
     tracker: key(at('Tracker')),
+    due: key(at(DUE)),
     precedent: key(uncode(at(PRECEDENT)))
   }
 }
@@ -204,19 +213,19 @@ function resolvedOf(block, columns, cells) {
   }
 }
 
-// Why a table's columns are refused, or null when they are the expected ones (followed by
-// `optional` when given): the expected and the found header, and the rename that fixes them
-// when one column differs, as `Jira` written for `Tracker`.
-function columnsError(found, expected, optional = null) {
-  const accepted = optional ? [expected, [...expected, optional]] : [expected]
+// Why a table's columns are refused, or null when they are the expected ones (followed by the
+// `optional` ones, each or both, in order): the expected and the found header, and the rename
+// that fixes them when one column differs, as `Jira` written for `Tracker`.
+function columnsError(found, expected, optional = []) {
+  const accepted = optional.length === 0 ? [expected] : BLOCK_COLUMNS
   if (accepted.some((c) => c.join('|') === found.join('|'))) return null
   const near = accepted.find((c) => c.length === found.length && c.filter((name, i) => name !== found[i]).length === 1)
   const at = near ? near.findIndex((name, i) => name !== found[i]) : -1
-  return `the columns must be ${expected.join(' | ')}${optional ? `, optionally followed by ${optional}` : ''}, not ${found.join(' | ')}${near ? `; rename the column ${found[at]} to ${near[at]}` : ''}`
+  return `the columns must be ${expected.join(' | ')}${optional.length ? `, optionally followed by ${optional.join(', ')} in that order` : ''}, not ${found.join(' | ')}${near ? `; rename the column ${found[at]} to ${near[at]}` : ''}`
 }
 
 // The reader refuses a table it cannot read, rather than skip its rows silently.
-function refuseColumns(tree, file, table, expected, optional) {
+function refuseColumns(tree, file, table, expected, optional = []) {
   const error = columnsError(table.columns, expected, optional)
   if (error) throw new Error(`the debt tree is invalid: ${relative(tree, file)}:${table.header + 1} ${error}; run debt.mjs check`)
 }
@@ -269,7 +278,7 @@ export function listTree(tree, { kind } = {}) {
       bodyFiles: blockKind === 'adf' ? [] : block.others.map((f) => `${block.id}/${f}`)
     })
     for (const table of tables) {
-      refuseColumns(tree, block.index, table, blockKind === 'adf' ? ADF_COLUMNS : DEBT_COLUMNS, blockKind === 'adf' ? null : PRECEDENT)
+      refuseColumns(tree, block.index, table, blockKind === 'adf' ? ADF_COLUMNS : DEBT_COLUMNS, blockKind === 'adf' ? [] : OPTIONAL_COLUMNS)
       for (const row of table.rows) {
         const entry = entryOf(block.id, table.columns, row.cells, table.subBlock)
         if (entry.kind === 'adf') entry.body = adfBody(tree, block.id, entry.id)
@@ -363,7 +372,7 @@ export function checkTree(tree) {
     for (const table of block.page.tables) {
       const planning = table.columns.filter((c) => PLANNING.test(c))
       if (planning.length) err(block.index, table.header, `columns ${planning.join(', ')} hold planning or a count, which the tracker owns`)
-      const columnsWrong = columnsError(table.columns, expected, adf ? null : PRECEDENT)
+      const columnsWrong = columnsError(table.columns, expected, adf ? [] : OPTIONAL_COLUMNS)
       if (columnsWrong) {
         err(block.index, table.header, columnsWrong)
         continue
@@ -374,6 +383,7 @@ export function checkTree(tree) {
         if (!checkRow(block.index, row, entry)) continue
         if (!entry.source) err(block.index, row.line, `${entry.id} has no source`)
         if (entry.precedent) precedents.push({ line: row.line, file: block.index, entry })
+        if (!adf && entry.due !== null && !DATE.test(entry.due)) err(block.index, row.line, `${entry.id}: due "${entry.due}" is not YYYY-MM-DD`)
         // A filed URL is one record's; a tracker key may mirror a group of debt entries.
         if (adf && entry.filed) {
           if (filed.has(entry.filed)) err(block.index, row.line, `${entry.id} shares the filed issue ${entry.filed} with ${filed.get(entry.filed)}`)
@@ -524,17 +534,21 @@ function tableColumns(file, subBlock) {
   return parsePage(read(file)).tables.find((t) => t.subBlock === subBlock)?.columns ?? null
 }
 
-// Give the block's table for `subBlock` the Precedent column when it has none: its header, its
-// separator and every row get the cell, empty. A table written before the column stays valid.
-function addPrecedentColumn(file, subBlock) {
+// Give the block's table for `subBlock` an optional column (Due or Precedent) when it has none,
+// at its place in the order: its header, its separator and every row get the cell, empty. A table
+// written before the column stays valid.
+function addOptionalColumn(file, subBlock, column) {
   if (!existsSync(file)) return
   const page = parsePage(read(file))
   const table = page.tables.find((t) => t.subBlock === subBlock)
-  if (!table || table.columns.includes(PRECEDENT)) return
+  if (!table || table.columns.includes(column)) return
+  const at = column === DUE && table.columns.includes(PRECEDENT) ? table.columns.indexOf(PRECEDENT) : table.columns.length
+  const insert = (cells, cell) => [...cells.slice(0, at), cell, ...cells.slice(at)]
   const list = page.lines
-  list[table.header] = formatRow([...table.columns, PRECEDENT])
-  list[table.header + 1] = separator([...table.columns, PRECEDENT])
-  for (const row of table.rows) list[row.line] = formatRow([...row.cells, ''])
+  const columns = insert(table.columns, column)
+  list[table.header] = formatRow(columns)
+  list[table.header + 1] = separator(columns)
+  for (const row of table.rows) list[row.line] = formatRow(insert(row.cells, ''))
   save(file, list)
 }
 
@@ -546,8 +560,9 @@ const oneLine = (name, value) => {
 
 // A product debt entry. Adding an entry already present (same block, title and source) changes
 // nothing and returns it, so a re-run of archive does not file it twice. `precedent` names a
-// resolved entry, a row of some block's resolved.md, whose fix this one may reuse.
-export function addEntry(tree, { block, title, anchors, class: cls, source, subBlock = null, covers = null, precedent = null }) {
+// resolved entry, a row of some block's resolved.md, whose fix this one may reuse. `due` is the
+// date a policy set for the entry (YYYY-MM-DD), in the Due column.
+export function addEntry(tree, { block, title, anchors, class: cls, source, subBlock = null, covers = null, precedent = null, due = null }) {
   if (!BLOCK_ID.test(block ?? '')) throw new Error(`block "${block}" is not a kebab-case name`)
   if (isAdfBlock(block)) throw new Error(`the block ${block} holds ADF records; write them with debt.mjs adf`)
   title = oneLine('title', title)
@@ -556,6 +571,7 @@ export function addEntry(tree, { block, title, anchors, class: cls, source, subB
   if (!Array.isArray(anchors) || anchors.length === 0) throw new Error('at least one anchor is required')
   for (const a of anchors) if (a.includes('`') || a.includes('\n')) throw new Error(`anchor "${a}" must be one line without backticks`)
   if (subBlock !== null) subBlock = oneLine('sub-block', subBlock)
+  if (due !== null && !DATE.test(due)) throw new Error(`due "${due}" is not YYYY-MM-DD`)
   const listed = listTree(tree)
   if (precedent !== null) {
     precedent = oneLine('precedent', precedent)
@@ -569,9 +585,10 @@ export function addEntry(tree, { block, title, anchors, class: cls, source, subB
   mkdirSync(dir, { recursive: true })
   const id = nextId(tree, block)
   const file = join(dir, BLOCK_INDEX)
-  if (precedent !== null) addPrecedentColumn(file, subBlock)
-  const columns = tableColumns(file, subBlock) ?? (precedent !== null ? PRECEDENT_COLUMNS : DEBT_COLUMNS)
-  const cells = [code(id), title, anchors.map(code).join(', '), cls, source, '', ...(columns.includes(PRECEDENT) ? [precedent !== null ? code(precedent) : ''] : [])]
+  if (due !== null) addOptionalColumn(file, subBlock, DUE)
+  if (precedent !== null) addOptionalColumn(file, subBlock, PRECEDENT)
+  const columns = tableColumns(file, subBlock) ?? columnsFor({ due, precedent })
+  const cells = [code(id), title, anchors.map(code).join(', '), cls, source, '', ...(columns.includes(DUE) ? [due ?? ''] : []), ...(columns.includes(PRECEDENT) ? [precedent !== null ? code(precedent) : ''] : [])]
   insertRow(file, columns, formatRow(cells), subBlock)
   setLastId(file, id)
   const entry = listTree(tree).entries.find((e) => e.id === id)
