@@ -72,3 +72,25 @@ workflow deploys it on a release tag.
 - [ ] Step 1: Write the workflow.
 - [ ] Step 2: Run `npm test`; expect a pass.
 - [ ] Step 3: Commit.
+
+### Task 4: The translation widget
+
+**Files:**
+- Create: `site/src/translate/core.mjs` (markers, parse check, hash; no DOM),
+  `site/src/translate/page.mjs` (DOM walk, Translator API, cache, widget state),
+  `site/src/components/SocialIcons.astro`
+- Test: `site/scripts/__tests__/translate-core.spec.mjs`
+- Modify: `site/astro.config.mjs` (`components.SocialIcons`), `package.json` is unchanged
+  (the glob covers the new spec)
+
+**Interfaces:**
+- `toMarked(nodes)` → string; `fromMarked(text, { atoms, wraps })` → nodes or `null`;
+  `hash(text)` → string. A node is `{ t: 'text', v }`, `{ t: 'atom', id }` or
+  `{ t: 'wrap', id, children }`.
+
+- [ ] Step 1: Tests: round trip, a lost marker, a doubled marker, a crossed nesting, text around
+  markers, the hash is stable.
+- [ ] Step 2: Write `core.mjs`; run the tests.
+- [ ] Step 3: Write `page.mjs` and the component; build; check that the widget is hidden with no
+  `Translator`.
+- [ ] Step 4: Commit.

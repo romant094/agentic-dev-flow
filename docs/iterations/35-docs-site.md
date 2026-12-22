@@ -100,6 +100,39 @@ One manual step, by the developer: Settings → Pages → Source → "GitHub Act
 - A run of the sync over the real guide in `npm test`: every page converts and every link resolves.
 - `npm run build` in `site/`, run once on this branch; the CI job runs it on every deploy.
 
+### Translation widget
+
+Settled with the developer (2026-12-22): a language select in the header translates the page in
+the reader's browser; the choice is kept in `localStorage` and applies on every page. The engine is
+the browser's Translator API. Where the API is missing, the widget is not shown.
+
+Facts checked (2026-12-22, https://developer.chrome.com/docs/ai/translator-api, updated
+2026-12-02): Chrome 138+ and Edge 148+ on desktop ship `Translator`; Firefox and Safari do not.
+`Translator.availability({ sourceLanguage, targetLanguage })` returns `unavailable`,
+`downloadable` or `available`; `create()` needs a user activation when a model must be downloaded;
+translations run one after another; `translate()` throws `QuotaExceededError` above
+`translator.inputQuota`. Mozilla's position on the API is negative and WebKit has none
+(https://www.locize.com/blog/browser-translates). A model in the page (`@huggingface/transformers`
+with Opus-MT, about 110 MB per language pair) and a cloud API behind a proxy were rejected.
+
+- The widget overrides Starlight's `SocialIcons`: the select, then the default icons. It stays
+  hidden unless `'Translator' in self`.
+- Languages: English (original), ru, es, de, fr, pt, it, zh, ja, ko. A language whose
+  `availability()` is `unavailable` shows a message and goes back to English.
+- What is translated: the page title, the page content and the table of contents. Code (`pre`,
+  `code`, `kbd`) and the sidebar are not.
+- The unit of translation is a block (`p`, `li`, `h1`–`h6`, `td`, `th`, `dt`, `dd`, a TOC link).
+  A block is written as text with markers: `⟦n⟧` for a code element, `⟦n⟧…⟦/n⟧` around another
+  inline element, so links and emphasis survive. A script checks that the reply holds every marker
+  once and properly nested; otherwise the block is translated one text node at a time.
+- The language is stored as `adf-lang`; each translated block is cached in `localStorage` under the
+  language and a hash of the block's text. English reloads the page.
+- When the model needs a download and the page has no user activation, the widget shows a button;
+  one click starts the download and the translation. The widget shows the progress.
+- The search stays in English.
+- The pure functions (markers, parse check, hash) have unit tests in `npm test`. The API itself
+  is checked by hand in Chrome: automated Chrome can report it unavailable.
+
 ## Not in scope
 
 - New pages, a landing page with new text, a blog, translations.
@@ -121,3 +154,9 @@ Checked on branch `feat/docs-site`, 2026-12-22:
   time only.
 - Not yet checked: the first deploy. It needs the Pages source "GitHub Actions" and a run of the
   workflow.
+- Translation widget: `npm test` 2432 tests, 2427 pass, 0 fail, with the 9 tests of
+  `translate-core.spec.mjs`. Headless Chrome on a copy of `dist/` with a stub `Translator` (upper
+  case) and `adf-lang` set to `ru`: the widget shows, `<html lang>` becomes `ru`, the title, the
+  paragraphs, the links (with their `href`) and the table of contents are translated, and every
+  `<code>` keeps its text. Without `Translator` the widget stays `hidden`.
+- Not yet checked: the real Translator API in Chrome, by the developer.
