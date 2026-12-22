@@ -17,7 +17,7 @@ import { changedPaths, depsSdd, PNP_FILES, readRecord, recordsDir, step, writeRe
 import { refuseMain } from './isolate.mjs'
 import { chooseManager, COMMANDS, LOCKFILES } from './manager.mjs'
 import { lastPlanRound, lastScanRound, rulingSites } from './sites.mjs'
-import { FIX_KINDS, OPEN_STATES, openState, rulingRecord, rulingRuns } from './status.mjs'
+import { OPEN_STATES, openState, rulingRecord, rulingRuns } from './status.mjs'
 
 const SCHEMA_DIR = join(import.meta.dirname, '..', '..', '..', 'schema')
 export const RESIDUAL_SCHEMA = join(SCHEMA_DIR, DEPS_ROLES['deps-residual'].schema)
@@ -150,6 +150,8 @@ export function decide(root, change, { file }) {
     return { ok: false, errors: [`${file} is unreadable: ${error.message}`] }
   }
   if (input === null || !Array.isArray(input.rulings)) return { ok: false, errors: ['the file must hold { "rulings": [...] }'] }
+  // A new ruling while an update is staged would not be carried out by the staged run.
+  if (readStaged(root, change)) return { ok: false, errors: ['an update is staged; run apply --rulings or unstage first'] }
   const items = residualItems(root, change)
   const byKey = new Map(items.map((i) => [i.key, i]))
   const judged = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i.options.map((o) => o.kind)]))
@@ -184,11 +186,9 @@ export function decide(root, change, { file }) {
 }
 
 const CODE_KINDS = new Set(['patch', 'fork', 'replace'])
-// The rulings no `apply --rulings` run has carried out yet (Ru5).
-const pendingRulings = (root, change, decisions) => {
-  const runs = Math.max(0, ...rulingRuns(root, change))
-  return decisions.rulings.filter((r) => FIX_KINDS.has(r.kind) && (r.run ?? 0) >= runs)
-}
+// The rulings no `apply --rulings` run has carried out yet (Ru5): the `pending` sites of the one
+// open-state function (Ru6).
+const pendingRulings = (root, change) => openState(root, change).sites.filter((s) => s.state === 'pending').map((s) => s.ruling)
 const nextRunRecord = (root, change) => rulingRecord(Math.max(0, ...rulingRuns(root, change)) + 1)
 
 // The refusal for the rulings whose update failed or left the lock as it was (Ru2), or null.
@@ -209,7 +209,7 @@ function rulingsContext(root, change) {
   const chosen = chooseManager(root, depsOf(settings).packageManager)
   if (!chosen.manager) throw new Refusal(chosen.refusal ?? chosen.ask.question)
   // Only the rulings no run has carried out yet run now.
-  return { decisions: { ...decisions, rulings: pendingRulings(root, change, decisions) }, items: new Map(residualItems(root, change).map((i) => [i.key, i])), settings, manager: chosen.manager }
+  return { decisions: { ...decisions, rulings: pendingRulings(root, change) }, items: new Map(residualItems(root, change).map((i) => [i.key, i])), settings, manager: chosen.manager }
 }
 
 // The update entries of the major and override rulings.

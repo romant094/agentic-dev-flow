@@ -248,6 +248,35 @@ describe('a transitive item and a direct item', () => {
 })
 
 describe('deps.mjs stage, apply --rulings and unstage', () => {
+  it('decide refuses while an update is staged, and a pending ruling no run carried out is carried out next (review 1)', async () => {
+    const { change } = setup()
+    const deps = join(change, 'adf/changes/add-x/deps')
+    // pkg-c is ruled debt first; minimist major is staged.
+    await decideIn(change, [MAJOR[0], MAJOR[1], { key: 'pkg-c@1.0.0', kind: 'debt', note: '' }])
+    const calls = []
+    assert.equal((await run(['stage', '--change', 'add-x', '--root', change], { runner: manager(calls) })).ok, true)
+    const refused = await decideIn(change, [{ key: 'pkg-c@1.0.0', kind: 'major', note: 'now' }])
+    assert.equal(refused.ok, false)
+    assert.match(refused.errors.join('\n'), /an update is staged; run apply --rulings or unstage first/)
+    const staged = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(staged.ok, true, staged.refusal)
+    // A ruling that the staged run did not carry out (an older decide) stays pending, and the next
+    // run carries it out: status and apply --rulings read one definition, so no loop.
+    const decisions = JSON.parse(readFileSync(join(deps, 'decisions.json'), 'utf8'))
+    writeFileSync(join(deps, 'decisions.json'), JSON.stringify({ rulings: decisions.rulings.map((r) => (r.key === 'pkg-c@1.0.0' ? { ...r, kind: 'major', run: 0 } : r)) }))
+    write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: ['lodash', 'pkg-c'].map(finding) }))
+    write(join(deps, 'converge-r1.json'), JSON.stringify({ round: 1, next: 'residual', open: [], closed: [], introduced: [] }))
+    write(join(change, 'adf/changes/add-x/deps/baseline.json'), JSON.stringify({ build: { status: 0 }, tests: { status: 0 } }))
+    assert.equal((await run(['status', '--change', 'add-x', '--root', change])).step, 'rulings')
+    calls.length = 0
+    const next = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(next.ok, true, next.refusal)
+    assert.deepEqual(next.good, ['pkg-c@1.0.0'])
+    assert.ok(calls.includes('npm install pkg-c@1.0.1'), calls.join('\n'))
+    write(join(deps, 'scan-r3.json'), JSON.stringify({ round: 3, findings: ['lodash'].map(finding) }))
+    assert.equal((await run(['status', '--change', 'add-x', '--root', change])).step, 'review')
+  })
+
   it('stage updates without a build, the session edits, and apply --rulings commits it all', async () => {
     const { change } = setup()
     const calls = []
