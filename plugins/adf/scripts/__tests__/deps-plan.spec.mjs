@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
 import { readSchema, validateJson } from '../lib/json-schema.mjs'
 import { parseLock } from '../lib/deps/lock.mjs'
-import { affectedBy, installedTop, osvQuery, planFindings, safeVersion } from '../lib/deps/plan.mjs'
+import { affectedBy, installedTop, OSV_PAGES, OSV_QUERY_URL, osvRequest, planFindings, safeVersion } from '../lib/deps/plan.mjs'
 import { NPM_LOCK, YARN_LOCK } from './deps-locks.mjs'
 
 const fixedIn = (fixed) => [{ id: 'GHSA-x', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }]
@@ -22,11 +22,20 @@ const top = new Map([['lodash', '4.17.0']])
 // The OSV answer for lodash, trimmed from a real query (2026-12-22), and its published versions.
 const LODASH_OSV = readFileSync(join(import.meta.dirname, 'fixtures', 'deps', 'osv-query-lodash.json'), 'utf8')
 const LODASH_VERSIONS = '["4.17.15","4.17.19","4.17.20","4.17.21","4.17.23","4.18.0","4.18.1"]'
-// A runner for the plan's registry and OSV calls: `answers` maps a command to its stdout; any
-// other command answers an empty list (no versions, no advisories).
+// A runner for the plan's registry calls: `answers` maps a command to its stdout; any other
+// command answers an empty list (no versions).
 const stubRunner = (answers = {}, calls = []) => (command) => {
   calls.push(command)
-  return { status: 0, stdout: answers[command] ?? (command.startsWith('curl ') ? '{}' : '[]'), stderr: '' }
+  return { status: 0, stdout: answers[command] ?? '[]', stderr: '' }
+}
+// A fetcher for the plan's OSV queries: `pages` maps a package name to its answer texts, one per
+// page, the page token being the page's index; any other package answers no advisory. `requests`
+// gets each URL and request body.
+const osvStub = (pages = {}, requests = []) => async (url, init) => {
+  const body = JSON.parse(init.body)
+  requests.push({ url, method: init.method, body })
+  const texts = pages[body.package.name] ?? ['{}']
+  return { ok: true, status: 200, text: async () => texts[Number(body.page_token ?? 0)] }
 }
 
 describe('planFindings', () => {
@@ -278,21 +287,23 @@ describe('the safe target (N1)', () => {
   it('the lowest published version at or above the lowest fix that no known advisory holds', () => {
     assert.equal(affectedBy(vulns, 'lodash', '4.18.0'), true)
     assert.equal(affectedBy(vulns, 'lodash', '4.18.1'), false)
-    assert.deepEqual(safeVersion('lodash', '4.18.0', { versions, vulns }), { target: '4.18.1', failed: null })
+    assert.deepEqual(safeVersion('lodash', '4.18.0', { versions, vulns }), { target: '4.18.1', failed: null, unsafeBy: ['GHSA-f23m-r3pf-42rh'] })
     // Every lodash release below 4.18.1 is inside some advisory; with only GHSA-f23m, 4.17.21 is safe.
-    assert.deepEqual(safeVersion('lodash', '4.17.10', { versions, vulns }), { target: '4.18.1', failed: null })
-    assert.deepEqual(safeVersion('lodash', '4.17.21', { versions, vulns: vulns.filter((v) => v.id === 'GHSA-f23m-r3pf-42rh') }), { target: '4.17.21', failed: null })
-    assert.deepEqual(safeVersion('lodash', '4.18.0', { versions: [...versions, '4.18.2-rc.1'], vulns }), { target: '4.18.1', failed: null })
+    assert.equal(safeVersion('lodash', '4.17.10', { versions, vulns }).target, '4.18.1')
+    assert.deepEqual(safeVersion('lodash', '4.17.21', { versions, vulns: vulns.filter((v) => v.id === 'GHSA-f23m-r3pf-42rh') }), { target: '4.17.21', failed: null, unsafeBy: [] })
+    assert.deepEqual(safeVersion('lodash', '4.18.0', { versions: [...versions, '4.18.2-rc.1'], vulns }), { target: '4.18.1', failed: null, unsafeBy: ['GHSA-f23m-r3pf-42rh'] })
     const none = safeVersion('lodash', '4.18.0', { versions: ['4.18.0'], vulns })
-    assert.deepEqual(none, { target: '4.18.0', failed: 'no published version of lodash from 4.18.0 up is outside every known advisory' })
+    assert.deepEqual(none, { target: '4.18.0', failed: 'no published version of lodash from 4.18.0 up is outside every known advisory', unsafeBy: [] })
     assert.equal(affectedBy([{ ...vulns[0], withdrawn: '2026-01-01T00:00:00Z' }], 'lodash', '4.17.0'), false)
     assert.equal(affectedBy(vulns, 'other', '4.18.0'), false)
   })
 
-  it('the plan raises the target to the safe version and keeps the lowest fix; a safe version in a higher major makes it major', () => {
-    const f = finding({ key: 'lodash@4.17.15#A', version: '4.17.15', affected: fixedIn('4.18.0') })
-    const [e] = planFindings(scanOf(f), { pkg, top: new Map([['lodash', '4.17.15']]), safeTarget: () => ({ target: '4.18.1', failed: null }) })
-    assert.deepEqual([e.kind, e.target, e.lowestFix, e.targetCheck], ['bump', '4.18.1', '4.18.0', undefined])
+  it('the plan raises the target to the safe version and keeps the lowest fix with its evidence (F7); a safe version in a higher major makes it major', () => {
+    const f = finding({ key: 'lodash@4.17.15#A', version: '4.17.15', affected: [...fixedIn('4.17.21'), { id: 'GHSA-y', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.18.0' }] }] }] })
+    const [e] = planFindings(scanOf(f), { pkg, top: new Map([['lodash', '4.17.15']]), safeTarget: () => ({ target: '4.18.1', failed: null, unsafeBy: ['GHSA-f23m-r3pf-42rh'] }) })
+    assert.deepEqual([e.kind, e.target, e.lowestFix, e.unsafeBy, e.targetCheck], ['bump', '4.18.1', { version: '4.18.0', advisory: 'GHSA-y' }, ['GHSA-f23m-r3pf-42rh'], undefined])
+    const schema = readSchema(join(import.meta.dirname, '..', '..', 'schema', 'deps', 'plan.schema.json'))
+    assert.deepEqual(validateJson(schema, { round: 1, entries: [e], loop: [e], residual: [] }), [])
     const [same] = planFindings(scanOf(f), { pkg, top: new Map([['lodash', '4.17.15']]), safeTarget: (name, lowest) => ({ target: lowest, failed: null }) })
     assert.equal('lowestFix' in same, false)
     const [major] = planFindings(scanOf(f), { pkg, top: new Map([['lodash', '4.17.15']]), safeTarget: () => ({ target: '5.0.1', failed: null }) })
@@ -305,9 +316,10 @@ describe('the safe target (N1)', () => {
     assert.deepEqual([e.kind, e.target, e.targetCheck, e.targetCheckReason], ['bump', '4.17.21', 'failed', 'the OSV query for lodash: exit 6'])
   })
 
-  it('the OSV query is one POST of the package and its ecosystem', () => {
-    assert.equal(osvQuery('lodash'), `curl -sS --fail -X POST -H 'Content-Type: application/json' --data '{"package":{"name":"lodash","ecosystem":"npm"}}' https://api.osv.dev/v1/query`)
-    assert.match(osvQuery("it's"), /--data '\{"package":\{"name":"it'\\''s"/)
+  it('the OSV query is one POST of the package and its ecosystem, and a next page sends its token', () => {
+    assert.equal(OSV_QUERY_URL, 'https://api.osv.dev/v1/query')
+    assert.deepEqual(osvRequest("it's"), { package: { name: "it's", ecosystem: 'npm' } })
+    assert.deepEqual(osvRequest('lodash', 't2'), { package: { name: 'lodash', ecosystem: 'npm' }, page_token: 't2' })
   })
 })
 
@@ -362,7 +374,7 @@ describe('deps.mjs plan', () => {
   it('writes plan-r<n>.json with the loop and the residual', async () => {
     const root = setup()
     writeScan(root, 1)
-    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: stubRunner() })
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: stubRunner(), fetcher: osvStub() })
     assert.equal(out.ok, true)
     assert.equal(out.loop.length, 1)
     assert.deepEqual(out.residual, [])
@@ -376,7 +388,7 @@ describe('deps.mjs plan', () => {
     writeScan(root, 2)
     const dir = join(root, 'adf', 'changes', 'c', 'deps')
     writeFileSync(join(dir, 'apply-r1.json'), JSON.stringify({ round: 1, steps: [], good: [], bad: [{ key: 'lodash@4.17.0', log: 'adf/changes/c/deps/logs/r1-tests.log' }], commit: null }))
-    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner: stubRunner() })
+    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner: stubRunner(), fetcher: osvStub() })
     assert.equal(out.ok, true)
     assert.deepEqual(out.loop, [])
     assert.equal(out.residual.length, 1)
@@ -393,9 +405,11 @@ describe('deps.mjs plan', () => {
     writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [mm] }))
     const calls = []
     const runner = stubRunner({ 'npm view mkdirp versions --json': '["0.5.0","0.5.1","0.5.6","1.0.0-beta","1.0.4"]', 'npm view minimist versions --json': '["0.0.8","0.2.4","1.2.8"]' }, calls)
-    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner })
+    const requests = []
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: osvStub({}, requests) })
     assert.equal(out.ok, true, out.refusal)
-    assert.deepEqual(calls, ['npm view minimist versions --json', osvQuery('minimist'), 'npm view mkdirp versions --json'])
+    assert.deepEqual(calls, ['npm view minimist versions --json', 'npm view mkdirp versions --json'])
+    assert.deepEqual(requests.map((r) => r.body.package.name), ['minimist'])
     assert.deepEqual(out.loop.map((e) => [e.key, e.kind, e.target, e.parents]), [['minimist@0.0.8', 'parent', '0.2.4', [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }]]])
   })
 
@@ -409,17 +423,62 @@ describe('deps.mjs plan', () => {
     const b = finding({ key: 'lodash@4.17.15#B', version: '4.17.15', affected: fixedIn('4.18.0') })
     writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [a, b] }))
     const calls = []
-    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: stubRunner({ 'npm view lodash versions --json': LODASH_VERSIONS, [osvQuery('lodash')]: LODASH_OSV }, calls) })
+    const requests = []
+    const runner = stubRunner({ 'npm view lodash versions --json': LODASH_VERSIONS }, calls)
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: osvStub({ lodash: [LODASH_OSV] }, requests) })
     assert.equal(out.ok, true, out.refusal)
-    assert.deepEqual(calls, ['npm view lodash versions --json', osvQuery('lodash')])
-    assert.deepEqual(out.loop.map((e) => [e.key, e.kind, e.target, e.lowestFix]), [['lodash@4.17.15', 'bump', '4.18.1', '4.18.0']])
-    assert.equal(readFileSync(join(dir, 'logs', 'r1-osv-lodash.log'), 'utf8'), LODASH_OSV)
-    // OSV down: the target stays the lowest fix, and the entry says why.
-    const down = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: (command) => (command.startsWith('curl ') ? { status: 6, stdout: '', stderr: 'Could not resolve host' } : { status: 0, stdout: LODASH_VERSIONS, stderr: '' }) })
-    assert.deepEqual([down.entries[0].target, down.entries[0].targetCheck, down.entries[0].targetCheckReason], ['4.18.0', 'failed', 'the OSV query for lodash (https://api.osv.dev/v1/query): exit 6, log adf/changes/c/deps/logs/r1-osv-lodash.log'])
-    // A partial OSV answer is no answer.
-    const partial = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: stubRunner({ 'npm view lodash versions --json': LODASH_VERSIONS, [osvQuery('lodash')]: '{"vulns":[],"next_page_token":"x"}' }) })
-    assert.deepEqual([partial.entries[0].target, partial.entries[0].targetCheck], ['4.18.0', 'failed'])
+    assert.deepEqual(calls, ['npm view lodash versions --json'])
+    assert.deepEqual(requests, [{ url: OSV_QUERY_URL, method: 'POST', body: { package: { name: 'lodash', ecosystem: 'npm' } } }])
+    assert.deepEqual(out.loop.map((e) => [e.key, e.kind, e.target, e.lowestFix, e.unsafeBy]), [['lodash@4.17.15', 'bump', '4.18.1', { version: '4.18.0', advisory: 'GHSA-x' }, ['GHSA-f23m-r3pf-42rh']]])
+    // The log holds the request and the answer, like a step's output.
+    const log = readFileSync(join(dir, 'logs', 'r1-osv-lodash.log'), 'utf8')
+    assert.equal(log, `POST ${OSV_QUERY_URL}\n{"package":{"name":"lodash","ecosystem":"npm"}}\nHTTP 200\n${LODASH_OSV}\n`)
+    // OSV down or slow: the target stays the lowest fix, and the entry says why.
+    const down = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: async () => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }) } })
+    assert.deepEqual([down.entries[0].target, down.entries[0].targetCheck, down.entries[0].targetCheckReason], ['4.18.0', 'failed', 'the OSV query for lodash (https://api.osv.dev/v1/query): TimeoutError: The operation was aborted due to timeout, log adf/changes/c/deps/logs/r1-osv-lodash.log'])
+    const refused = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: async () => ({ ok: false, status: 503, text: async () => 'busy' }) })
+    assert.deepEqual([refused.entries[0].target, refused.entries[0].targetCheckReason], ['4.18.0', 'the OSV query for lodash (https://api.osv.dev/v1/query): HTTP 503, log adf/changes/c/deps/logs/r1-osv-lodash.log'])
+  })
+
+  it('the plan follows the OSV pages, and more than OSV_PAGES pages is a recorded failure (F8)', async () => {
+    const root = setup()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { lodash: '4.17.15' } }))
+    writeFileSync(join(root, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/lodash': { version: '4.17.15' } } }))
+    const dir = join(root, 'adf', 'changes', 'c', 'deps')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [finding({ key: 'lodash@4.17.15#A', version: '4.17.15', affected: fixedIn('4.18.0') })] }))
+    const runner = stubRunner({ 'npm view lodash versions --json': LODASH_VERSIONS })
+    // Page 1 holds no advisory and points at page 2, which holds them all.
+    const requests = []
+    const paged = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: osvStub({ lodash: ['{"vulns":[],"next_page_token":"1"}', LODASH_OSV] }, requests) })
+    assert.deepEqual(requests.map((r) => r.body.page_token), [undefined, '1'])
+    assert.deepEqual([paged.entries[0].target, paged.entries[0].targetCheck], ['4.18.1', undefined])
+    // Every page points at the next: the plan stops after OSV_PAGES requests.
+    const endless = Array.from({ length: OSV_PAGES + 1 }, (_, i) => `{"vulns":[],"next_page_token":"${i + 1}"}`)
+    const asked = []
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: osvStub({ lodash: endless }, asked) })
+    assert.equal(asked.length, OSV_PAGES)
+    assert.deepEqual([out.entries[0].target, out.entries[0].targetCheck, out.entries[0].targetCheckReason], ['4.18.0', 'failed', `OSV gave more than ${OSV_PAGES} pages for lodash, log adf/changes/c/deps/logs/r1-osv-lodash.log`])
+  })
+
+  it('a registry call that times out is a recorded failure (F2)', async () => {
+    const root = setup()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { mkdirp: '0.5.1', rc: '1.2.8' } }))
+    writeFileSync(join(root, 'package-lock.json'), NPM_LOCK)
+    const dir = join(root, 'adf', 'changes', 'c', 'deps')
+    mkdirSync(dir, { recursive: true })
+    const mm = finding({ package: 'minimist', key: 'minimist@0.0.8#G', version: '0.0.8', affected: fixedIn('0.2.4') })
+    writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [mm] }))
+    const limits = []
+    const runner = (command, options) => {
+      limits.push(options.timeout)
+      return { status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: Object.assign(new Error('spawnSync /bin/sh ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+    }
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: osvStub() })
+    assert.deepEqual([...new Set(limits)], [30000])
+    const [e] = out.entries
+    assert.deepEqual([e.targetCheck, e.targetCheckReason], ['failed', 'npm view minimist versions --json: timed out after 30 s, log adf/changes/c/deps/logs/r1-versions-minimist.log'])
+    assert.deepEqual([e.parentCheck, e.parentCheckReason], ['failed', 'npm view mkdirp versions --json: timed out after 30 s, log adf/changes/c/deps/logs/r1-versions-mkdirp.log'])
   })
 
   it('offline, the plan records the failed registry check in the entry and its log (finding 2)', async () => {
@@ -430,7 +489,7 @@ describe('deps.mjs plan', () => {
     mkdirSync(dir, { recursive: true })
     const mm = finding({ package: 'minimist', key: 'minimist@0.0.8#G', version: '0.0.8', affected: fixedIn('0.2.4') })
     writeFileSync(join(dir, 'scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [mm] }))
-    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: () => ({ status: 1, stdout: '', stderr: 'ENOTFOUND registry.npmjs.org' }) })
+    const out = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner: () => ({ status: 1, stdout: '', stderr: 'ENOTFOUND registry.npmjs.org' }), fetcher: osvStub() })
     assert.equal(out.ok, true, out.refusal)
     const [e] = out.entries
     assert.deepEqual([e.kind, e.parentCheck], ['major', 'failed'])
@@ -446,7 +505,7 @@ describe('deps.mjs plan', () => {
     const e = (name, kind) => ({ key: `${name}@1.0.0`, keys: [`${name}@1.0.0#G`], package: name, version: '1.0.0', target: '1.0.4', kind, direct: false, class: 'runtime-high', gate: true })
     writeFileSync(join(dir, 'plan-r1.json'), JSON.stringify({ round: 1, entries: [e('qs', 'override'), e('ms', 'refresh')], loop: [e('qs', 'override'), e('ms', 'refresh')], residual: [] }))
     writeFileSync(join(dir, 'apply-r1.json'), JSON.stringify({ round: 1, steps: [], good: [], bad: [{ key: 'qs@1.0.0', why: 'lock unchanged' }, { key: 'ms@1.0.0', why: 'lock unchanged' }], commit: null }))
-    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner: () => ({ status: 1, stdout: '', stderr: 'offline' }) })
+    const out = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner: () => ({ status: 1, stdout: '', stderr: 'offline' }), fetcher: osvStub() })
     assert.equal(out.ok, true, out.refusal)
     assert.deepEqual(out.residual.map((x) => [x.key, x.kind, x.why, x.broke]), [['qs@1.0.0', 'override', 'lock-unchanged', undefined]])
     assert.deepEqual(out.loop.map((x) => [x.key, x.kind]), [['ms@1.0.0', 'override']])
@@ -477,10 +536,10 @@ describe('deps.mjs plan', () => {
     for (const round of [1, 2]) writeFileSync(join(dir, `scan-r${round}.json`), JSON.stringify({ round, manager: 'npm', findings: [site] }))
     const calls = []
     const runner = stubRunner({}, calls)
-    const r1 = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner })
+    const r1 = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: osvStub() })
     assert.deepEqual(r1.entries.map((e) => [e.key, e.kind, e.direct]), [['kind-of@6.0.0', 'refresh', false]])
     writeFileSync(join(dir, 'apply-r1.json'), JSON.stringify({ round: 1, steps: [], good: [], bad: [{ key: 'kind-of@6.0.0', why: 'lock unchanged' }], commit: null }))
-    const r2 = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner })
+    const r2 = await run(['plan', '--change', 'c', '--round', '2', '--root', root], { runner, fetcher: osvStub() })
     assert.deepEqual(r2.entries.map((e) => [e.key, e.kind, e.direct]), [['kind-of@6.0.0', 'override', false]])
     // The workspace member is no package of the registry: no parent bump asks for it.
     assert.deepEqual(calls.filter((c) => /npm view a /.test(c)), [])

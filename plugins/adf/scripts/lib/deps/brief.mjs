@@ -11,6 +11,9 @@ const list = (items) => (items.length === 0 ? 'none' : items.join(', '))
 const badText = (b) => `${b.key} (${b.why ?? `log ${b.log}`})`
 const stepText = (s) => (s === null || s === undefined ? null : `${s.name} exit ${s.status}, log ${s.log}`)
 
+// The moves of a parent bump: `<parent> <from> -> <to>, ...` (N4, F5).
+export const parentMoves = (e) => (e.parents ?? []).map((p) => `${p.package} ${p.version} -> ${p.target}`).join(', ')
+
 // One block per judged item: what step 8 of the skill asks the developer.
 function judgments(items) {
   return items.flatMap((i) => {
@@ -78,8 +81,11 @@ export function brief(command, values, root, result) {
     }
     case 'plan': {
       // A parent bump moves the parents, not the site: the line names their moves only (N4).
-      const move = (e) => (e.parents ? ` (${e.parents.map((p) => `${p.package} ${p.version} -> ${p.target}`).join(', ')})` : e.target ? ` ${e.target}` : '')
-      const check = (e) => `${e.lowestFix ? ` (the lowest fix ${e.lowestFix} has a known advisory)` : ''}${e.targetCheck ? ` (safe target: ${e.targetCheckReason})` : ''}`
+      const move = (e) => (e.parents ? ` (${parentMoves(e)})` : e.target ? ` ${e.target}` : '')
+      // A raised target names its evidence (F7): the advisory that sets the lowest fix and those
+      // that hold the releases passed over.
+      const raised = (e) => (e.lowestFix ? ` (the lowest fix ${e.lowestFix.version}, set by ${e.lowestFix.advisory}, is held by ${list(e.unsafeBy ?? [])})` : '')
+      const check = (e) => `${raised(e)}${e.targetCheck ? ` (safe target: ${e.targetCheckReason})` : ''}`
       const line = (e) => `- ${e.key}: ${e.kind}${move(e)}${e.kind === 'parent' ? '' : check(e)}`
       const parked = (e) => `${line(e)}${e.why ? `, ${e.why}` : ''}${e.broke ? ', broke the tests' : ''}`
       const lines = [`Plan round ${result.round}: ${result.loop.length} site(s) in the loop, ${result.residual.length} to the residual.`, ...result.loop.map(line), ...result.residual.map((e) => `${parked(e)} (residual)`)]

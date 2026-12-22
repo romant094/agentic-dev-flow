@@ -32,7 +32,17 @@
         "why": { "type": "string", "enum": ["override-ambiguous", "lock-unchanged"] },
         "parentCheck": { "description": "failed: the registry check for a parent bump failed; the next round asks again.", "type": "string", "enum": ["failed"] },
         "parentCheckReason": { "description": "the registry command that failed and its log.", "type": "string", "minLength": 1 },
-        "lowestFix": { "description": "the fix of every advisory of the site, when a known advisory of the package holds it and the target is the lowest safe version above it.", "type": "string", "minLength": 1 },
+        "lowestFix": {
+          "description": "the fix of every advisory of the site and the advisory that sets it (the one with the highest fix), when a known advisory of the package holds it and the target is the lowest safe version above it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "advisory"],
+          "properties": {
+            "version": { "type": "string", "minLength": 1 },
+            "advisory": { "type": "string", "minLength": 1 }
+          }
+        },
+        "unsafeBy": { "description": "with lowestFix: the ids of the OSV advisories that hold a release from the lowest fix up to the target (excluded), which made the plan pass over it.", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "targetCheck": { "description": "failed: the registry or OSV check for a safe target failed, or no published version is safe; the target is the lowest fix.", "type": "string", "enum": ["failed"] },
         "targetCheckReason": { "description": "the check that failed and its log, or why no version is safe.", "type": "string", "minLength": 1 },
         "parents": {

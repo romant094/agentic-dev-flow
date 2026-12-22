@@ -3,12 +3,12 @@
 // kinds the earlier plans tried decide the next one. The registry is read for the published
 // versions of a site's package, for its safe target, and of each root ancestor, for a parent
 // bump; OSV is read for every known advisory of a site's package (N1).
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { readSchema, validateJson } from '../json-schema.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
-import { readRecord, step, writeRecord } from './exec.mjs'
+import { logsDir, NETWORK_TIMEOUT_MS, readRecord, step, writeRecord } from './exec.mjs'
 import { overrideKeys, parseLock, pnpmRoot, readLock, readText } from './lock.mjs'
 import { COMMANDS, LOCKFILES, parseVersions } from './manager.mjs'
 import { affects, compare, kindOf, lowestFixed, parse } from './semver.mjs'
@@ -36,17 +36,29 @@ const fixOf = (version, entry) => {
   return null
 }
 
-// The lowest fix of one finding: the highest fix over its advisories, null when one has no fix.
-// The plan raises it to the lowest safe version (safeTarget).
-export function targetOf(finding) {
+// The lowest fix of one finding and the advisory that sets it: the highest fix over its
+// advisories, null when one has no fix. { version, advisory } or null.
+function fixDetail(finding) {
   if (!parse(finding.version) || (finding.affected ?? []).length === 0) return null
-  let target = null
+  let best = null
   for (const entry of finding.affected) {
     const fix = fixOf(finding.version, entry)
     if (fix === null) return null
-    if (target === null || compare(fix, target) > 0) target = fix
+    if (best === null || compare(fix, best.version) > 0) best = { version: fix, advisory: entry.id ?? finding.ids?.[0] ?? finding.key }
   }
-  return target
+  return best
+}
+
+// The lowest fix of one finding: the highest fix over its advisories, null when one has no fix.
+// The plan raises it to the lowest safe version (safeTarget).
+export const targetOf = (finding) => fixDetail(finding)?.version ?? null
+
+// The lowest fix of a site (the findings of one package version) and the advisory that sets it:
+// the highest fix over its findings, null when one has none (F7).
+export function siteFix(list) {
+  const fixes = list.map(fixDetail)
+  if (fixes.includes(null)) return null
+  return fixes.reduce((a, b) => (compare(b.version, a.version) > 0 ? b : a))
 }
 
 // The versions installed at the top level, by package name, from the lock file: npm's
@@ -94,27 +106,86 @@ export function directSite({ pkg = {}, top = new Map(), manager = 'npm', finding
   }
 }
 
-// The OSV query of every advisory of one npm package (https://google.github.io/osv.dev/post-v1-query/).
+// The OSV query of every advisory of one npm package (https://google.github.io/osv.dev/post-v1-query/):
+// a POST from Node's own fetch, with no shell and no curl (F2, F3), limited to 30 s like the KEV
+// and EPSS requests. An answer with `next_page_token` has more pages: the next request sends it
+// as `page_token`, up to OSV_PAGES requests (F8).
 export const OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
-const shellQuote = (text) => `'${text.replace(/'/g, "'\\''")}'`
-export const osvQuery = (name) => `curl -sS --fail -X POST -H 'Content-Type: application/json' --data ${shellQuote(JSON.stringify({ package: { name, ecosystem: 'npm' } }))} ${OSV_QUERY_URL}`
+export const OSV_PAGES = 10
+export const osvRequest = (name, pageToken = null) => ({ package: { name, ecosystem: 'npm' }, ...(pageToken ? { page_token: pageToken } : {}) })
+const defaultFetcher = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) })
 
-// Whether an OSV advisory list holds a version of the package: its explicit versions or one of
-// its ranges. A withdrawn advisory holds none.
-export function affectedBy(vulns, name, version) {
-  const holds = (a) => (a.versions ?? []).includes(version) || (a.ranges ?? []).some((r) => r.type !== 'GIT' && affects(version, r.events ?? []))
-  return vulns.some((v) => !v.withdrawn && (v.affected ?? []).some((a) => a.package?.ecosystem === 'npm' && a.package?.name === name && holds(a)))
+// Every advisory OSV knows for a package: { vulns, failed }. Each request and its answer go to
+// the log `logName` in the change's logs, like a step's output.
+export async function osvAdvisories(root, change, logName, name, { fetcher = defaultFetcher } = {}) {
+  const file = join(logsDir(root, change), `${logName}.log`)
+  const log = relative(root, file)
+  const parts = []
+  const write = () => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, parts.join(''))
+  }
+  const vulns = []
+  let token = null
+  for (let page = 1; page <= OSV_PAGES; page += 1) {
+    const body = JSON.stringify(osvRequest(name, token))
+    parts.push(`POST ${OSV_QUERY_URL}\n${body}\n`)
+    let text
+    try {
+      const response = await fetcher(OSV_QUERY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+      text = await response.text()
+      parts.push(`HTTP ${response.status}\n${text}\n`)
+      if (!response.ok) {
+        write()
+        return { vulns: [], failed: `the OSV query for ${name} (${OSV_QUERY_URL}): HTTP ${response.status}, log ${log}` }
+      }
+    } catch (error) {
+      parts.push(`${error?.name ?? 'Error'}: ${error?.message ?? error}\n`)
+      write()
+      return { vulns: [], failed: `the OSV query for ${name} (${OSV_QUERY_URL}): ${error?.name ?? 'Error'}: ${error?.message ?? error}, log ${log}` }
+    }
+    let answer
+    try {
+      answer = JSON.parse(text)
+    } catch {
+      write()
+      return { vulns: [], failed: `OSV gave no JSON for ${name}, log ${log}` }
+    }
+    vulns.push(...(Array.isArray(answer?.vulns) ? answer.vulns : []))
+    token = typeof answer?.next_page_token === 'string' && answer.next_page_token !== '' ? answer.next_page_token : null
+    if (token === null) {
+      write()
+      return { vulns, failed: null }
+    }
+  }
+  write()
+  return { vulns: [], failed: `OSV gave more than ${OSV_PAGES} pages for ${name}, log ${log}` }
 }
+
+// The ids of the OSV advisories that hold a version of the package: its explicit versions or one
+// of its ranges. A withdrawn advisory holds none.
+export function holdersOf(vulns, name, version) {
+  const holds = (a) => (a.versions ?? []).includes(version) || (a.ranges ?? []).some((r) => r.type !== 'GIT' && affects(version, r.events ?? []))
+  return vulns.filter((v) => !v.withdrawn && (v.affected ?? []).some((a) => a.package?.ecosystem === 'npm' && a.package?.name === name && holds(a))).map((v) => v.id)
+}
+
+// Whether an OSV advisory list holds a version of the package.
+export const affectedBy = (vulns, name, version) => holdersOf(vulns, name, version).length > 0
 
 // The lowest safe version (N1): the lowest published release at or above `lowest` (the fix of
 // every advisory of the site) that no known advisory of the package holds. `versions` and
-// `vulns` are what the registry and OSV gave. { target, failed }: with no such version, the
-// target stays `lowest` and `failed` says why.
+// `vulns` are what the registry and OSV gave. { target, failed, unsafeBy }: `unsafeBy` lists the
+// advisories that hold a release passed over (F7). With no such version, the target stays
+// `lowest` and `failed` says why.
 export function safeVersion(name, lowest, { versions, vulns }) {
   const candidates = versions.filter((v) => parse(v)?.pre.length === 0 && compare(v, lowest) >= 0).sort(compare)
-  const safe = candidates.find((v) => !affectedBy(vulns, name, v))
-  if (safe === undefined) return { target: lowest, failed: `no published version of ${name} from ${lowest} up is outside every known advisory` }
-  return { target: safe, failed: null }
+  const unsafe = new Set()
+  for (const v of candidates) {
+    const ids = holdersOf(vulns, name, v)
+    if (ids.length === 0) return { target: v, failed: null, unsafeBy: [...unsafe].sort() }
+    for (const id of ids) unsafe.add(id)
+  }
+  return { target: lowest, failed: `no published version of ${name} from ${lowest} up is outside every known advisory`, unsafeBy: [] }
 }
 
 // `broken` maps a site key to the log of an earlier apply that it broke; `unchanged` maps a site
@@ -124,8 +195,10 @@ export function safeVersion(name, lowest, { versions, vulns }) {
 // list is read as no failure). A failed registry check is kept in the entry as `parentCheck:
 // "failed"` with `parentCheckReason`, and the next round asks again before an override.
 // `safeTarget(name, lowest)` gives the lowest safe version at or above a site's lowest fix:
-// { target, failed }. A raised target keeps the lowest fix as `lowestFix`; a failed check keeps
-// the lowest fix as the target, with `targetCheck: "failed"` and `targetCheckReason`.
+// { target, failed, unsafeBy }. A raised target keeps the lowest fix and its advisory as
+// `lowestFix: { version, advisory }` and the advisories that hold the releases passed over as
+// `unsafeBy` (F7); a failed check keeps the lowest fix as the target, with `targetCheck:
+// "failed"` and `targetCheckReason`.
 export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [], safeTarget = (name, lowest) => ({ target: lowest, failed: null }) } = {}) {
   const findings = scan.findings.filter((x) => !x.rule)
   const isDirectSite = directSite({ pkg, top, manager, findings: scan.findings })
@@ -147,13 +220,18 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
   for (const [site, list] of groups) {
     const { package: name, version } = list[0]
     const worst = list.map((f) => f.class).sort((a, b) => CLASS_ORDER.indexOf(a) - CLASS_ORDER.indexOf(b))[0]
-    const targets = list.map(targetOf)
-    const lowest = targets.includes(null) ? null : targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
+    const fix = siteFix(list)
+    const lowest = fix?.version ?? null
     const safe = lowest === null ? null : safeTarget(name, lowest)
     const target = safe === null ? null : safe.target
     const isDirect = isDirectSite(name, version)
     const entry = { key: site, keys: list.map((f) => f.key).sort(), package: name, version, target, kind: 'none', direct: isDirect, class: worst, gate: list.some((f) => f.gate) }
-    if (safe !== null && target !== lowest) entry.lowestFix = lowest
+    // A raised target keeps its evidence (F7): the lowest fix with the advisory that sets it, and
+    // the advisories that hold the releases passed over.
+    if (safe !== null && target !== lowest) {
+      entry.lowestFix = fix
+      entry.unsafeBy = safe.unsafeBy ?? []
+    }
     if (safe?.failed) {
       entry.targetCheck = 'failed'
       entry.targetCheckReason = safe.failed
@@ -194,47 +272,38 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
 const logName = (name) => name.replace(/[^A-Za-z0-9.-]/g, '-')
 
 // The published versions of a package, from the registry: one `versions` step per package and
-// round, logged as r<n>-versions-<name>. { list, failed }: `failed` names the command that failed
+// round, logged as r<n>-versions-<name>, stopped after 30 s (F2). { list, failed }: `failed` names the command that failed
 // and its log, else null.
 function versionsReader(root, change, round, { manager, runner }) {
   const known = new Map()
   return (name) => {
     if (!known.has(name)) {
-      const ran = step(root, change, `r${round}-versions-${logName(name)}`, COMMANDS[manager].versions(name), { runner, keepStdout: true })
-      known.set(name, ran.status === 0 ? { list: parseVersions(ran.stdout), failed: null } : { list: [], failed: `${ran.command}: exit ${ran.status}, log ${ran.log}` })
+      const ran = step(root, change, `r${round}-versions-${logName(name)}`, COMMANDS[manager].versions(name), { runner, keepStdout: true, timeoutMs: NETWORK_TIMEOUT_MS })
+      const why = ran.timedOut ? `timed out after ${NETWORK_TIMEOUT_MS / 1000} s` : `exit ${ran.status}`
+      known.set(name, ran.status === 0 ? { list: parseVersions(ran.stdout), failed: null } : { list: [], failed: `${ran.command}: ${why}, log ${ran.log}` })
     }
     return known.get(name)
   }
 }
 
-// The lowest safe version of a site (N1), from the registry and OSV: one OSV query per package and
-// round, logged as r<n>-osv-<name>. A failed or partial answer keeps the lowest fix.
-function targetFinder(root, change, round, { runner, versionsOf }) {
+// The lowest safe version of a site (N1), from the registry and OSV: the registry list and the
+// OSV advisories of each package with a fix, read once per round before the plan, OSV logged as
+// r<n>-osv-<name>. A failed or partial answer keeps the lowest fix.
+async function targetFinder(root, change, round, names, { fetcher, versionsOf }) {
   const known = new Map()
-  const advisoriesOf = (name) => {
-    if (!known.has(name)) {
-      const ran = step(root, change, `r${round}-osv-${logName(name)}`, osvQuery(name), { runner, keepStdout: true })
-      let failed = ran.status === 0 ? null : `the OSV query for ${name} (${OSV_QUERY_URL}): exit ${ran.status}, log ${ran.log}`
-      let vulns = []
-      if (failed === null) {
-        try {
-          const body = JSON.parse(ran.stdout)
-          if (body?.next_page_token) failed = `OSV gave a partial answer for ${name} (next_page_token), log ${ran.log}`
-          vulns = Array.isArray(body?.vulns) ? body.vulns : []
-        } catch {
-          failed = `OSV gave no JSON for ${name}, log ${ran.log}`
-        }
-      }
-      known.set(name, { vulns, failed })
+  for (const name of names) {
+    const published = versionsOf(name)
+    if (published.failed) known.set(name, { failed: published.failed })
+    else {
+      const osv = await osvAdvisories(root, change, `r${round}-osv-${logName(name)}`, name, { fetcher })
+      known.set(name, osv.failed ? { failed: osv.failed } : { versions: published.list, vulns: osv.vulns })
     }
-    return known.get(name)
   }
   return (name, lowest) => {
-    const published = versionsOf(name)
-    if (published.failed) return { target: lowest, failed: published.failed }
-    const osv = advisoriesOf(name)
-    if (osv.failed) return { target: lowest, failed: osv.failed }
-    return safeVersion(name, lowest, { versions: published.list, vulns: osv.vulns })
+    const got = known.get(name)
+    if (got === undefined) return { target: lowest, failed: `the plan did not read the registry and OSV for ${name}` }
+    if (got.failed) return { target: lowest, failed: got.failed }
+    return safeVersion(name, lowest, got)
   }
 }
 
@@ -257,7 +326,7 @@ function parentFinder({ pkg, lock, versionsOf }) {
   }
 }
 
-export function plan(root, change, round, { runner } = {}) {
+export async function plan(root, change, round, { runner, fetcher } = {}) {
   const scan = readRecord(root, change, `scan-r${round}.json`)
   if (scan === null) throw new Refusal(`no scan record scan-r${round}.json: run deps.mjs scan --round ${round} first`)
   let pkg
@@ -282,7 +351,11 @@ export function plan(root, change, round, { runner } = {}) {
   const lock = readLock(root, manager)
   const versionsOf = versionsReader(root, change, round, { manager, runner })
   const parentsOf = parentFinder({ pkg, lock, versionsOf })
-  const safeTarget = targetFinder(root, change, round, { runner, versionsOf })
+  // The packages of the sites with a fix, in the order of the scan.
+  const bySite = new Map()
+  for (const f of scan.findings.filter((x) => !x.rule)) bySite.set(`${f.package}@${f.version}`, [...(bySite.get(`${f.package}@${f.version}`) ?? []), f])
+  const names = [...new Set([...bySite.values()].filter((list) => siteFix(list) !== null).map((list) => list[0].package))]
+  const safeTarget = await targetFinder(root, change, round, names, { fetcher, versionsOf })
   const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, lock, hold: depsOf(readSettings(root)).hold ?? [], previous, broken, unchanged, parentsOf, safeTarget })
   const parked = (e) => !LOOP.has(e.kind) || e.broke || e.why
   const record = {

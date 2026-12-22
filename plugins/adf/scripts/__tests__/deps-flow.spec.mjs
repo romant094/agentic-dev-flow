@@ -362,11 +362,11 @@ describe('brief.mjs', () => {
     assert.deepEqual(out, { ok: true, report: 'no ruling to carry out: run deps.mjs status --change c', commit: null, next: 'no ruling to carry out: run deps.mjs status --change c' })
   })
 
-  it('plan names the parents\' moves for a parent bump, and the lowest fix a safe target replaced (N4, N1)', () => {
+  it('plan names the parents\' moves for a parent bump, and the evidence of a raised target (N4, N1, F7)', () => {
     const e = { key: 'minimist@0.0.8', keys: ['k'], package: 'minimist', version: '0.0.8', target: '0.2.4', kind: 'parent', parents: [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }] }
-    const b = { key: 'lodash@4.17.15', keys: ['k'], package: 'lodash', version: '4.17.15', target: '4.18.1', lowestFix: '4.18.0', kind: 'bump' }
+    const b = { key: 'lodash@4.17.15', keys: ['k'], package: 'lodash', version: '4.17.15', target: '4.18.1', lowestFix: { version: '4.18.0', advisory: 'GHSA-x5rq-j2xg-h7qm' }, unsafeBy: ['GHSA-f23m-r3pf-42rh'], kind: 'bump' }
     const out = brief('plan', { ...values, round: '1' }, '/r', { ok: true, round: 1, entries: [e, b], loop: [e, b], residual: [] })
-    assert.equal(out.report, ['Plan round 1: 2 site(s) in the loop, 0 to the residual.', '- minimist@0.0.8: parent (mkdirp 0.5.1 -> 0.5.6)', '- lodash@4.17.15: bump 4.18.1 (the lowest fix 4.18.0 has a known advisory)'].join('\n'))
+    assert.equal(out.report, ['Plan round 1: 2 site(s) in the loop, 0 to the residual.', '- minimist@0.0.8: parent (mkdirp 0.5.1 -> 0.5.6)', '- lodash@4.17.15: bump 4.18.1 (the lowest fix 4.18.0, set by GHSA-x5rq-j2xg-h7qm, is held by GHSA-f23m-r3pf-42rh)'].join('\n'))
   })
 
   it('scan states its counts with their units, as its fields hold them (N5)', () => {

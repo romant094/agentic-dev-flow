@@ -171,7 +171,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, runtim
       const round = Number(values.round)
       if (!Number.isInteger(round) || round < 1) usage('plan needs --round <n>, a whole number from 1')
       try {
-        return plan(root, values.change, round, { runner })
+        return await plan(root, values.change, round, { runner, fetcher })
       } catch (error) {
         if (error instanceof Refusal) return { ok: false, refusal: error.message }
         throw error
