@@ -11,6 +11,7 @@ import { main, run } from '../deps.mjs'
 import { run as review } from '../review.mjs'
 import { brief } from '../lib/deps/brief.mjs'
 import { EPSS_URL, KEV_URL } from '../lib/deps/enrich.mjs'
+import { OSV_QUERY_URL } from '../lib/deps/plan.mjs'
 import { setDebtRoot } from '../lib/registry.mjs'
 import { commitIn, git, host } from './git-host.mjs'
 
@@ -19,6 +20,8 @@ const TODAY = '2026-12-14'
 const CHANGE = 'add-x'
 
 const fetcher = async (url) => {
+  // The OSV query of the plan: no advisory beyond the scan's.
+  if (url === OSV_QUERY_URL) return { ok: true, status: 200, text: async () => '{}' }
   if (url === KEV_URL) return { ok: true, json: async () => JSON.parse(fixture('kev.json')) }
   if (url === `${EPSS_URL}CVE-2021-44906`) return { ok: true, json: async () => JSON.parse(fixture('epss.json')) }
   throw new Error(`unexpected ${url}`)
@@ -125,7 +128,7 @@ describe('the dependency audit loop', () => {
     assert.deepEqual([a1.ok, a1.good, a1.bad], [true, ['minimist@1.2.0'], [{ key: 'pkg-t@1.0.0', why: 'lock unchanged' }]])
     await d('scan', '--round', '2')
     const c1 = await d('converge', '--round', '1')
-    assert.deepEqual(c1, { ok: true, next: 'round', open: ['pkg-m@1.0.0#GHSA-mmmm-mmmm-mmmm', 'pkg-t@1.0.0#GHSA-tttt-tttt-tttt'], closed: ['minimist@1.2.0#GHSA-xvch-5gv4-984h'], introduced: [], untried: [] })
+    assert.deepEqual(c1, { ok: true, next: 'round', open: ['pkg-m@1.0.0#GHSA-mmmm-mmmm-mmmm', 'pkg-t@1.0.0#GHSA-tttt-tttt-tttt'], closed: ['minimist@1.2.0#GHSA-xvch-5gv4-984h'], introduced: [], untried: [], recheck: [] })
     assert.deepEqual(await d('status'), { ok: true, step: 'plan', round: 2, scanRound: 3 })
 
     // Round 2: refresh did not close pkg-t, so it becomes an override.
@@ -368,6 +371,11 @@ describe('brief.mjs', () => {
     const b = { key: 'lodash@4.17.15', keys: ['k'], package: 'lodash', version: '4.17.15', target: '4.18.1', lowestFix: { version: '4.18.0', advisory: 'GHSA-x5rq-j2xg-h7qm' }, unsafeBy: ['GHSA-f23m-r3pf-42rh'], kind: 'bump' }
     const out = brief('plan', { ...values, round: '1' }, '/r', { ok: true, round: 1, entries: [e, b], loop: [e, b], residual: [] })
     assert.equal(out.report, ['Plan round 1: 2 site(s) in the loop, 0 to the residual.', '- minimist@0.0.8: parent (mkdirp 0.5.1 -> 0.5.6)', '- lodash@4.17.15: bump 4.18.1 (the lowest fix 4.18.0, set by GHSA-x5rq-j2xg-h7qm, is held by GHSA-f23m-r3pf-42rh)'].join('\n'))
+  })
+
+  it('converge names the sites whose registry check failed (wave 3b)', () => {
+    const out = brief('converge', { ...values, round: '1' }, '/r', { ok: true, next: 'round', open: [], closed: [], introduced: [], untried: [], recheck: ['x@1.0.0'] })
+    assert.equal(out.report, 'Round 1: next round; open in the gate none; closed 0 finding(s); new sites none; the registry check failed at x@1.0.0, asked again.')
   })
 
   it('scan states its counts with their units, as its fields hold them (N5)', () => {

@@ -178,14 +178,14 @@ describe('deps.mjs converge', () => {
 
   it('a gate finding open and one closed starts another round', async () => {
     const out = await go(records({ before: ['a@1', 'b@1'], after: ['b@1'] }))
-    assert.deepEqual(out, { ok: true, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [], untried: [] })
+    assert.deepEqual(out, { ok: true, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [], untried: [], recheck: [] })
   })
 
   it('writes the decision to converge-r<n>.json', async () => {
     const change = records({ before: ['a@1', 'b@1'], after: ['b@1'] })
     await go(change)
     const saved = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/converge-r1.json'), 'utf8'))
-    assert.deepEqual(saved, { round: 1, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [], untried: [] })
+    assert.deepEqual(saved, { round: 1, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [], untried: [], recheck: [] })
   })
 
   it('nothing closed goes to the residual', async () => {
@@ -275,7 +275,7 @@ describe('deps.mjs converge', () => {
       return change
     }
     const out = await go(setup([jwt, lodash], ['lodash@4.17.15', 'jsonwebtoken@8.5.1']))
-    assert.deepEqual(out, { ok: true, next: 'round', open: ['jsonwebtoken@8.5.1#G1'], closed: ['lodash@4.17.15#A'], introduced: ['lodash@4.18.0'], untried: ['lodash@4.18.0'] })
+    assert.deepEqual(out, { ok: true, next: 'round', open: ['jsonwebtoken@8.5.1#G1'], closed: ['lodash@4.17.15#A'], introduced: ['lodash@4.18.0'], untried: ['lodash@4.18.0'], recheck: [] })
     // The same site after a plan tried it, a major-only fix and no fix are no reason for a round.
     const tried = setup([jwt, lodash], ['lodash@4.17.15', 'jsonwebtoken@8.5.1', 'lodash@4.18.0'])
     assert.deepEqual([(await go(tried)).next, (await go(tried)).untried], ['residual', []])
@@ -313,6 +313,30 @@ describe('deps.mjs converge', () => {
     assert.deepEqual(plan.skipped.map((e) => [e.key, e.kind, e.target]), [['lib@1.2.0', 'major', '2.0.0']])
     const out = await go(change)
     assert.deepEqual([out.next, out.untried], ['done', []])
+  })
+
+  // Wave 3b, finding 1: a judged site whose registry check failed is asked again while rounds
+  // remain, a skipped one too; a target with no safe version is no check failure.
+  it('a site whose registry check failed keeps the loop going while rounds remain, skipped or not (wave 3b)', async () => {
+    const site = { key: 'x@1.0.0#G', package: 'x', version: '1.0.0', class: 'runtime-medium', gate: false }
+    const setup = (over) => {
+      const { change } = host()
+      const deps = join(change, 'adf/changes/add-x/deps')
+      write(join(deps, 'scan-r1.json'), JSON.stringify({ round: 1, findings: [site] }))
+      write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: [site] }))
+      const e = { key: 'x@1.0.0', keys: [site.key], package: 'x', version: '1.0.0', target: '2.0.0', kind: 'major', direct: false, class: 'runtime-medium', gate: false, ...over }
+      write(join(deps, 'plan-r1.json'), JSON.stringify({ round: 1, entries: [], loop: [], residual: [], skipped: [e] }))
+      return change
+    }
+    const parent = await go(setup({ parentCheck: 'failed', parentCheckReason: 'npm view p versions --json: exit 1, log l' }))
+    assert.deepEqual([parent.next, parent.recheck, parent.untried], ['round', ['x@1.0.0'], []])
+    const target = await go(setup({ targetCheck: 'failed', targetCheckReason: 'OSV down' }))
+    assert.deepEqual([target.next, target.recheck], ['round', ['x@1.0.0']])
+    const unsafe = await go(setup({ targetCheck: 'unsafe', targetCheckReason: 'no published version of x from 2.0.0 up is outside every known advisory' }))
+    assert.deepEqual([unsafe.next, unsafe.recheck], ['done', []])
+    const capped = setup({ parentCheck: 'failed', parentCheckReason: 'r' })
+    write(join(capped, 'adf/settings.json'), JSON.stringify({ deps: { maxRounds: 1 } }))
+    assert.equal((await go(capped)).next, 'done')
   })
 
   it('an override whose lock did not change is no reason for another round', async () => {

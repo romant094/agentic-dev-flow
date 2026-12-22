@@ -176,7 +176,7 @@ export const affectedBy = (vulns, name, version) => holdersOf(vulns, name, versi
 // every advisory of the site) that no known advisory of the package holds. `versions` and
 // `vulns` are what the registry and OSV gave. { target, failed, unsafeBy }: `unsafeBy` lists the
 // advisories that hold a release passed over (F7). With no such version, the target stays
-// `lowest` and `failed` says why.
+// `lowest`, `failed` says why and `check` is `unsafe`: an answer, not a failed query.
 export function safeVersion(name, lowest, { versions, vulns }) {
   const candidates = versions.filter((v) => parse(v)?.pre.length === 0 && compare(v, lowest) >= 0).sort(compare)
   const unsafe = new Set()
@@ -185,7 +185,7 @@ export function safeVersion(name, lowest, { versions, vulns }) {
     if (ids.length === 0) return { target: v, failed: null, unsafeBy: [...unsafe].sort() }
     for (const id of ids) unsafe.add(id)
   }
-  return { target: lowest, failed: `no published version of ${name} from ${lowest} up is outside every known advisory`, unsafeBy: [] }
+  return { target: lowest, failed: `no published version of ${name} from ${lowest} up is outside every known advisory`, unsafeBy: [], check: 'unsafe' }
 }
 
 // `broken` maps a site key to the log of an earlier apply that it broke; `unchanged` maps a site
@@ -233,7 +233,7 @@ export function judgeSites(scan, { pkg = {}, top = new Map(), manager = 'npm', h
       entry.unsafeBy = safe.unsafeBy ?? []
     }
     if (safe?.failed) {
-      entry.targetCheck = 'failed'
+      entry.targetCheck = safe.check ?? 'failed'
       entry.targetCheckReason = safe.failed
     }
     if (target !== null) {
@@ -344,7 +344,7 @@ export async function plan(root, change, round, { runner, fetcher } = {}) {
   }
   // Every kind an earlier plan tried for a site; the bad entries of every earlier apply.
   const roundsBefore = Array.from({ length: round - 1 }, (_, k) => k + 1)
-  const previous = { entries: roundsBefore.flatMap((k) => readRecord(root, change, `plan-r${k}.json`)?.entries ?? []) }
+  const previous = { entries: roundsBefore.flatMap((k) => { const r = readRecord(root, change, `plan-r${k}.json`); return [...(r?.entries ?? []), ...(r?.skipped ?? [])] }) }
   const broken = new Map()
   const unchanged = new Map()
   for (const k of roundsBefore) {

@@ -91,21 +91,24 @@ const KIND_WHY = { major: 'major only', none: 'no fix' }
 
 // Why an open Medium or Low site is debt, from the records (N3): `no fix` when an advisory has
 // none, `major only` when the fix is a major step, the same when the last plan that judged the
-// site found no patch or minor fix (kind none or major, F1), `not tried` when no plan judged the
+// site found no patch or minor fix (kind none or major, F1), `registry check failed` when its last
+// plan could not ask the registry or OSV (wave 3b), `not tried` when no plan judged the
 // site, else `tried, <why>` with what the last plan or apply record says. A broken update names
 // its apply record in the change, which the archive keeps, not its log (F6); a parent bump names
 // the parents' moves (F5).
 function debtWhy(root, change, list) {
   const targets = list.map(targetOf)
   if (targets.includes(null)) return 'no fix'
-  const target = targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
-  if (kindOf(list[0].version, target) === 'major') return 'major only'
   const key = site(list[0])
   const dir = existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []
   const judged = (record) => [...(record?.entries ?? []), ...(record?.skipped ?? [])]
-  const entries = dir.filter((f) => /^plan-r\d+\.json$/.test(f)).flatMap((f) => judged(readRecord(root, change, f)).filter((e) => e.key === key))
-  if (entries.length === 0) return 'not tried'
+  const entries = dir.filter((f) => /^plan-r\d+\.json$/.test(f)).flatMap((f) => judged(readRecord(root, change, f)).filter((e) => e.key === key).map((e) => ({ ...e, record: f })))
+  // Wave 3b: a last plan whose registry or OSV check failed never reads as major only.
   const last = entries.at(-1)
+  if (last && (last.parentCheck === 'failed' || last.targetCheck === 'failed')) return `registry check failed (record deps/${last.record})`
+  const target = targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
+  if (kindOf(list[0].version, target) === 'major') return 'major only'
+  if (entries.length === 0) return 'not tried'
   if (KIND_WHY[last.kind]) return KIND_WHY[last.kind]
   const bad = applyRecords(root, change).flatMap((f) => (readRecord(root, change, f)?.bad ?? []).map((b) => ({ ...b, record: f }))).filter((b) => b.key === key).at(-1)
   const move = last.kind === 'parent' && (last.parents ?? []).length > 0 ? `parent (${parentMoves(last)})` : `${last.kind} to ${last.target}`

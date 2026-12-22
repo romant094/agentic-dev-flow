@@ -122,7 +122,7 @@ export function brief(command, values, root, result) {
     case 'converge':
       return {
         ok: true,
-        report: `Round ${values.round}: next ${result.next}; open in the gate ${list(result.open)}; closed ${result.closed.length} finding(s); new sites ${list(result.introduced)}${result.untried?.length ? `; a patch or minor fix not tried yet at ${list(result.untried)}` : ''}.`,
+        report: `Round ${values.round}: next ${result.next}; open in the gate ${list(result.open)}; closed ${result.closed.length} finding(s); new sites ${list(result.introduced)}${result.untried?.length ? `; a patch or minor fix not tried yet at ${list(result.untried)}` : ''}${result.recheck?.length ? `; the registry check failed at ${list(result.recheck)}, asked again` : ''}.`,
         next: result.next,
         file: join(deps, `converge-r${values.round}.json`)
       }

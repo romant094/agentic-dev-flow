@@ -44,7 +44,7 @@
           }
         },
         "unsafeBy": { "description": "with lowestFix: the ids of the OSV advisories that hold a release from the lowest fix up to the target (excluded), which made the plan pass over it.", "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "targetCheck": { "description": "failed: the registry or OSV check for a safe target failed, or no published version is safe; the target is the lowest fix.", "type": "string", "enum": ["failed"] },
+        "targetCheck": { "description": "failed: the registry or OSV could not be asked, and the next round asks again; unsafe: no published version is safe. Either way the target is the lowest fix.", "type": "string", "enum": ["failed", "unsafe"] },
         "targetCheckReason": { "description": "the check that failed and its log, or why no version is safe.", "type": "string", "minLength": 1 },
         "parents": {
           "description": "kind parent: the root dependencies that lead to the site, each bumped to the newest version in its major.",

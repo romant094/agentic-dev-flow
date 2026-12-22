@@ -293,7 +293,10 @@ describe('the safe target (N1)', () => {
     assert.deepEqual(safeVersion('lodash', '4.17.21', { versions, vulns: vulns.filter((v) => v.id === 'GHSA-f23m-r3pf-42rh') }), { target: '4.17.21', failed: null, unsafeBy: [] })
     assert.deepEqual(safeVersion('lodash', '4.18.0', { versions: [...versions, '4.18.2-rc.1'], vulns }), { target: '4.18.1', failed: null, unsafeBy: ['GHSA-f23m-r3pf-42rh'] })
     const none = safeVersion('lodash', '4.18.0', { versions: ['4.18.0'], vulns })
-    assert.deepEqual(none, { target: '4.18.0', failed: 'no published version of lodash from 4.18.0 up is outside every known advisory', unsafeBy: [] })
+    // No safe version is no failed query: the check says `unsafe`, and no round asks again.
+    assert.deepEqual(none, { target: '4.18.0', failed: 'no published version of lodash from 4.18.0 up is outside every known advisory', unsafeBy: [], check: 'unsafe' })
+    const [e] = planFindings(scanOf(finding({ affected: fixedIn('4.17.21') })), { pkg, top, safeTarget: () => none })
+    assert.deepEqual([e.target, e.targetCheck], ['4.18.0', 'unsafe'])
     assert.equal(affectedBy([{ ...vulns[0], withdrawn: '2026-01-01T00:00:00Z' }], 'lodash', '4.17.0'), false)
     assert.equal(affectedBy(vulns, 'other', '4.18.0'), false)
   })

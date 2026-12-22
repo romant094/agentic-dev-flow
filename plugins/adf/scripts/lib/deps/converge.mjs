@@ -67,12 +67,16 @@ export function converge(root, change, round, { maxRounds }) {
     for (const e of [...(judged?.entries ?? []), ...(judged?.skipped ?? [])]) tried.add(e.key)
   }
   const untried = minorFixSites(after).filter((s) => !tried.has(s)).sort()
+  // The open sites of any class whose registry or OSV check failed in this round's plan, skipped
+  // ones too: the next round asks again while rounds remain (wave 3b). `unsafe` is an answer.
+  const failedCheck = new Set([...(plan?.entries ?? []), ...(plan?.skipped ?? [])].filter((e) => e.parentCheck === 'failed' || e.targetCheck === 'failed').map((e) => e.key))
+  const recheck = [...new Set(after.findings.filter((f) => !f.rule).map(siteOf))].filter((s) => failedCheck.has(s)).sort()
   let next = 'round'
-  if (untried.length > 0 && round + 1 <= maxRounds) next = 'round'
+  if ((untried.length > 0 || recheck.length > 0) && round + 1 <= maxRounds) next = 'round'
   else if (open.length === 0) next = residual ? 'residual' : 'done'
   else if (round + 1 > maxRounds) next = 'residual'
   else if (open.some((k) => refreshing.has(k))) next = 'round'
   else if (closed.length === 0 || open.every((k) => parked.has(k))) next = 'residual'
-  writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced, untried })
-  return { ok: true, next, open, closed, introduced, untried }
+  writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced, untried, recheck })
+  return { ok: true, next, open, closed, introduced, untried, recheck }
 }
