@@ -127,9 +127,11 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    the session asks for a missing value after `propose.mjs create`, and records it in the
    change's worktree with `settings.mjs set --commit` or `deps.mjs settings --commit`
    (`--debt-root` for the debt root); the commit goes to the change's branch. Either call
-   refuses before it writes when the root is the main checkout. `check` reports `unpushed: true`
-   when the integration branch holds commits that `origin/<integration>` does not, and the
-   session asks the developer to push before the change forks from the remote. A missing tool gives its install command. Nothing
+   refuses before it writes when the root is the main checkout; the session records a setting
+   only after the provision. `check` reports `unpushed: true` when the integration branch holds
+   commits that `origin/<integration>` does not. For a new change the session asks the developer
+   to push before the change forks from the remote; without a push it offers the base `current`
+   when that branch is not protected, else it stops. A missing tool gives its install command. Nothing
    is created before `check` passes. The package manager comes, in this order:
    1. from `deps.packageManager` in the settings;
    2. from the `packageManager` field of the root `package.json` (corepack);
@@ -249,7 +251,9 @@ whose build and suite pass needs no new test. The findings use the existing revi
 blocking finding goes back to the session to fix, then `deps.mjs tests` runs the build and the
 suite again. A finding whose fix changes a version or an override goes back to the rulings and
 `apply --rulings`, because only `deps.mjs` installs; `report` and `commit` then run again before
-the record is assembled. This round always runs.
+the record is assembled. The route takes only a site that is still a gate finding of the last
+scan, since `decide` rules only on those; a finding about a site the audit closed goes to the
+developer's ruling in the review. This round always runs.
 
 ### D8. Settings
 

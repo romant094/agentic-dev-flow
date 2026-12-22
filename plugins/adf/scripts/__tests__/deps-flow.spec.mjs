@@ -391,4 +391,28 @@ describe('brief.mjs', () => {
       assert.match(out.report, shown, `${command}: ${out.report}`)
     }
   })
+
+})
+
+// Review 6 and 9: the skill records a setting only after the provision, on every path, because a
+// commit runs the format command, which may need the provisioned node_modules; and every script
+// it runs from the main checkout gets --root <main>.
+describe('deps-audit SKILL.md', () => {
+  const text = readFileSync(join(import.meta.dirname, '..', '..', 'skills', 'deps-audit', 'SKILL.md'), 'utf8')
+  const step = (n) => text.slice(text.indexOf(`\n${n}. **`), text.indexOf(`\n${n + 1}. **`))
+  it('records the settings only after the provision', () => {
+    const records = /settings(?:\.mjs" set| --set| --debt-root)/
+    assert.doesNotMatch(step(1), records)
+    assert.doesNotMatch(step(2), records)
+    const three = step(3)
+    assert.ok(three.search(records) > three.indexOf('workspace.mjs" provision'), 'step 3 records a setting before the provision')
+    // A resume at isolate goes back to step 3; a later resume point has run the provision.
+    assert.match(step(2).replace(/\s+/g, ' '), /\| `isolate` \| step 3, at the provision, the settings and the isolation \|/)
+  })
+
+  it('passes --root to every script it runs', () => {
+    const calls = text.split('\n').filter((l) => /^\s*node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\//.test(l))
+    assert.ok(calls.length > 10)
+    assert.deepEqual(calls.filter((l) => !/--root </.test(l)), [])
+  })
 })

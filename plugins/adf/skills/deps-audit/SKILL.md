@@ -35,28 +35,25 @@ provision` no more for the change.
    ```
 
    - `refusal`: show it, and stop.
-   - `unpushed: true`: the integration branch holds commits that its remote does not, and a new
-     change forks from the remote. Show the `report`, ask the developer to push the branch, and
-     run `check` again.
-   - `ask` and `missing`: a commit refuses the main checkout, so step 3 asks for them and records
-     the answers in the change's worktree.
+   - `unpushed: true`: the integration branch holds commits that its remote does not. It matters
+     only for a new change, which forks from the remote: step 3 settles it.
+   - `ask` and `missing`: a commit refuses the main checkout, so the settings are recorded in the
+     change's worktree after its provision: step 3 asks for them.
    - `expired`: show each entry. Its finding is back in the gate.
 
 2. **Resume or name.** Run:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/changes.mjs" find
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/changes.mjs" find --root <main>
    ```
 
-   For a kebab-case name, run `archive.mjs state --change <name>` from the main checkout. A step
+   For a kebab-case name, run `archive.mjs state --change <name> --root <main>`. A step
    whose state is not `pending` means the end is under way: resume at step 11. Its root is the
    root that `find` lists for the change. With no such root, the root is the main checkout.
 
    Otherwise, a name that `find` lists is a change in flight; `<root>` is its root. Run
    `changes.mjs status --change <name> --root <root>`. A `schemaName` other than `deps` is
-   another cycle: say so, name its next command, and stop. For a `deps` change, run `deps.mjs
-   check --root <root>`, and record what it lists under `ask` and `missing` as step 3 states.
-   Then run:
+   another cycle: say so, name its next command, and stop. For a `deps` change, run:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" status --change <name> --root <root>
@@ -67,7 +64,7 @@ provision` no more for the change.
 
    | `step` | Resume at |
    |---|---|
-   | `isolate` | step 3, at the provision and the isolation |
+   | `isolate` | step 3, at the provision, the settings and the isolation |
    | `baseline` | step 4 when `deps` is not `done` in `changes.mjs status`, else step 5 |
    | `scan` | step 6, at `scan --round <scanRound>`; when `scanRound` is not `round`, run `converge --round <round>` next |
    | `plan`, `apply`, `converge` | step 6, at that call, for `round` |
@@ -78,8 +75,9 @@ provision` no more for the change.
    | `rescan` | step 9, at the scan, for `scanRound` |
    | `review` | step 10; step 11 when `adf/changes/<name>/review.md` is committed and `review.mjs check --file <it>` gives `verdict` `PASS` |
 
-   On a resume at step 5 or later, run the `forge.mjs open` call of step 4 first: it reuses an
-   open merge request. Before you go on at a resume point, record its phase as the step states it,
+   At any other step, the provision has run: first run `deps.mjs check --root <root>`, and
+   record what it lists under `ask` and `missing` as step 3 states. On a resume at step 5 or
+   later, run the `forge.mjs open` call of step 4 first: it reuses an open merge request. Before you go on at a resume point, record its phase as the step states it,
    with `ledger.mjs session --change <name> --phase <phase> --root <root>`.
 
    A name that neither call lists is a new change. Without a name, name it
@@ -88,16 +86,20 @@ provision` no more for the change.
 3. **Make the change.** From the main checkout:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.mjs" --phase propose --change <name>
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.mjs" --phase propose --change <name> --root <main>
    ```
 
    If `ok` is false, show `refusal` and create nothing. If `workspace.exists`, the change is in
    flight: run `deps.mjs status` as in step 2, and resume there. A new change gets its branch, as quick step 5 does:
-   `workspace.mjs suggest --change <name> --type fix`, one question for the base (`bases`) and
-   the branch name (`branch`), and an explicit answer. Then:
+   `workspace.mjs suggest --change <name> --type fix --root <main>`, one question for the base
+   (`bases`) and the branch name (`branch`), and an explicit answer. When `check` gave `unpushed:
+   true`, show its `report` first, and ask the developer to push the integration branch. After a
+   push, run `check --root <main>` again. Without a push, offer only the base `current`, and only
+   when `bases` holds it. Else stop, and say why: the change would fork without those commits.
+   Then:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/propose.mjs" create --change <name> --branch <branch> --base <integration|current> --schema deps
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/propose.mjs" create --change <name> --branch <branch> --base <integration|current> --schema deps --root <main>
    ```
 
    If it refuses, show `refusal` or `error` and stop. `root` is the worktree. Every later step
@@ -191,7 +193,8 @@ provision` no more for the change.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" residual-input --change <name> --root <root>
    ```
 
-   With `empty: true`, nothing is left: go to step 10. Otherwise dispatch one agent named
+   With `empty: true`, nothing is left to judge: run `deps.mjs status`, and resume at its step.
+   Otherwise dispatch one agent named
    `deps-residual` at `agent`, with the text of `file` as its prompt. It edits no project file:
    the one file it writes is its reply, at `replyFile`. Check the reply:
 
@@ -204,7 +207,9 @@ provision` no more for the change.
 
 8. **Rule on each item.** Record the phase `deps-decide`. The `report` of `residual-check`
    holds each item: its key, `reachable` and why, the `breaking` changes with their files, and the
-   options, the recommended one first and marked `*`. Ask the developer one question for each
+   options, the recommended one first and marked `*`. On a resume here, or on a return from step
+   10, that report is not at hand: run `deps.mjs residual-input`, and take the items of its `file`
+   with their judgments from `adf/changes/<name>/deps/residual.json`, by key. Ask the developer one question for each
    item, with that text and those options. An item's key is its site key `<package>@<version>`.
    A `not_affected` ruling carries the `justification` or a note. Write the rulings file with
    Write at `<root>/.adf/deps-rulings.json`, then record it:
@@ -262,8 +267,8 @@ provision` no more for the change.
     ```
 
     On a `report` refusal that names a gate finding with no ruling, or a fix that did not close
-    one, go back to step 8 once for it. After that, the developer rules `debt`. Show the
-    `report`. Then run the whole suite and the build, and write the dependency context of the
+    one, go back to step 8 once for it. After that, the developer rules `debt`. On another
+    refusal, run `deps.mjs status`, and resume at its step. Show the `report`. Then run the whole suite and the build, and write the dependency context of the
     reviewer. Run `review-context` right before `review.mjs input`:
 
     ```bash
