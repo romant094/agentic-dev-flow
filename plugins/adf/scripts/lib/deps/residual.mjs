@@ -76,7 +76,8 @@ export function residualInput(root, change, { runtime = 'claude-code' } = {}) {
   const level = DEPS_ROLES[RESIDUAL_NAME].level
   const agent = dispatchFields(level, runtime, levelModels)
   // The agent dispatches none, so its Tools section carries no dispatch rule (P17).
-  const prompt = renderSkeleton(PROMPT, { name: RESIDUAL_NAME, level, change, inputFile: file, replyFile, schema: RESIDUAL_SCHEMA }, { dispatch: false })
+  // N2: the prompt names the worktree root that the item paths are relative to.
+  const prompt = renderSkeleton(PROMPT, { name: RESIDUAL_NAME, level, change, root, replyFile, schema: RESIDUAL_SCHEMA }, { dispatch: false })
   const text = `${prompt.trimEnd()}\n\n## Items\n\n\`\`\`json\n${JSON.stringify(items, null, 2)}\n\`\`\`\n\n## Reply schema\n\n\`\`\`json\n${readFileSync(RESIDUAL_SCHEMA, 'utf8').trimEnd()}\n\`\`\`\n`
   writeFileSync(file, withPreamble(text, agent.preamble))
   return { ok: true, file, name: RESIDUAL_NAME, ...agent.fields, worktree: root, replyFile, items: items.length, next: `dispatch ${RESIDUAL_NAME} read-only with ${file}; then deps.mjs residual-check --change ${change} --file ${replyFile}` }
@@ -180,13 +181,19 @@ export function decide(root, change, { file }) {
   const rulings = [...earlier.map((r) => fresh.get(r.key) ?? r), ...[...fresh.values()].filter((r) => !earlier.some((e) => e.key === r.key))]
   writeRecord(root, change, 'decisions.json', { rulings })
   // Ru6: the next step comes from the same open state as status: apply --rulings only when a fix
-  // ruling waits for a run.
-  const pending = openState(root, change).sites.some((s) => s.state === 'pending')
-  const next = pending ? `deps.mjs apply --rulings --change ${change}` : `no update to carry out: run deps.mjs status --change ${change} and resume at its step`
+  // ruling waits for a run. N1: stage first when a pending major or override ruling's item needs
+  // code edits, by the agent's judgement (`edits`).
+  const pending = openState(root, change).sites.filter((s) => s.state === 'pending')
+  const edits = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i.edits === true]))
+  const staged = pending.filter((s) => STAGE_KINDS.has(s.ruling.kind) && edits.get(s.key)).map((s) => s.key)
+  const apply = `deps.mjs apply --rulings --change ${change}`
+  const next = staged.length > 0 ? `deps.mjs stage --change ${change} (the update of ${staged.join(', ')} needs code edits), then ${apply}` : pending.length > 0 ? apply : `no update to carry out: run deps.mjs status --change ${change} and resume at its step`
   return { ok: true, rulings: [...fresh.values()], next }
 }
 
 const CODE_KINDS = new Set(['patch', 'fork', 'replace'])
+// The kinds whose update `stage` makes, so the session can edit the code for it.
+const STAGE_KINDS = new Set(['major', 'override'])
 // The rulings no `apply --rulings` run has carried out yet (Ru5): the `pending` sites of the one
 // open-state function (Ru6).
 const pendingRulings = (root, change) => openState(root, change).sites.filter((s) => s.state === 'pending').map((s) => s.ruling)

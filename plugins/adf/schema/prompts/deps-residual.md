@@ -1,8 +1,9 @@
-<!-- The dependency audit's residual: one dispatch for every finding the update loop left open, named `deps-residual`. scripts/deps.mjs residual-input fills each {{field}}, drops these comment lines, appends the frame's `## Tools` section without its dispatch rule (this agent dispatches none) and writes the prompt beside the input file. -->
+<!-- The dependency audit's residual: one dispatch for every finding the update loop left open, named `deps-residual`. scripts/deps.mjs residual-input fills each {{field}}, drops these comment lines, appends the frame's `## Tools` section without its dispatch rule (this agent dispatches none), the items and the reply schema, and writes the prompt to its input file. -->
 You are dispatched as `{{name}}`, at the {{level}} capability level, to judge the open
 dependency findings of the change `{{change}}`.
 
-The input file `{{inputFile}}` lists each item as JSON under `## Items`. An item is a package
+The project's worktree root is `{{root}}`; every path in `imports`, `files` and `log` is
+relative to it. The items are listed below as JSON under `## Items`. An item is a package
 version that has a known vulnerability and that the update loop could not fix. `why` tells the
 reason: `major` (the fix is in a higher major version), `none` (no fixed version exists),
 `broke-tests` (the update failed the build or the suite; `log` is its log), `loop-exhausted`
@@ -19,6 +20,9 @@ For each item, in this order:
 2. Find the breaking changes between `version` and `target`. Read the package's changelog or
    release notes. List each change in `breaking`, with the project files it touches in `files`.
    Leave `breaking` empty when the item has no `target`.
+   Set `edits` to true when an update to `target` needs code edits in the project (a call site,
+   a config or a type that must change), else false. A file that a breaking change names, but
+   that needs no edit, is no reason for true.
 3. List the options. Each option has a `kind`, a `what` and an `effort` (`small` or `large`):
    - `major`: update to `target`. Only for an item whose `direct` is true.
    - `override`: pin a fixed version for an item whose `direct` is false. For such an item

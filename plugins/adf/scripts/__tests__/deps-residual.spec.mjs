@@ -32,7 +32,7 @@ function setup({ residual = [entry('minimist'), entry('lodash', { kind: 'none', 
 }
 
 const option = (kind, effort = 'small') => ({ kind, what: `do ${kind}`, effort })
-const judged = (key, over = {}) => ({ key, reachable: 'yes', reachableWhy: 'imported', breaking: [], options: [option('major'), option('debt')], recommend: 'major', ...over })
+const judged = (key, over = {}) => ({ key, reachable: 'yes', reachableWhy: 'imported', breaking: [], edits: false, options: [option('major'), option('debt')], recommend: 'major', ...over })
 const reply = (root, items) => {
   const file = join(mkdtempSync(join(tmpdir(), 'adf-reply-')), 'reply.json')
   writeFileSync(file, JSON.stringify({ items }))
@@ -66,6 +66,12 @@ describe('deps.mjs residual-input', () => {
     assert.doesNotMatch(text, /This dispatch is read-only/)
     assert.doesNotMatch(text, /Dispatch every agent in the foreground/)
     assert.match(text, /## Tools/)
+    // N2: the prompt names the worktree root the paths are relative to, and does not call itself
+    // "the input file".
+    assert.match(text.replace(/\s+/g, ' '), new RegExp(`The project's worktree root is \`${change.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\`; every path in \`imports\`, \`files\` and \`log\` is relative to it`))
+    assert.doesNotMatch(text, /The input file/)
+    // N1: the reply says per item whether the update needs code edits.
+    assert.match(text, /`edits`/)
   })
 
   it('no residual answers empty and names the next step', async () => {
@@ -110,6 +116,15 @@ describe('deps.mjs residual-check', () => {
     assert.equal(ok.ok, true)
   })
 
+  it('refuses an item with no edits judgement (N1)', async () => {
+    const { change } = setup()
+    const items = allJudged()
+    delete items[0].edits
+    const out = await check(change, items)
+    assert.equal(out.ok, false)
+    assert.match(out.errors.join('\n'), /edits/)
+  })
+
   it('refuses a missing key and a foreign key', async () => {
     const { change } = setup()
     const out = await check(change, [judged('minimist@1.0.0'), judged('other@1.0.0')])
@@ -135,6 +150,17 @@ describe('deps.mjs decide', () => {
     assert.equal(out.ok, true)
     assert.deepEqual(JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/decisions.json'), 'utf8')).rulings, full.map((r) => ({ ...r, run: 0 })))
     assert.equal(out.next, 'deps.mjs apply --rulings --change add-x')
+  })
+
+  it('a major ruling whose item needs code edits sends to stage; one that needs none to apply --rulings (N1)', async () => {
+    const { change } = setup()
+    await run(['residual-check', '--change', 'add-x', '--file', reply(change, allJudged({ 'minimist@1.0.0': { edits: true, breaking: [{ change: 'new API', files: ['src/a.js'] }] } })), '--root', change])
+    const ruled = full.map((r) => (r.key === 'minimist@1.0.0' ? r : { ...r, kind: 'debt' }))
+    assert.equal((await decide(change, ruled)).next, 'deps.mjs stage --change add-x (the update of minimist@1.0.0 needs code edits), then deps.mjs apply --rulings --change add-x')
+    const other = setup()
+    // Files under breaking alone do not mean edits: the agent's judgement does.
+    await run(['residual-check', '--change', 'add-x', '--file', reply(other.change, allJudged({ 'minimist@1.0.0': { edits: false, breaking: [{ change: 'Node 12+', files: ['package.json'] }] } })), '--root', other.change])
+    assert.equal((await decide(other.change, ruled)).next, 'deps.mjs apply --rulings --change add-x')
   })
 
   it('rulings that carry nothing out do not send to apply --rulings (Ru6, P13)', async () => {

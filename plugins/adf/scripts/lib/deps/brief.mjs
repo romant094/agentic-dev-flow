@@ -21,6 +21,7 @@ function judgments(items) {
     return [
       `${i.key}: reachable ${i.reachable} - ${i.reachableWhy}`,
       ...(i.breaking.length === 0 ? ['  breaking: none'] : i.breaking.map((b) => `  breaking: ${b.change}${b.files.length ? ` (${b.files.join(', ')})` : ''}`)),
+      ...(typeof i.edits === 'boolean' ? [`  code edits: ${i.edits ? 'yes' : 'no'}`] : []),
       ...options.map((o) => `  ${o.kind === i.recommend ? '* ' : ''}${o.kind} (${o.effort}): ${o.what}`),
       ...(i.justification ? [`  justification: ${i.justification}`] : [])
     ]

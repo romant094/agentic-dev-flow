@@ -224,15 +224,16 @@ provision` no more for the change.
 
    On `ok: false`, correct the file from `errors`, and run `decide` again. While an update is
    staged, `decide` refuses: finish step 9 for it, or unstage it, first. Its `next` names the
-   step after it: `apply --rulings` (step 9), or `deps.mjs status` when no ruling needs an
-   update.
+   step after it: `stage`, then `apply --rulings` (step 9), `apply --rulings` alone (step 9), or
+   `deps.mjs status` when no ruling needs an update.
 
 9. **Carry out the rulings.** For a `patch`, `fork` or `replace` ruling, write its code and
    commit it with `commit.mjs`: `apply --rulings` builds and tests HEAD first. A `major` or
-   `override` ruling whose item lists files under `breaking` needs code edits: run `stage`
-   first. It makes the update and runs no build. Then edit those files, commit nothing, and run
-   `apply --rulings`: it builds and tests the working tree and commits the update with the
-   edits. With no such files, run `apply --rulings` alone.
+   `override` ruling whose item has `edits` true (the agent judged that the update needs code
+   edits) runs `stage` first, as `decide`'s `next` names it. It makes the update and runs no
+   build. Then edit the code, commit nothing, and run `apply --rulings`: it builds and tests the
+   working tree and commits the update with the edits. With `edits` false, run `apply
+   --rulings` alone, even when the item lists files under `breaking`.
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/commit.mjs" --root <root> --only <path> [--only <path> ...] --message "<type>(<scope>): <what and why>"

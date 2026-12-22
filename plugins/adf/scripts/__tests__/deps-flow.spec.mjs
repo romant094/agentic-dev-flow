@@ -246,7 +246,7 @@ describe('the dependency audit loop', () => {
 
     // Steps 7 to 9: the residual, the ruling and its run.
     const input = await d('residual-input')
-    const reply = { items: [{ key: 'pkg-m@1.0.0', reachable: 'yes', reachableWhy: 'imported', breaking: [], options: [{ kind: 'major', what: 'update to 2.0.0', effort: 'small' }, { kind: 'debt', what: 'record it', effort: 'small' }], recommend: 'major' }] }
+    const reply = { items: [{ key: 'pkg-m@1.0.0', reachable: 'yes', reachableWhy: 'imported', breaking: [], edits: false, options: [{ kind: 'major', what: 'update to 2.0.0', effort: 'small' }, { kind: 'debt', what: 'record it', effort: 'small' }], recommend: 'major' }] }
     writeFileSync(input.replyFile, JSON.stringify(reply))
     assert.equal((await d('residual-check', '--file', input.replyFile)).ok, true)
     const decided = await d('decide', '--file', rulingsFile([{ key: 'pkg-m@1.0.0', kind: 'major', note: 'no code edit' }]))
@@ -347,11 +347,12 @@ describe('brief.mjs', () => {
       reachable: 'yes',
       reachableWhy: 'src/index.js signs tokens',
       breaking: [{ change: 'verify() rejects unsigned tokens', files: ['src/index.js'] }],
+      edits: true,
       options: [{ kind: 'debt', what: 'record it', effort: 'small' }, { kind: 'major', what: 'update to 9.0.0', effort: 'small' }],
       recommend: 'major'
     }
     const out = brief('residual-check', values, '/r', { ok: true, items: [item], next: 'n' })
-    assert.equal(out.report, ['jsonwebtoken@8.5.1: reachable yes - src/index.js signs tokens', '  breaking: verify() rejects unsigned tokens (src/index.js)', '  * major (small): update to 9.0.0', '  debt (small): record it'].join('\n'))
+    assert.equal(out.report, ['jsonwebtoken@8.5.1: reachable yes - src/index.js signs tokens', '  breaking: verify() rejects unsigned tokens (src/index.js)', '  code edits: yes', '  * major (small): update to 9.0.0', '  debt (small): record it'].join('\n'))
     assert.deepEqual([out.items, out.file], [1, 'adf/changes/c/deps/residual.json'])
     const refused = brief('residual-check', values, '/r', { ok: false, errors: ['a', 'b'], next: 'retry' })
     assert.deepEqual(refused, { ok: false, report: 'a\nb', errors: ['a', 'b'], next: 'retry' })
