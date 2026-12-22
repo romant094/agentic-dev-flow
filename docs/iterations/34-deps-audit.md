@@ -154,7 +154,8 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    the package affects (the registry's versions and the OSV API's advisories of the package, one
    query each per package and round, logged; the OSV query is a POST from Node's `fetch`, with no
    shell, and follows `next_page_token` up to 10 pages; each call stops after 30 s; on a failure,
-   a timeout or more pages the lowest fix, with `targetCheck: "failed"` and the reason; a raised
+   a timeout or more pages the lowest fix, with `targetCheck: "failed"` and the reason, and with
+   no safe version the lowest fix with `targetCheck: "unsafe"`; a raised
    target records `lowestFix: { version, advisory }`, the advisory that sets the lowest fix, and
    `unsafeBy`, the advisories that hold the releases passed over); the OSV ranges are read as the
    OSV reference pseudocode reads them: events sorted by version, `limit` honored; the update
@@ -185,12 +186,14 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    entry (`parentCheck`) and tried again in the next round.
 8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
    holds findings and the round closed at least one, or while a site of any class has a patch or
-   minor fix that no plan judged (`untried`; a `skipped` site is judged); `residual` when a round closed none, or at
+   minor fix that no plan judged (`untried`; a `skipped` site is judged), or while a site's
+   registry or OSV check failed in the last plan (`recheck`; the next round asks again); `residual` when a round closed none, or at
    `deps.maxRounds` (default 5); `done` when the gate is clean, no such site is left and no
    residual is left. New findings that an update brought in enter the next `plan` like any
    other; `introduced` lists the new sites of every class.
 9. **Residual.** `deps.mjs residual-input` writes one compact prompt from the records: each open
-   finding, its plan entry, the advisory text, the changelog range of a major update, and the
+   finding, its plan entry, the text of every advisory of the site with its id (each cut at 2000
+   characters, `cut` when it was), the changelog range of a major update, and the
    project's import sites of the package (a grep, run by the script). One read-only agent,
    `deps-residual`, replies in `schema/deps-residual.schema.json`: per finding, the breaking
    changes and the code they touch, whether the update needs code edits (`edits`, the agent's
@@ -221,7 +224,9 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
     one debt entry per site, for a `debt` ruling or an open Medium or Low finding, at the worst
     class of the site's findings, with its due date; an entry due earlier supersedes the site's open one, and a `not_affected` site gets none.
     The reason of an open Medium or Low finding comes from the records: `not tried`, `tried,
-    <why>`, `no fix` or `major only` (also for a site the last plan judged `none` or `major`). A
+    <why>`, `no fix`, `major only` (also for a site the last plan judged `none` or `major`) or
+    `registry check failed` (its last plan could not ask the registry or OSV). The store title
+    separates the ids with ", " and puts the reason after " — ". A
     parent bump's reason names the parents' moves, and a broken update names its apply record in
     the change, never a log path, which the archive does not keep. The report writes each entry to the debt store itself (block
     `deps`, the due date in the `Due` column, idempotent on a re-run) and resolves its ledger
@@ -266,7 +271,7 @@ Archive requires a PASS `review.md`, so the verification is that round, not a se
 version the lock file holds (the planned target too when it differs, and the parents of a parent
 bump), the changelog range of each updated package (from, to, and the repository URL from the
 installed `package.json` when there is one; nothing is fetched), each update record with its
-commit, the build and the whole suite that passed after it (their logs) and the lock changes its
+commit, the whole suite (and the build, when one ran) that passed after it (their logs) and the lock changes its
 commit made beyond the packages it names, the lock-file changes that no plan entry names and no
 update commit made (npm, pnpm and yarn locks), and what to check: behaviour that
 changed with no test that covers it (such as a new default), code edits of a major update that
