@@ -1,0 +1,56 @@
+---
+// The header's social icons, with the page translation select before them. The select stays
+// hidden unless the browser has the Translator API (src/translate/page.mjs).
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+---
+
+<adf-translate hidden translate="no">
+	<select aria-label="Translate this page"></select>
+	<button type="button" hidden>Translate</button>
+	<span data-status aria-live="polite"></span>
+</adf-translate>
+<Default><slot /></Default>
+
+<script>
+	import { init, start } from '../translate/page.mjs';
+	for (const el of document.querySelectorAll('adf-translate')) init(el as HTMLElement);
+	start();
+</script>
+
+<style>
+	adf-translate:not([hidden]) {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	select {
+		background: transparent;
+		color: var(--sl-color-gray-1);
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.25rem;
+		padding: 0.25rem 0.4rem;
+		font-size: var(--sl-text-sm);
+		cursor: pointer;
+	}
+	select:hover {
+		color: var(--sl-color-white);
+		border-color: var(--sl-color-gray-3);
+	}
+	button {
+		background: var(--sl-color-accent);
+		color: var(--sl-color-black);
+		border: 0;
+		border-radius: 0.25rem;
+		padding: 0.25rem 0.6rem;
+		font-size: var(--sl-text-sm);
+		cursor: pointer;
+	}
+	[data-status] {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+		white-space: nowrap;
+	}
+	[data-status]:empty {
+		display: none;
+	}
+</style>

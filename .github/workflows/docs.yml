@@ -1,0 +1,41 @@
+# Builds the user guide (docs/guide/) as the Starlight site in site/ and deploys it to GitHub Pages.
+# Runs on a release tag, so the site shows the guide of the latest release, and by hand from the
+# Actions tab. The links to repository files point at the ref the run was started from.
+name: Docs site
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: withastro/action@v6
+        with:
+          path: site
+          node-version: 24
+        env:
+          GUIDE_REF: ${{ github.ref_name }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -2,6 +2,8 @@
 
 A spec-driven change workflow for coding agents in Claude Code and Codex.
 
+**[Documentation](https://romant094.github.io/agentic-dev-flow/)** · [Install](#quick-start) · [Changelog](CHANGELOG.md) · [Contributing](https://romant094.github.io/agentic-dev-flow/contributing/)
+
 ADF (agentic dev flow) runs each change through one cycle of commands. Each command leaves a record in the project, so the next command and the next developer can read it.
 
 ```text
@@ -13,11 +15,9 @@ ADF (agentic dev flow) runs each change through one cycle of commands. Each comm
   /adf:retro    looks back over the archived changes; it is not a stage of one change
 ```
 
-To install ADF in Claude Code or in Codex, see [Quick start](#quick-start).
-
 ## Commands
 
-Each command is a skill of the core plugin `adf`. In Codex, invoke the skill by the name that `/skills` lists. See [the Codex page](docs/guide/getting-started/codex.md#command-forms).
+Each command is a skill of the core plugin `adf`. In Codex, invoke the skill by the name that `/skills` lists. See [the Codex page](https://romant094.github.io/agentic-dev-flow/getting-started/codex/#command-forms).
 
 | Command | When to use it | What it does |
 |---|---|---|
@@ -72,7 +72,7 @@ Install Node 20 or later. Then:
 5. Restart Claude Code in the project.
 6. Run `/adf:init`.
 
-The install also installs the dependency, Superpowers. The full steps are in [Install in Claude Code](docs/guide/getting-started/claude-code.md).
+The install also installs the dependency, Superpowers. The full steps are in [Install in Claude Code](https://romant094.github.io/agentic-dev-flow/getting-started/claude-code/).
 
 </details>
 
@@ -93,11 +93,11 @@ In the project:
 1. Invoke the skill `adf:init` by the name that `/skills` lists.
 2. Open `/hooks` and trust the plugins' hooks once.
 
-The full steps are in [Install in Codex](docs/guide/getting-started/codex.md).
+The full steps are in [Install in Codex](https://romant094.github.io/agentic-dev-flow/getting-started/codex/).
 
 </details>
 
-Then make [your first change](docs/guide/getting-started/first-change.md).
+Then make [your first change](https://romant094.github.io/agentic-dev-flow/getting-started/first-change/).
 
 ## Plugins
 
@@ -105,21 +105,14 @@ The core `adf` runs the cycle. Every other plugin is optional. A project enables
 
 | Plugin | What it adds | When a project needs it |
 |---|---|---|
-| [`adf-gitlab`](docs/guide/plugins/adf-gitlab.md) | The `forge` role on GitLab: it pushes the change branch and keeps its merge request, through `glab`. | The project is on GitLab. |
-| [`adf-memory`](docs/guide/plugins/adf-memory.md) | The `knowledge` role: an indexed wiki memory, its log, and the ingest, query and lint workflows. | The agents must read and keep the project's knowledge. |
-| [`adf-jira`](docs/guide/plugins/adf-jira.md) | The `tracker` role on Jira, and guarded Jira skills. | The project's issues are in Jira. |
-| [`adf-english-check`](docs/guide/plugins/adf-english-check.md) | A hook that stops an agent's commit of non-English text. | The project's files must be in English. |
-| [`adf-npm-workspaces`](docs/guide/plugins/adf-npm-workspaces.md) | Each worktree gets its own `node_modules`, and a guard stops `npm install` in a worktree. | The project is an npm-workspaces monorepo. |
-| [`adf-postgres`](docs/guide/plugins/adf-postgres.md) | One PostgreSQL database for each worktree, dropped at teardown. | The project needs a PostgreSQL database. |
-| [`adf-prisma`](docs/guide/plugins/adf-prisma.md) | Each worktree gets its own Prisma client, migrations and seed, and verify checks the migration order. | The project uses Prisma. |
-| [`adf-maintainer`](docs/guide/plugins/adf-maintainer.md) | The `upstream` role: it files a retrospective's findings and the open ADF debt as GitHub issues. | Only the maintainer of ADF needs it. |
-
-## How it works
-
-- **The core and the plugins.** The core `adf` holds the cycle, its gates, the review, the metrics and the retrospective. A plugin adds one outside tool, such as a forge or a tracker, at an [extension point](docs/guide/extension-points/README.md).
-- **The registry.** `.claude/adf-extensions.json` holds the branch policy and the enabled plugins. See [the registry](docs/guide/concepts/registry.md).
-- **One branch and one worktree for each change.** `/adf:propose` makes them, and `/adf:archive` removes the worktree. See [worktrees](docs/guide/concepts/worktrees.md).
-- **The files in the project.** See [host files](docs/guide/concepts/host-files.md) and the other [concepts](docs/guide/README.md#section-map).
+| [`adf-gitlab`](https://romant094.github.io/agentic-dev-flow/plugins/adf-gitlab/) | The `forge` role on GitLab: it pushes the change branch and keeps its merge request, through `glab`. | The project is on GitLab. |
+| [`adf-memory`](https://romant094.github.io/agentic-dev-flow/plugins/adf-memory/) | The `knowledge` role: an indexed wiki memory, its log, and the ingest, query and lint workflows. | The agents must read and keep the project's knowledge. |
+| [`adf-jira`](https://romant094.github.io/agentic-dev-flow/plugins/adf-jira/) | The `tracker` role on Jira, and guarded Jira skills. | The project's issues are in Jira. |
+| [`adf-english-check`](https://romant094.github.io/agentic-dev-flow/plugins/adf-english-check/) | A hook that stops an agent's commit of non-English text. | The project's files must be in English. |
+| [`adf-npm-workspaces`](https://romant094.github.io/agentic-dev-flow/plugins/adf-npm-workspaces/) | Each worktree gets its own `node_modules`, and a guard stops `npm install` in a worktree. | The project is an npm-workspaces monorepo. |
+| [`adf-postgres`](https://romant094.github.io/agentic-dev-flow/plugins/adf-postgres/) | One PostgreSQL database for each worktree, dropped at teardown. | The project needs a PostgreSQL database. |
+| [`adf-prisma`](https://romant094.github.io/agentic-dev-flow/plugins/adf-prisma/) | Each worktree gets its own Prisma client, migrations and seed, and verify checks the migration order. | The project uses Prisma. |
+| [`adf-maintainer`](https://romant094.github.io/agentic-dev-flow/plugins/adf-maintainer/) | The `upstream` role: it files a retrospective's findings and the open ADF debt as GitHub issues. | Only the maintainer of ADF needs it. |
 
 ## Why ADF
 
@@ -133,14 +126,13 @@ ADF is built on two foundations:
 
 ADF joins them into one cycle. It adds the gates between the stages and a script for each deterministic step. The agents reply in a structured form that a script checks. ADF also adds the review rounds, the delivery through a forge, the metrics and the extension points.
 
-## Documentation
+## Learn more
 
-- [The user guide](docs/guide/README.md): the install, the cycle, the extension points, the plugins and the concepts.
-- [The changelog](CHANGELOG.md): the changes of each release.
+The [documentation site](https://romant094.github.io/agentic-dev-flow/) has the whole user guide: [the cycle](https://romant094.github.io/agentic-dev-flow/cycle/), [the extension points](https://romant094.github.io/agentic-dev-flow/extension-points/), [the plugins](https://romant094.github.io/agentic-dev-flow/plugins/) and the concepts, such as [the registry](https://romant094.github.io/agentic-dev-flow/concepts/registry/) and [worktrees](https://romant094.github.io/agentic-dev-flow/concepts/worktrees/). Its source is in [`docs/guide/`](docs/guide/README.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. See [Contributing](docs/guide/contributing.md).
+Issues and pull requests are welcome. See [Contributing](https://romant094.github.io/agentic-dev-flow/contributing/).
 
 ## License
 

@@ -1,0 +1,33 @@
+---
+// The site title, followed by the ADF version of the build; the version links to its changelog.
+// src/version.json is written by scripts/sync-guide.mjs.
+import Default from '@astrojs/starlight/components/SiteTitle.astro';
+import release from '../version.json';
+---
+
+<div class="site-title-wrap">
+	<Default><slot /></Default>
+	<a class="version" href={release.url} title="Changelog of this release">v{release.version}</a>
+</div>
+
+<style>
+	.site-title-wrap {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+	}
+	.version {
+		font-size: var(--sl-text-xs);
+		font-family: var(--sl-font-mono);
+		color: var(--sl-color-gray-2);
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 999px;
+		padding: 0.1rem 0.5rem;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.version:hover {
+		color: var(--sl-color-white);
+		border-color: var(--sl-color-gray-3);
+	}
+</style>
