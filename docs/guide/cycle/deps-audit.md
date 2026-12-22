@@ -74,6 +74,10 @@ A `major` ruling is for a direct dependency: a major update of a transitive pack
 
 The session writes the code of each `patch`, `fork` and `replace` ruling and commits it. Then `apply --rulings` builds and tests, makes the updates, reads the lock file as `apply` does, and a new scan shows whether each finding is closed. A `major` or `override` update that needs code edits is staged: `deps.mjs stage` makes the update and runs no build, the session edits the code and commits nothing, and `apply --rulings` builds and tests the working tree and commits the update with the edits. On a failure, or when the lock file shows that the staged update changed nothing, nothing is committed and the tree stays as it is for the session to fix; `deps.mjs unstage` drops the staged update. Rulings whose update failed go back to the rulings. A gate finding that is still open goes back to the rulings once. After that, you rule `debt`.
 
+The rulings are history. A later `decide` asks only for the findings that are open: no ruling yet, a fix ruling whose update failed, or a fix ruling whose update did not close the finding. It merges into `decisions.json` by key, so a later ruling replaces an earlier one for the same key only. The agent judges only the open findings, and `residual.json` keeps its earlier judgments. Each `apply --rulings` run carries out only the fix rulings that no run carried out yet, writes its own `apply-rulings-<n>.json` and deletes no record. A `debt` or `not_affected` ruling needs no run, so `decide` then names `deps.mjs status` and not `apply --rulings`.
+
+`status`, `decide` and `report` read one function for what is open. A `debt` or `not_affected` ruling closes a gate finding for the gate count. The agent gives a `justification` when it recommends `not_affected`; a `not_affected` option that it does not recommend needs none.
+
 ## The records and the logs
 
 Each step writes one JSON record under `adf/changes/<name>/deps/`. `deps.mjs commit` commits the records and `deps.md` before the review and before the archive.
@@ -86,13 +90,13 @@ Each step writes one JSON record under `adf/changes/<name>/deps/`. `deps.mjs com
 | `apply-r<n>.json` | The batch, the good and the bad updates, the commit. |
 | `converge-r<n>.json` | The decision after round `n`: `next`, and the open, closed and introduced findings. |
 | `residual.json` | The checked reply of the agent. |
-| `decisions.json` | Your rulings. |
-| `apply-rulings.json` | The result of the rulings' update. |
+| `decisions.json` | Your rulings, merged by key; each holds the run that carries it out. |
+| `apply-rulings-<n>.json` | Run `n` of `apply --rulings`: the good, the code and the bad rulings, the commit. |
 | `vex.json` | OpenVEX statements for the `not_affected` rulings. |
 
 The full output of each command that a script runs goes to `adf/changes/<name>/deps/logs/`. The flow ignores the logs, and `/adf:init` and `/adf:update` add the ignore line. A record holds the log path, the exit code and the last lines of a failure.
 
-After the loop, the whole suite and the build run once more. Then the change has one review round, as in [/adf:quick](quick.md), and the reviewer gets the dependency context: the changelog ranges, the plan and the dependency changes that no plan entry names. At the end, `report` writes the policy and the summary into `deps.md`. It writes `vex.json` and one debt entry for each `debt` ruling and each open Medium or Low runtime finding, with a due date. It refuses a gate finding that has no ruling. Then the archive steps run as for a quick change.
+After the loop, the whole suite and the build run once more. Then the change has one review round, as in [/adf:quick](quick.md), and the reviewer gets the dependency context: the changelog ranges, the plan and the dependency changes that no plan entry names. At the end, `report` writes the policy and the summary into `deps.md`. It writes `vex.json` and one debt entry per site, for a `debt` ruling or an open Medium or Low runtime finding, at the worst class of the site's findings, with a due date. It reads every apply record, so a ruled update that broke in one run and closed in a later one shows in both lists. It refuses a gate finding that has no ruling, a fix ruling that waits for its run, and a fix ruling that did not close its finding. Then the archive steps run as for a quick change.
 
 The commands that install or update refuse the main checkout: they run only in the change's worktree.
 

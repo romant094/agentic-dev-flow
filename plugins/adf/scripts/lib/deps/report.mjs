@@ -7,12 +7,11 @@ import { appendRecord, listRecords } from '../ledger.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
 import { readRecord, recordsDir, writeRecord } from './exec.mjs'
-import { rulingSites } from './sites.mjs'
+import { ACCEPT_KINDS, openState, rulingRecord, rulingRuns } from './status.mjs'
 
 const CLASSES = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
 const DUE_DAYS = { 'runtime-medium': 90, 'runtime-low': 180, dev: 180 }
 const GATE_DAYS = 30
-const FIX_KINDS = new Set(['major', 'override', 'patch', 'fork', 'replace'])
 const JUSTIFICATIONS = new Set(['component_not_present', 'vulnerable_code_not_present', 'vulnerable_code_not_in_execute_path', 'vulnerable_code_cannot_be_controlled_by_adversary', 'inline_mitigations_already_exist'])
 const SECTION = /^##[ \t]+(.+?)[ \t]*$/
 
@@ -55,12 +54,17 @@ function scanRounds(root, change) {
 
 const counts = (scan) => CLASSES.map((c) => `${c} ${scan.findings.filter((f) => f.class === c).length}`).join(', ')
 
+// The apply records: every loop round, then every `apply --rulings` run in order (Ru5).
+function applyRecords(root, change) {
+  const dir = existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)) : []
+  const rounds = dir.filter((f) => /^apply-r\d+\.json$/.test(f)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  return [...rounds, ...rulingRuns(root, change).map(rulingRecord)]
+}
+
 // The applied fix of each closed finding key, from the plans and the apply records.
 function fixesOf(root, change) {
   const good = new Set()
-  for (const f of existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)) : []) {
-    if (/^apply-r\d+\.json$/.test(f) || f === 'apply-rulings.json') for (const k of readRecord(root, change, f)?.good ?? []) good.add(k)
-  }
+  for (const f of applyRecords(root, change)) for (const k of readRecord(root, change, f)?.good ?? []) good.add(k)
   const fixes = new Map()
   for (const f of existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)) : []) {
     if (!/^plan-r\d+\.json$/.test(f)) continue
@@ -82,7 +86,7 @@ function brokenOf(root, change, last) {
   for (const f of dir.filter((x) => /^plan-r\d+\.json$/.test(x))) for (const e of readRecord(root, change, f)?.entries ?? []) targets.set(e.key, e.target)
   const open = new Set(last.findings.map(site))
   const broken = new Map()
-  for (const f of dir.filter((x) => /^apply-r\d+\.json$/.test(x) || x === 'apply-rulings.json')) {
+  for (const f of applyRecords(root, change)) {
     for (const b of readRecord(root, change, f)?.bad ?? []) {
       if (broken.has(b.key)) continue
       const what = BROKE.find(([pattern]) => pattern.test(b.log ?? ''))?.[1] ?? 'a step'
@@ -101,11 +105,16 @@ export function report(root, change, { today = today10(), env = process.env } = 
   const decisions = readRecord(root, change, 'decisions.json')
   const rulings = decisions?.rulings ?? []
   const ruled = new Map(rulings.map((r) => [r.key, r]))
-  const unruled = rulingSites(root, change).filter((s) => !ruled.has(s.key)).map((s) => s.key)
+  // Ru6: the open state that status and decide read.
+  const state = openState(root, change)
+  if (state.rescan !== null) throw new Refusal(`the last apply --rulings run has no rescan: run deps.mjs scan --round ${state.rescan} first`)
+  const named = (which) => state.sites.filter((x) => which.includes(x.state))
+  const unruled = named(['unruled']).map((x) => x.key)
   if (unruled.length > 0) throw new Refusal(`the last scan has gate findings with no ruling: ${unruled.join(', ')}; run deps.mjs decide first`)
-
-  const unclosed = rulings.filter((r) => FIX_KINDS.has(r.kind) && last.findings.some((f) => f.gate && site(f) === r.key))
-  if (unclosed.length > 0) throw new Refusal(`the last scan still has gate findings after a fix ruling: ${unclosed.map((r) => `${r.key} (${r.kind})`).join(', ')}; its fix did not close the finding, so run deps.mjs decide again`)
+  const unclosed = named(['failed', 'unclosed'])
+  if (unclosed.length > 0) throw new Refusal(`the last scan still has gate findings after a fix ruling: ${unclosed.map((x) => `${x.key} (${x.ruling.kind})`).join(', ')}; its fix did not close the finding, so run deps.mjs decide again`)
+  const pending = named(['pending'])
+  if (pending.length > 0) throw new Refusal(`fix rulings wait for their update: ${pending.map((x) => `${x.key} (${x.ruling.kind})`).join(', ')}; run deps.mjs apply --rulings first`)
 
   const items = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i]))
   const findingsOf = (key) => last.findings.filter((f) => site(f) === key)
@@ -113,26 +122,29 @@ export function report(root, change, { today = today10(), env = process.env } = 
     const ids = [...new Set(findingsOf(key).flatMap((f) => f.ids))].sort()
     return ids.length > 0 ? ids : (items.get(key)?.ids ?? [])
   }
-  const classOf = (key) => findingsOf(key)[0]?.class ?? items.get(key)?.class ?? 'runtime-high'
+  // The worst class of a site's findings (Ru6).
+  const worst = (list) => list.map((f) => f.class).sort((a, b) => CLASSES.indexOf(a) - CLASSES.indexOf(b))[0]
+  const classOf = (key) => worst(findingsOf(key)) ?? items.get(key)?.class ?? 'runtime-high'
 
-  // Debt (Ruling 4).
-  const wanted = []
-  for (const r of rulings.filter((x) => x.kind === 'debt')) {
-    wanted.push({ key: r.key, ids: idsOf(r.key), days: DUE_DAYS[classOf(r.key)] ?? GATE_DAYS, reason: `${classOf(r.key)}: ${r.note || 'ruled debt'}` })
+  // Debt (Ruling 4): one entry per site, at the worst class of its findings (Ru6).
+  const wanted = new Map()
+  for (const r of rulings.filter((x) => x.kind === 'debt' && findingsOf(x.key).length > 0)) {
+    wanted.set(r.key, { key: r.key, ids: idsOf(r.key), days: DUE_DAYS[classOf(r.key)] ?? GATE_DAYS, reason: `${classOf(r.key)}: ${r.note || 'ruled debt'}` })
   }
-  const open = last.findings.filter((f) => !f.rule && (f.class === 'runtime-medium' || f.class === 'runtime-low'))
+  const open = last.findings.filter((f) => !f.rule && (f.class === 'runtime-medium' || f.class === 'runtime-low') && !wanted.has(site(f)))
   const bySite = new Map()
-  for (const f of open) bySite.set(`${site(f)}|${f.class}`, [...(bySite.get(`${site(f)}|${f.class}`) ?? []), f])
-  for (const list of bySite.values()) {
-    wanted.push({ key: site(list[0]), ids: [...new Set(list.flatMap((f) => f.ids))].sort(), days: DUE_DAYS[list[0].class], reason: `${list[0].class}: open after the last scan, no patch or minor update closed it` })
+  for (const f of open) bySite.set(site(f), [...(bySite.get(site(f)) ?? []), f])
+  for (const [key, list] of bySite) {
+    const cls = worst(list)
+    wanted.set(key, { key, ids: [...new Set(list.flatMap((f) => f.ids))].sort(), days: DUE_DAYS[cls], reason: `${cls}: open after the last scan, no patch or minor update closed it` })
   }
-  const dueless = (what) => what.replace(/ \(due \d{4}-\d{2}-\d{2}\)$/, '')
-  const existing = new Set(listRecords(root, change, { unresolvedOnly: true }).map((r) => dueless(r.what)))
+  // A site that has an unresolved debt entry already gets no second one.
+  const existing = new Set(listRecords(root, change, { unresolvedOnly: true }).filter((r) => r.kind === 'debt').map((r) => r.what.split(' ')[0]))
   const debts = []
-  for (const w of wanted) {
+  for (const w of wanted.values()) {
     const base = `${w.key} ${w.ids.join(',')}`.trim()
-    if (existing.has(base)) continue
-    existing.add(base)
+    if (existing.has(w.key)) continue
+    existing.add(w.key)
     appendRecord(root, change, 'debt', { what: `${base} (due ${addDays(today, w.days)})`, reason: w.reason }, { env })
     debts.push(base)
   }
@@ -160,8 +172,10 @@ export function report(root, change, { today = today10(), env = process.env } = 
   } else rmSync(vexPath, { force: true })
 
   // deps.md.
-  const gateOpen = last.findings.filter((f) => f.gate && ['not_affected', 'debt'].includes(ruled.get(site(f))?.kind))
-  const gate = gateOpen.length === 0 ? 'Gate: clean' : `Gate: ${gateOpen.length} open`
+  // Ru6: a debt or not_affected ruling closes a gate finding for the gate count. The refusals
+  // above leave no other open gate finding.
+  const accepted = last.findings.filter((f) => f.gate && ACCEPT_KINDS.has(ruled.get(site(f))?.kind))
+  const gate = accepted.length === 0 ? 'Gate: clean' : `Gate: clean; ${accepted.length} gate finding${accepted.length === 1 ? '' : 's'} ruled debt or not_affected`
   const deps = depsOf(readSettings(root))
   const policy = [...POLICY_LINES, '', `Runtime scope: ${deps.runtimeScope}.`, `Package manager: ${last.manager}.`]
   const fixes = fixesOf(root, change)

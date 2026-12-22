@@ -28,9 +28,11 @@
 //   deps.mjs residual-check --change <c> --file <reply json> --root <worktree>
 //       checks the agent's reply and writes deps/residual.json: { ok, items } or { ok: false, errors }
 //   deps.mjs decide --change <c> --file <json> --root <worktree>
-//       records the developer's rulings, { rulings: [{ key, kind, note }] }, in deps/decisions.json
+//       records the developer's rulings, { rulings: [{ key, kind, note }] }, merged by key into
+//       deps/decisions.json; every open key needs one: { ok, rulings, next }
 //   deps.mjs apply --rulings --change <c> --root <worktree>
-//       carries the rulings out in one batch, the build and the suite; writes deps/apply-rulings.json.
+//       carries out the fix rulings no run carried out yet in one batch, the build and the suite;
+//       writes deps/apply-rulings-<n>.json for run n.
 //       With a staged update: the build and the suite on the working tree, and one commit of the
 //       update and the session's edits
 //   deps.mjs stage --change <c> --root <worktree>

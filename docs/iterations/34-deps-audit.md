@@ -99,8 +99,9 @@ Every step writes a JSON record under `adf/changes/<name>/deps/`. Each record ha
 | `scan-r<N>.json` | `deps.mjs scan` | each finding: package, version, OSV id, aliases, scope, CVSS, KEV, EPSS, class, path |
 | `plan-r<N>.json` | `deps.mjs plan` | each finding's fix: target version, kind (refresh, bump, parent, override, major, none), the parents to bump |
 | `apply-r<N>.json` | `deps.mjs apply` | the batch, each step's exit code and log path, the bisect, the commit |
-| `residual.json` | `deps.mjs residual-check` | the model's checked reply on the residual |
-| `decisions.json` | `deps.mjs decide` | the developer's ruling on each residual finding |
+| `residual.json` | `deps.mjs residual-check` | the model's checked reply on the residual, merged by key |
+| `decisions.json` | `deps.mjs decide` | the developer's ruling on each residual finding, merged by key, each with the run that carries it out |
+| `apply-rulings-<N>.json` | `deps.mjs apply --rulings` | run N of the rulings: the good, code and bad rulings, the rescan round, the commit |
 | `vex.json` | `deps.mjs report` | OpenVEX statements for the `not_affected` rulings |
 
 `deps.md` is the change's one artifact: goal, scope and, at the end, the summary that
@@ -162,18 +163,26 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    changes and the code they touch, whether the vulnerable code is reachable, and the options
    with a recommendation. Options: `major` (update with code edits), `override`, `patch`
    (`patch-package` or the manager's own patch command), `fork`, `replace`, `not_affected`
-   (with an OpenVEX justification), `debt`. `residual-check` checks the reply; an invalid reply
+   (with an OpenVEX justification when it is the recommendation), `debt`. The prompt holds only
+   the open findings, and `residual.json` keeps the earlier judgments. `residual-check` checks the reply; an invalid reply
    goes back once with `errors`, and after a second refusal the findings go to the developer
    with no recommendation.
 10. **Rulings.** One question per residual finding, with the agent's options. The developer
-    rules. `decide` records each ruling. A major update that needs a rebuild of the system is
+    rules. `decide` records each ruling and merges it into `decisions.json` by key: a later
+    ruling replaces an earlier one for the same key only. A later `decide` asks only for the open
+    findings: no ruling, a failed fix ruling, or a fix ruling whose update did not close the
+    finding. `status`, `decide` and `report` read one function for what is open; a `debt` or
+    `not_affected` ruling closes a gate finding for the gate count. A major update that needs a rebuild of the system is
     `debt` and is offered as its own `/adf:propose`.
 11. **Execute the rulings.** The session writes the code edits that a ruling needs and commits
     them with `commit.mjs`. `deps.mjs apply --rulings` makes the update, the install, the build
-    and the suite; a new `scan` proves each finding closed.
+    and the suite; a new `scan` proves each finding closed. Each run carries out only the fix
+    rulings that no run carried out yet and writes its own `apply-rulings-<N>.json`; no record is
+    deleted, and `report` reads every run.
 12. **Verify.** See D7.
 13. **End.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
-    a debt entry for each `debt` ruling and each open Medium or Low finding, with its due date.
+    one debt entry per site, for a `debt` ruling or an open Medium or Low finding, at the worst
+    class of the site's findings, with its due date.
     Then the archive steps of the quick path.
 
 ### D5. The install in a worktree

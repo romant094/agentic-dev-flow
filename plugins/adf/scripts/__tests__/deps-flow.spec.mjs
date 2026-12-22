@@ -192,7 +192,7 @@ describe('the dependency audit loop', () => {
     assert.equal((await d('status')).step, 'review')
     const reported = await d('report')
     assert.equal(reported.ok, true, reported.refusal)
-    assert.equal(reported.gate, 'Gate: 1 open')
+    assert.equal(reported.gate, 'Gate: clean; 1 gate finding ruled debt or not_affected')
   })
 
   it('a gate finding that the last scan brought in is a residual item', async () => {

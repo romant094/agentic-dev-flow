@@ -17,6 +17,7 @@ import { changedPaths, depsSdd, PNP_FILES, readRecord, recordsDir, step, writeRe
 import { refuseMain } from './isolate.mjs'
 import { chooseManager, COMMANDS, LOCKFILES } from './manager.mjs'
 import { lastPlanRound, lastScanRound, rulingSites } from './sites.mjs'
+import { FIX_KINDS, OPEN_STATES, openState, rulingRecord, rulingRuns } from './status.mjs'
 
 const SCHEMA_DIR = join(import.meta.dirname, '..', '..', '..', 'schema')
 export const RESIDUAL_SCHEMA = join(SCHEMA_DIR, DEPS_ROLES['deps-residual'].schema)
@@ -53,13 +54,19 @@ export function residualItems(root, change) {
   })
 }
 
+// The items that need a (new) ruling (Ru6): the agent judges only these.
+function openItems(root, change) {
+  const open = new Set(openState(root, change).sites.filter((s) => OPEN_STATES.has(s.state)).map((s) => s.key))
+  return residualItems(root, change).filter((i) => open.has(i.key))
+}
+
 const needChange = (root, change) => {
   if (!existsSync(recordsDir(root, change))) throw new Refusal(`no deps records for ${change}: run deps.mjs scan and plan first`)
 }
 
 export function residualInput(root, change, { runtime = 'claude-code' } = {}) {
   needChange(root, change)
-  const items = residualItems(root, change)
+  const items = openItems(root, change)
   if (items.length === 0) return { ok: true, empty: true, items: 0, next: 'review-context' }
   const levelModels = getSetting(root, 'levelModels')
   const dir = depsSdd(root, change)
@@ -95,7 +102,8 @@ function checkReply(reply, items) {
     const kinds = r.options.map((o) => o.kind)
     if (!kinds.includes(r.recommend)) errors.push(`${r.key} recommends ${r.recommend}, which is not one of its options (${kinds.join(', ')})`)
     if (r.options.some((o) => o.kind === 'major' && o.effort === 'large') && r.recommend === 'major') errors.push(`${r.key} recommends a large major update; it is a rebuild, so recommend another option`)
-    if (kinds.includes('not_affected') && r.justification === undefined) errors.push(`${r.key} has a not_affected option and no justification`)
+    // Ru12: only a not_affected recommendation needs the justification.
+    if (r.recommend === 'not_affected' && r.justification === undefined) errors.push(`${r.key} recommends not_affected and gives no justification`)
     const item = byKey.get(r.key)
     for (const kind of new Set(kinds)) {
       const wrong = item ? kindRefusal(item, kind) : null
@@ -120,14 +128,19 @@ export function residualCheck(root, change, { file }) {
   if (parsed.reply !== null) {
     const schemaErrors = validateJson(readSchema(RESIDUAL_SCHEMA), parsed.reply)
     errors.push(...schemaErrors)
-    if (schemaErrors.length === 0) errors.push(...checkReply(parsed.reply, residualItems(root, change)))
+    if (schemaErrors.length === 0) errors.push(...checkReply(parsed.reply, openItems(root, change)))
   }
   if (errors.length > 0) return fail(errors)
-  writeRecord(root, change, 'residual.json', parsed.reply)
+  // Ru5: a later judgment replaces an earlier one for the same key only.
+  const judged = new Map(parsed.reply.items.map((i) => [i.key, i]))
+  const earlier = (readRecord(root, change, 'residual.json')?.items ?? []).filter((i) => !judged.has(i.key))
+  writeRecord(root, change, 'residual.json', { ...parsed.reply, items: [...parsed.reply.items, ...earlier] })
   return { ok: true, items: parsed.reply.items, next: `show each item to the developer; record the rulings with deps.mjs decide --change ${change} --file <json>` }
 }
 
-// The developer's rulings: { rulings: [{ key, kind, note }] }, every residual key once.
+// The developer's rulings: { rulings: [{ key, kind, note }] }: every open key (Ru6) once, and any
+// other residual key at most once. They merge into decisions.json by key (Ru5); each records
+// `run`, the number of `apply --rulings` runs so far, so the next run carries it out.
 export function decide(root, change, { file }) {
   needChange(root, change)
   let input
@@ -141,6 +154,8 @@ export function decide(root, change, { file }) {
   const byKey = new Map(items.map((i) => [i.key, i]))
   const judged = new Map((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => [i.key, i.options.map((o) => o.kind)]))
   const keys = new Set(items.map((i) => i.key))
+  const state = openState(root, change)
+  const open = state.sites.filter((s) => OPEN_STATES.has(s.state)).map((s) => s.key)
   const errors = []
   const seen = new Set()
   for (const r of input.rulings) {
@@ -155,16 +170,26 @@ export function decide(root, change, { file }) {
     else if (kindRefusal(byKey.get(r.key), r.kind)) errors.push(kindRefusal(byKey.get(r.key), r.kind))
     if (typeof r.note !== 'string') errors.push(`${r.key}: note must be a string`)
   }
-  for (const key of keys) if (!seen.has(key)) errors.push(`${key} has no ruling`)
+  for (const key of open) if (!seen.has(key)) errors.push(`${key} has no ruling`)
   if (errors.length > 0) return { ok: false, errors }
-  const rulings = input.rulings.map(({ key, kind, note }) => ({ key, kind, note }))
-  // New rulings run again: the apply record of the earlier ones goes.
-  rmSync(join(recordsDir(root, change), 'apply-rulings.json'), { force: true })
+  const fresh = new Map(input.rulings.map(({ key, kind, note }) => [key, { key, kind, note, run: state.runs }]))
+  const earlier = readRecord(root, change, 'decisions.json')?.rulings ?? []
+  const rulings = [...earlier.map((r) => fresh.get(r.key) ?? r), ...[...fresh.values()].filter((r) => !earlier.some((e) => e.key === r.key))]
   writeRecord(root, change, 'decisions.json', { rulings })
-  return { ok: true, rulings, next: `deps.mjs apply --rulings --change ${change}` }
+  // Ru6: the next step comes from the same open state as status: apply --rulings only when a fix
+  // ruling waits for a run.
+  const pending = openState(root, change).sites.some((s) => s.state === 'pending')
+  const next = pending ? `deps.mjs apply --rulings --change ${change}` : `no update to carry out: run deps.mjs status --change ${change} and resume at its step`
+  return { ok: true, rulings: [...fresh.values()], next }
 }
 
 const CODE_KINDS = new Set(['patch', 'fork', 'replace'])
+// The rulings no `apply --rulings` run has carried out yet (Ru5).
+const pendingRulings = (root, change, decisions) => {
+  const runs = Math.max(0, ...rulingRuns(root, change))
+  return decisions.rulings.filter((r) => FIX_KINDS.has(r.kind) && (r.run ?? 0) >= runs)
+}
+const nextRunRecord = (root, change) => rulingRecord(Math.max(0, ...rulingRuns(root, change)) + 1)
 
 // The refusal for the rulings whose update failed or left the lock as it was (Ru2), or null.
 const failedRulings = (bad) => (bad.length > 0 ? `the rulings failed: ${bad.map((b) => `${b.key} (${b.why ?? `log ${b.log}`})`).join(', ')}; rule on these keys again with deps.mjs decide` : null)
@@ -183,7 +208,8 @@ function rulingsContext(root, change) {
   const settings = readSettings(root)
   const chosen = chooseManager(root, depsOf(settings).packageManager)
   if (!chosen.manager) throw new Refusal(chosen.refusal ?? chosen.ask.question)
-  return { decisions, items: new Map(residualItems(root, change).map((i) => [i.key, i])), settings, manager: chosen.manager }
+  // Only the rulings no run has carried out yet run now.
+  return { decisions: { ...decisions, rulings: pendingRulings(root, change, decisions) }, items: new Map(residualItems(root, change).map((i) => [i.key, i])), settings, manager: chosen.manager }
 }
 
 // The update entries of the major and override rulings.
@@ -217,7 +243,7 @@ function sessionFiles(root) {
 
 const commitRulings = (root, change, { manager, applied, items, extra = [] }) => {
   const ids = [...new Set([...applied].flatMap((k) => items.get(k)?.ids ?? []))].sort()
-  const records = ['apply-rulings.json', 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
+  const records = [...rulingRuns(root, change).map(rulingRecord), 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
   const only = ['package.json', LOCKFILES[manager], ...changedPaths(root, PNP_FILES), ...extra, ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
   // The subject names the advisories, or the ruled keys when their findings carry no id.
   const named = ids.length > 0 ? ids : [...applied].sort()
@@ -245,9 +271,10 @@ function applyStaged(root, change, staged, { decisions, items, settings, manager
     const bad = unchanged.map((key) => ({ key, why: 'lock unchanged' }))
     return { ok: false, steps, good: [], bad, commit: null, refusal: `${failedRulings(bad)}; nothing is committed, and the staged update and the edits stay in the tree: run deps.mjs unstage, or fix the update and run deps.mjs apply --rulings again` }
   }
-  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, bad: [], commit: null }
-  writeRecord(root, change, 'apply-rulings.json', record)
-  const applied = new Set([...record.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
+  const code = decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, code, bad: [], commit: null }
+  writeRecord(root, change, nextRunRecord(root, change), record)
+  const applied = new Set([...record.good, ...code])
   const commit = commitRulings(root, change, { manager, applied, items, extra: sessionFiles(root) })
   rmSync(stagedFile(root, change), { force: true })
   return { ok: true, ...record, commit }
@@ -270,16 +297,23 @@ export function applyRulings(root, change, { runner } = {}) {
       if (base.status !== 0) throw new Refusal(`${name} failed at HEAD before any update: exit ${base.status}, log ${base.log}`)
     }
   }
-  const batch = touches ? applyBatch(root, change, 'rulings', entries, { runner, label: 'rulings-apply' }) : { steps: [], good: [], bad: [] }
-  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, bad: batch.bad, commit: null }
+  // No ruling to carry out (a debt or not_affected ruling, or every fix carried out already):
+  // no record, no commit.
+  if (!touches) return { ok: true, steps: [], good: [], bad: [], commit: null, next: `no ruling to carry out: run deps.mjs status --change ${change}` }
+  const batch = applyBatch(root, change, 'rulings', entries, { runner, label: 'rulings-apply' })
   const broken = entries.length === 0 ? batch.steps.find((st) => st.status !== 0) : undefined
-  const applied = new Set([...batch.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
+  const codeKeys = decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)
+  // A code ruling whose build or suite broke failed with it.
+  const code = broken ? [] : codeKeys
+  const bad = broken ? [...batch.bad, ...codeKeys.map((key) => ({ key, log: broken.log }))] : batch.bad
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, code, bad, commit: null }
+  const applied = new Set([...batch.good, ...code])
   // The rulings whose update failed go back to decide.
   const failed = failedRulings(batch.bad)
-  writeRecord(root, change, 'apply-rulings.json', record)
-  if (applied.size === 0 || broken || !touches) {
+  writeRecord(root, change, nextRunRecord(root, change), record)
+  if (applied.size === 0 || broken) {
     const refusal = broken ? `${broken.name} failed: log ${broken.log}` : failed
-    return { ok: batch.bad.length === 0 && !broken, ...record, ...(refusal ? { refusal } : {}) }
+    return { ok: bad.length === 0, ...record, ...(refusal ? { refusal } : {}) }
   }
   const commit = commitRulings(root, change, { manager, applied, items })
   return { ok: batch.bad.length === 0, ...record, commit, ...(failed ? { refusal: failed } : {}) }

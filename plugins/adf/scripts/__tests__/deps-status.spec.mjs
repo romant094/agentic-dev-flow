@@ -1,5 +1,5 @@
 // Covers status.mjs through `deps.mjs status`, and the records it reads: converge-r<n>.json and
-// the rescanRound of apply-rulings.json.
+// the rescanRound of apply-rulings-<n>.json.
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -71,23 +71,36 @@ describe('deps.mjs status', () => {
     })
     it('no reply is residual', async () => assert.equal((await at(audit(base))).step, 'residual'))
     it('a checked reply and no ruling is decide', async () => assert.equal((await at(audit({ ...base, 'residual.json': REPLY }))).step, 'decide'))
-    it('rulings and no apply is rulings', async () => assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED }))).step, 'rulings'))
+    const MAJOR = { rulings: [{ key: 'a@1.0.0', kind: 'major', note: '', run: 0 }] }
+    it('a fix ruling with no apply is rulings', async () => assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': MAJOR }))).step, 'rulings'))
+    it('a debt ruling closes the site for the gate: review, no apply (Ru6, P13)', async () => {
+      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED }))).step, 'review')
+    })
     it('rulings carried out and no rescan is rescan', async () => {
-      const out = await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 } }))
+      const out = await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': MAJOR, 'apply-rulings-1.json': { rescanRound: 3, good: ['a@1.0.0'], bad: [] } }))
       assert.deepEqual(out, { ok: true, step: 'rescan', round: null, scanRound: 3 })
     })
     it('a rescan with a gate site that has no ruling is residual again', async () => {
       const fresh = { round: 3, manager: 'npm', findings: [{ key: 'n@1.0.0#N', package: 'n', version: '1.0.0', ids: ['N'], class: 'runtime-high', gate: true }] }
-      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': fresh }))).step, 'residual')
+      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': MAJOR, 'apply-rulings-1.json': { rescanRound: 3, good: ['a@1.0.0'], bad: [] }, 'scan-r3.json': fresh }))).step, 'residual')
     })
     it('a partial failure of apply --rulings demands the rescan first, then a new decision on the failed keys', async () => {
       const partial = { rescanRound: 3, good: [], bad: [{ key: 'a@1.0.0', log: 'l' }] }
-      const files = { ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': partial }
+      const files = { ...base, 'residual.json': REPLY, 'decisions.json': MAJOR, 'apply-rulings-1.json': partial }
       assert.deepEqual(await at(audit(files)), { ok: true, step: 'rescan', round: null, scanRound: 3 })
       assert.equal((await at(audit({ ...files, 'scan-r3.json': gate }))).step, 'decide')
     })
+    it('a fix ruling carried out whose rescan still has the gate finding is decide, as report says (Ru6, P8)', async () => {
+      const files = { ...base, 'residual.json': REPLY, 'decisions.json': MAJOR, 'apply-rulings-1.json': { rescanRound: 3, good: ['a@1.0.0'], bad: [] }, 'scan-r3.json': gate }
+      assert.equal((await at(audit(files))).step, 'decide')
+    })
+    it('a new ruling after a run waits for the next run; a debt ruling after a run is review', async () => {
+      const files = { ...base, 'residual.json': REPLY, 'apply-rulings-1.json': { rescanRound: 3, good: [], bad: [{ key: 'a@1.0.0', why: 'lock unchanged' }] }, 'scan-r3.json': gate }
+      assert.equal((await at(audit({ ...files, 'decisions.json': { rulings: [{ key: 'a@1.0.0', kind: 'override', note: '', run: 1 }] } }))).step, 'rulings')
+      assert.equal((await at(audit({ ...files, 'decisions.json': { rulings: [{ key: 'a@1.0.0', kind: 'debt', note: '', run: 1 }] } }))).step, 'review')
+    })
     it('the rescan done is review', async () => {
-      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': {} }))).step, 'review')
+      assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': MAJOR, 'apply-rulings-1.json': { rescanRound: 3, good: ['a@1.0.0'], bad: [] }, 'scan-r3.json': {} }))).step, 'review')
     })
   })
 })

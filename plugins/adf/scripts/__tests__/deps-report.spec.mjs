@@ -42,12 +42,12 @@ describe('deps.mjs report', () => {
     })
     const out = await report(h)
     assert.equal(out.ok, true, out.refusal)
-    assert.equal(out.gate, 'Gate: 2 open')
+    assert.equal(out.gate, 'Gate: clean; 2 gate findings ruled debt or not_affected')
     const md = readFileSync(join(h.dir, 'deps.md'), 'utf8')
     assert.match(md, /## Goal\n\nAudit the lock file\./)
     assert.match(md, /## Policy\n\nIn KEV or a malicious package/)
     assert.match(md, /Runtime scope: dependencies\.\nPackage manager: npm\./)
-    assert.match(md, /Gate: 2 open\n\nBefore \(round 1\): kev 0, malicious 0, runtime-high 2, runtime-medium 2, runtime-low 1, dev 1\./)
+    assert.match(md, /Gate: clean; 2 gate findings ruled debt or not_affected\n\nBefore \(round 1\): kev 0, malicious 0, runtime-high 2, runtime-medium 2, runtime-low 1, dev 1\./)
     assert.match(md, /After \(round 2\): kev 0, malicious 0, runtime-high 2, runtime-medium 2, runtime-low 1, dev 0\./)
     assert.match(md, /- fixed@1\.0\.0#GHSA-fixed: fixed 1\.0\.0 -> 1\.0\.1 \(bump\)/)
     assert.match(md, /- na@1\.0\.0: not_affected - never called/)
@@ -83,7 +83,7 @@ describe('deps.mjs report', () => {
       extra: {
         'plan-r2.json': { round: 2, entries: [{ key: 'devp@1.0.0', keys: [dev.key], package: 'devp', version: '1.0.0', target: '1.2.0', kind: 'bump' }] },
         'apply-r2.json': { good: [], bad: [{ key: 'devp@1.0.0', log: 'adf/changes/add-x/deps/logs/r2-bisect-1-tests.log' }, { key: 'later@1.0.0', log: 'adf/changes/add-x/deps/logs/r2-build.log' }] },
-        'apply-rulings.json': { good: [], bad: [{ key: 'devp@1.0.0', log: 'adf/changes/add-x/deps/logs/rulings-apply-tests.log' }] }
+        'apply-rulings-1.json': { good: [], bad: [{ key: 'devp@1.0.0', log: 'adf/changes/add-x/deps/logs/rulings-apply-tests.log' }] }
       }
     })
     const out = await report(h)
@@ -99,6 +99,45 @@ describe('deps.mjs report', () => {
     const out = await report(h)
     assert.equal(out.ok, true, out.refusal)
     assert.match(out.summary, /- devp@1\.0\.0: lock unchanged; still open/)
+  })
+
+  it('reads every apply --rulings run: a ruling that broke in run 1 and closed in run 2 (Ru5, R2, P5)', async () => {
+    const h = setup({
+      first: [finding('fixed'), finding('jw'), finding('mm')],
+      last: [finding('mm')],
+      rulings: [{ key: 'jw@1.0.0', kind: 'major', note: 'go', run: 1 }, { key: 'mm@1.0.0', kind: 'debt', note: 'later', run: 1 }],
+      extra: {
+        'plan-r1.json': { round: 1, entries: [
+          { key: 'fixed@1.0.0', keys: ['fixed@1.0.0#GHSA-fixed'], package: 'fixed', version: '1.0.0', target: '1.0.1', kind: 'bump' },
+          { key: 'jw@1.0.0', keys: ['jw@1.0.0#GHSA-jw'], package: 'jw', version: '1.0.0', target: '2.0.0', kind: 'major' }
+        ] },
+        'apply-rulings-1.json': { rescanRound: 2, good: [], bad: [{ key: 'jw@1.0.0', log: 'adf/changes/add-x/deps/logs/rulings-apply-tests.log' }] },
+        'apply-rulings-2.json': { rescanRound: 2, good: ['jw@1.0.0'], bad: [] }
+      }
+    })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    assert.match(out.summary, /- jw@1\.0\.0#GHSA-jw: jw 1\.0\.0 -> 2\.0\.0 \(major\)/)
+    assert.doesNotMatch(out.summary, /closed outside the plan/)
+    assert.match(out.summary, /Broken updates:\n- jw@1\.0\.0 \(update to 2\.0\.0\): the tests broke, log adf\/changes\/add-x\/deps\/logs\/rulings-apply-tests\.log; closed by a later step/)
+  })
+
+  it('refuses a fix ruling that no run carried out yet, and names apply --rulings (Ru6)', async () => {
+    const h = setup({ first: [finding('mj')], last: [finding('mj')], rulings: [{ key: 'mj@1.0.0', kind: 'major', note: 'update', run: 0 }] })
+    const out = await report(h)
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /mj@1\.0\.0 \(major\).*apply --rulings/)
+  })
+
+  it('one debt per site, at the worst class of its findings (Ru6, P10)', async () => {
+    const med = (name) => finding(name, { key: `${name}@1.0.0#GHSA-${name}-m`, ids: [`GHSA-${name}-m`], class: 'runtime-medium', gate: false })
+    const low = (name) => finding(name, { key: `${name}@1.0.0#GHSA-${name}-l`, ids: [`GHSA-${name}-l`], class: 'runtime-low', gate: false })
+    const h = setup({ first: [finding('mm'), med('mm'), med('two'), low('two')], last: [finding('mm'), med('mm'), med('two'), low('two')], rulings: [{ key: 'mm@1.0.0', kind: 'debt', note: 'no fix' }] })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    const debts = listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt')
+    assert.deepEqual(debts.map((d) => d.what), ['mm@1.0.0 GHSA-mm,GHSA-mm-m (due 2027-01-13)', 'two@1.0.0 GHSA-two-l,GHSA-two-m (due 2027-03-14)'])
+    assert.match(debts[0].reason, /^runtime-high: no fix/)
   })
 
   it('a report with no broken update has no such section', async () => {
@@ -127,16 +166,18 @@ describe('deps.mjs report', () => {
   })
 
   it('report refuses a ruled gate finding that a fix kind did not close', async () => {
-    const h = setup({ first: [finding('mj')], last: [finding('mj')], rulings: [{ key: 'mj@1.0.0', kind: 'major', note: 'update' }] })
+    const h = setup({ first: [finding('mj')], last: [finding('mj')], rulings: [{ key: 'mj@1.0.0', kind: 'major', note: 'update', run: 0 }], extra: { 'apply-rulings-1.json': { rescanRound: 2, good: ['mj@1.0.0'], bad: [] } } })
     const out = await report(h)
     assert.equal(out.ok, false)
     assert.match(out.refusal, /mj@1\.0\.0.*major.*did not close/)
+    assert.match(out.refusal, /deps\.mjs decide/)
   })
 
   it('a ruled debt is dated by the class of the finding', async () => {
     const h = setup({ first: [finding('m', { class: 'runtime-medium', gate: false })], last: [finding('m', { class: 'runtime-medium', gate: false })], rulings: [{ key: 'm@1.0.0', kind: 'debt', note: 'later' }] })
     const out = await report(h)
     assert.equal(listRecords(h.change, 'add-x').find((r) => r.kind === 'debt').what, 'm@1.0.0 GHSA-m (due 2027-03-14)')
+    assert.equal(listRecords(h.change, 'add-x').find((r) => r.kind === 'debt').reason, 'runtime-medium: later')
     assert.equal(out.debts.length, 1)
   })
 

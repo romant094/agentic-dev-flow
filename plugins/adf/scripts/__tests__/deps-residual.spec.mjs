@@ -98,8 +98,9 @@ describe('deps.mjs residual-check', () => {
     const { change } = setup()
     const bad = { options: [option('not_affected'), option('debt')], recommend: 'not_affected' }
     assert.equal((await check(change, allJudged({ 'pkg-c@1.0.0': bad }))).ok, false)
+    // Ru12 (P9): a not_affected option that is not the recommendation needs no justification.
     const alt = { options: [option('not_affected'), option('debt')], recommend: 'debt' }
-    assert.match((await check(change, allJudged({ 'pkg-c@1.0.0': alt }))).errors.join('\n'), /no justification/)
+    assert.equal((await check(change, allJudged({ 'pkg-c@1.0.0': alt }))).ok, true)
     const ok = await check(change, allJudged({ 'pkg-c@1.0.0': { ...bad, justification: 'vulnerable_code_not_in_execute_path' } }))
     assert.equal(ok.ok, true)
   })
@@ -127,7 +128,16 @@ describe('deps.mjs decide', () => {
     assert.match(bad.errors.join('\n'), /pkg-c@1\.0\.0 has no ruling/)
     const out = await decide(change, full)
     assert.equal(out.ok, true)
-    assert.deepEqual(JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/decisions.json'), 'utf8')).rulings, full)
+    assert.deepEqual(JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/decisions.json'), 'utf8')).rulings, full.map((r) => ({ ...r, run: 0 })))
+    assert.equal(out.next, 'deps.mjs apply --rulings --change add-x')
+  })
+
+  it('rulings that carry nothing out do not send to apply --rulings (Ru6, P13)', async () => {
+    const { change } = setup()
+    const out = await decide(change, full.map((r) => ({ ...r, kind: 'debt' })))
+    assert.equal(out.ok, true)
+    assert.doesNotMatch(out.next, /apply --rulings/)
+    assert.match(out.next, /deps\.mjs status/)
   })
 
   it('refuses a kind that is not an option of the judged item', async () => {
@@ -153,9 +163,9 @@ describe('deps.mjs apply --rulings', () => {
     assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
     assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
     assert.equal(JSON.parse(git(change, 'show', 'HEAD:package.json')).dependencies.minimist, '^2.0.0')
-    assert.match(git(change, 'show', 'HEAD', '--name-only', '--format='), /apply-rulings\.json/)
+    assert.match(git(change, 'show', 'HEAD', '--name-only', '--format='), /apply-rulings-1\.json/)
     assert.equal(out.rescanRound, 2)
-    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings.json')).rescanRound, 2)
+    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings-1.json')).rescanRound, 2)
     assert.equal(git(change, 'status', '--porcelain'), '')
   })
 
@@ -174,7 +184,7 @@ describe('deps.mjs apply --rulings', () => {
     assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
     const committed = JSON.parse(git(change, 'show', 'HEAD:package.json')).dependencies
     assert.deepEqual([committed.minimist, committed['pkg-c']], ['^2.0.0', '^1.0.0'])
-    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings.json')).bad[0].key, 'pkg-c@1.0.0')
+    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings-1.json')).bad[0].key, 'pkg-c@1.0.0')
     assert.equal(git(change, 'status', '--porcelain'), '')
   })
 
@@ -259,7 +269,7 @@ describe('deps.mjs stage, apply --rulings and unstage', () => {
     assert.deepEqual(out.good, ['minimist@1.0.0'])
     assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
     const files = git(change, 'show', 'HEAD', '--name-only', '--format=').split('\n')
-    for (const f of ['package.json', 'package-lock.json', 'src/a.js', 'src/b.js', 'adf/changes/add-x/deps/apply-rulings.json', 'adf/changes/add-x/deps/decisions.json']) assert.ok(files.includes(f), f)
+    for (const f of ['package.json', 'package-lock.json', 'src/a.js', 'src/b.js', 'adf/changes/add-x/deps/apply-rulings-1.json', 'adf/changes/add-x/deps/decisions.json']) assert.ok(files.includes(f), f)
     assert.equal(git(change, 'status', '--porcelain'), '')
     assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), false)
   })
@@ -303,13 +313,81 @@ describe('deps.mjs apply --rulings, the failures', () => {
     assert.match(out.refusal, /deps\.mjs decide/)
   })
 
-  it('a second decide removes the apply record of the first, so the rulings run again', async () => {
+  it('a second decide merges by key, and each run keeps its own record (Ru5, P5, P6, R2)', async () => {
+    const { change } = setup()
+    const deps = join(change, 'adf/changes/add-x/deps')
+    assert.equal((await decideIn(change, MAJOR)).ok, true)
+    const calls = []
+    const fails = (command, opts) => manager(calls, JSON.parse(readFileSync(join(opts.cwd, 'package.json'), 'utf8')).dependencies.minimist === '^2.0.0' ? ['npm test'] : [])(command, opts)
+    const first = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: fails })
+    assert.deepEqual(first.bad.map((b) => b.key), ['minimist@1.0.0'])
+    // The rescan still has every site; only the failed one is open.
+    write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: ['minimist', 'lodash', 'pkg-c'].map(finding) }))
+    const missing = await decideIn(change, [])
+    assert.deepEqual(missing.errors, ['minimist@1.0.0 has no ruling'])
+    assert.equal((await decideIn(change, [{ key: 'minimist@1.0.0', kind: 'major', note: 'again' }])).ok, true)
+    const rulings = JSON.parse(readFileSync(join(deps, 'decisions.json'), 'utf8')).rulings
+    assert.deepEqual(rulings, [{ key: 'minimist@1.0.0', kind: 'major', note: 'again', run: 1 }, { ...MAJOR[1], run: 0 }, { ...MAJOR[2], run: 0 }])
+    assert.equal(existsSync(join(deps, 'apply-rulings-1.json')), true)
+    const second = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(second.ok, true, second.refusal)
+    assert.deepEqual(second.good, ['minimist@1.0.0'])
+    assert.equal(second.rescanRound, 3)
+    const files = git(change, 'show', 'HEAD', '--name-only', '--format=').split('\n')
+    assert.ok(files.includes('adf/changes/add-x/deps/apply-rulings-2.json'))
+    assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings-1.json')).bad[0].key, 'minimist@1.0.0')
+  })
+
+  it('a run carries out only the rulings no earlier run carried out', async () => {
+    const { change } = setup()
+    const deps = join(change, 'adf/changes/add-x/deps')
+    await decideIn(change, [MAJOR[0], { key: 'lodash@1.0.0', kind: 'debt', note: '' }, { key: 'pkg-c@1.0.0', kind: 'major', note: '' }])
+    const calls = []
+    const failPkgC = (command, opts) => manager(calls, JSON.parse(readFileSync(join(opts.cwd, 'package.json'), 'utf8')).dependencies['pkg-c'] === '^1.0.1' ? ['npm test'] : [])(command, opts)
+    const first = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: failPkgC })
+    assert.deepEqual([first.good, first.bad.map((b) => b.key)], [['minimist@1.0.0'], ['pkg-c@1.0.0']])
+    // A second run before any new ruling has nothing to carry out.
+    calls.length = 0
+    const again = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.deepEqual([again.ok, again.commit, calls], [true, null, []])
+    assert.equal(existsSync(join(deps, 'apply-rulings-2.json')), false)
+    write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: ['lodash', 'pkg-c'].map(finding) }))
+    await decideIn(change, [{ key: 'pkg-c@1.0.0', kind: 'major', note: 'again' }])
+    const second = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls) })
+    assert.equal(second.ok, true, second.refusal)
+    assert.deepEqual(second.good, ['pkg-c@1.0.0'])
+    assert.equal(calls.some((c) => c.includes('minimist')), false)
+    assert.equal(existsSync(join(deps, 'apply-rulings-2.json')), true)
+  })
+
+  it('with no ruling to carry out, apply --rulings writes no record and commits nothing', async () => {
     const { change } = setup()
     await decideIn(change, MAJOR.map((r) => ({ ...r, kind: 'debt' })))
-    await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager([]) })
-    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), true)
-    assert.equal((await decideIn(change, MAJOR)).ok, true)
-    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), false)
+    const head = git(change, 'rev-parse', 'HEAD')
+    const out = await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager([]) })
+    assert.equal(out.ok, true)
+    assert.equal(out.commit, null)
+    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings-1.json')), false)
+    assert.equal(git(change, 'rev-parse', 'HEAD'), head)
+  })
+})
+
+describe('residual-input and residual-check after a run (Ru5, Ru6)', () => {
+  it('list only the sites that need a new ruling, and residual.json keeps the earlier judgments', async () => {
+    const { change } = setup()
+    const deps = join(change, 'adf/changes/add-x/deps')
+    assert.equal((await run(['residual-check', '--change', 'add-x', '--file', reply(change, allJudged()), '--root', change])).ok, true)
+    assert.equal((await decideIn(change, MAJOR.map((r) => (r.kind === 'not_affected' ? { ...r, kind: 'debt' } : r)))).ok, true)
+    const calls = []
+    const fails = (command, opts) => manager(calls, JSON.parse(readFileSync(join(opts.cwd, 'package.json'), 'utf8')).dependencies.minimist === '^2.0.0' ? ['npm test'] : [])(command, opts)
+    await run(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: fails })
+    write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: ['minimist', 'lodash', 'pkg-c'].map(finding) }))
+    const input = await go(change, 'residual-input')
+    assert.equal(input.items, 1)
+    const again = judged('minimist@1.0.0', { options: [option('major'), option('debt')], recommend: 'debt' })
+    assert.equal((await run(['residual-check', '--change', 'add-x', '--file', reply(change, [again]), '--root', change])).ok, true)
+    const items = JSON.parse(readFileSync(join(deps, 'residual.json'), 'utf8')).items
+    assert.deepEqual(items.map((i) => [i.key, i.recommend]), [['minimist@1.0.0', 'debt'], ['lodash@1.0.0', 'major'], ['pkg-c@1.0.0', 'major']])
   })
 })
 
@@ -388,7 +466,7 @@ describe('deps.mjs apply --rulings, proof of closure (Ru2)', () => {
     assert.equal(readFileSync(join(change, 'src/b.js'), 'utf8'), 'export const b = 1\n')
     assert.deepEqual(JSON.parse(readFileSync(join(change, 'package.json'), 'utf8')).overrides, { qs: '2.0.0' })
     assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), true)
-    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), false)
+    assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings-1.json')), false)
   })
 
   it('a ruling whose findings carry no advisory id names the keys in the commit subject', async () => {

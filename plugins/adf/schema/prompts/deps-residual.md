@@ -26,7 +26,7 @@ For each item, in this order:
    - `patch`: patch the package in place.
    - `fork`: use a fork that carries the fix.
    - `replace`: replace the package.
-   - `not_affected`: the code is not exposed. Give a `justification`.
+   - `not_affected`: the code is not exposed. When you recommend it, give a `justification`.
    - `debt`: accept the risk and record it.
    A major update that rebuilds a part of the project has `effort` `large`.
 4. Set `recommend` to the `kind` of one option. A `large` major update is not a
