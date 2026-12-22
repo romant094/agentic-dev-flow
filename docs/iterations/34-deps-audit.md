@@ -149,8 +149,11 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    broken project cannot tell its own failures from the updates'.
 5. **`scan`.** `osv-scanner --format json` on the lock file, then KEV (the CISA JSON feed) and
    EPSS (the FIRST API) in one request each, then the scope, the class and the settings' rules.
-6. **`plan`.** For the whole graph at once: the lowest fixed version from the OSV ranges; the
-   update kind; for a transitive package, `refresh`, then `parent` (each root ancestor from the
+6. **`plan`.** For the whole graph at once: the target, the lowest safe version: the lowest
+   published release at or above the fix of every advisory of the site that no known advisory of
+   the package affects (the registry's versions and the OSV API's advisories of the package, one
+   query each per package and round, logged; on a failure the lowest fix, with `targetCheck:
+   "failed"` and the reason); the update kind; for a transitive package, `refresh`, then `parent` (each root ancestor from the
    lock file to the newest version in its major, from the registry), then an override
    (`overrides` for npm, `pnpm.overrides`, `resolutions` for yarn). The override key pins the
    vulnerable copy only: the bare name with one installed version (npm ignores `name@version`
@@ -174,9 +177,11 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    `why: "lock unchanged"`. A failed registry check of a parent bump is recorded in the plan
    entry (`parentCheck`) and tried again in the next round.
 8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
-   holds findings and the round closed at least one; `residual` when a round closed none, or at
-   `deps.maxRounds` (default 5); `done` when the gate is clean and no residual is left. New
-   findings that an update brought in enter the next `plan` like any other.
+   holds findings and the round closed at least one, or while a site of any class has a patch or
+   minor fix that no plan tried (`untried`); `residual` when a round closed none, or at
+   `deps.maxRounds` (default 5); `done` when the gate is clean, no such site is left and no
+   residual is left. New findings that an update brought in enter the next `plan` like any
+   other; `introduced` lists the new sites of every class.
 9. **Residual.** `deps.mjs residual-input` writes one compact prompt from the records: each open
    finding, its plan entry, the advisory text, the changelog range of a major update, and the
    project's import sites of the package (a grep, run by the script). One read-only agent,
@@ -206,10 +211,16 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
 12. **Report.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
     one debt entry per site, for a `debt` ruling or an open Medium or Low finding, at the worst
     class of the site's findings, with its due date; an entry due earlier supersedes the site's open one, and a `not_affected` site gets none.
-    `deps.mjs commit` then commits `deps.md` and the records, before the review, so the review
-    sees them.
+    The reason of an open Medium or Low finding comes from the records: `not tried`, `tried,
+    <why>`, `no fix` or `major only`. The report writes each entry to the debt store itself (block
+    `deps`, the due date in the `Due` column, idempotent on a re-run) and resolves its ledger
+    record as `tech-debt` at the store id; with no `debt.root` it refuses and names the route. The
+    Summary lists the same debt entries the report prints. `deps.mjs commit` then commits
+    `deps.md`, the records and the debt store, before the review, so the review sees them. The
+    review record names `/adf:deps-audit <name>` as the next step.
 13. **Verify.** See D7.
-14. **End.** The archive steps of the quick path. After the reviewed commit, only `review.md`
+14. **End.** The archive steps of the quick path; the session names `/adf:land` only when the
+    archive report names it. After the reviewed commit, only `review.md`
     is committed, so the archive's check passes; a flow test drives the whole order through
     that check. An archive refusal stops the session: it is not a resume point.
 
