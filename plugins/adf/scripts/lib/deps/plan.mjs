@@ -113,6 +113,32 @@ export function installedTop(root, manager) {
   return top
 }
 
+// The versions of each package that a Yarn Berry lock file holds, from every `name@<range>` key of
+// a block and its `version:` line. Null for npm and pnpm, whose overrides name the version.
+export function installedVersions(root, manager) {
+  if (manager !== 'yarn') return null
+  const out = new Map()
+  let names = []
+  for (const line of (readText(join(root, LOCKFILES.yarn)) ?? '').split(/\r?\n/)) {
+    if (/^\S.*:$/.test(line) && !line.startsWith('#')) {
+      names = [...new Set(line.slice(0, -1).split(',').map((k) => /^(@?[^@]+)@/.exec(k.trim().replace(/^"|"$/g, ''))?.[1]).filter(Boolean))]
+      continue
+    }
+    const m = /^ {2}version:\s*"?([^"\s]+)"?\s*$/.exec(line)
+    if (m) for (const name of names) out.set(name, new Set([...(out.get(name) ?? []), m[1]]))
+  }
+  return out
+}
+
+// A yarn resolution pins a package by name and moves every installed copy of it, so one name with
+// a second installed version is ambiguous. The findings name the vulnerable versions; `installed`
+// (installedVersions) adds the copies that are not vulnerable.
+export function ambiguousOverride(name, { manager, findings, installed = null }) {
+  if (manager !== 'yarn') return false
+  const seen = new Set([...(installed?.get(name) ?? []), ...findings.filter((f) => f.package === name).map((f) => f.version)])
+  return seen.size > 1
+}
+
 // The versions of each package among the findings of a scan.
 const versionsOf = (findings) => {
   const out = new Map()
@@ -134,10 +160,9 @@ export function directSite({ pkg = {}, top = new Map(), manager = 'npm', finding
 }
 
 // `broken` maps a site key to the log of an earlier apply that it broke. `top` is installedTop.
-export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map() } = {}) {
+export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), installed = null } = {}) {
   const findings = scan.findings.filter((x) => !x.rule)
   const isDirectSite = directSite({ pkg, top, manager, findings: scan.findings })
-  const versions = versionsOf(scan.findings)
   const tried = new Set((previous?.entries ?? []).filter((e) => e.kind === 'refresh' || e.kind === 'override').map((e) => e.key))
   const groups = new Map()
   for (const f of findings) {
@@ -160,8 +185,8 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
       entry.kind = major || cap ? 'major' : isDirect ? 'bump' : tried.has(site) ? 'override' : 'refresh'
     }
     // Yarn resolutions pin a package by name: with two installed versions, one override would
-    // move both (I6).
-    if (entry.kind === 'override' && manager === 'yarn' && versions.get(name).size > 1) entry.why = 'override-ambiguous'
+    // move both (I6), the vulnerable one and a copy that is not.
+    if (entry.kind === 'override' && ambiguousOverride(name, { manager, findings: scan.findings, installed })) entry.why = 'override-ambiguous'
     if (broken.has(site)) entry.broke = broken.get(site)
     if (entry.gate || LOOP.has(entry.kind)) entries.push(entry)
   }
@@ -181,7 +206,7 @@ export function plan(root, change, round) {
   const broken = new Map()
   for (let k = 1; k < round; k += 1) for (const b of readRecord(root, change, `apply-r${k}.json`)?.bad ?? []) if (!broken.has(b.key)) broken.set(b.key, b.log)
   const manager = scan.manager ?? 'npm'
-  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, hold: depsOf(readSettings(root)).hold ?? [], previous, broken })
+  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, installed: installedVersions(root, manager), hold: depsOf(readSettings(root)).hold ?? [], previous, broken })
   const parked = (e) => !LOOP.has(e.kind) || e.broke || e.why
   const record = {
     round,

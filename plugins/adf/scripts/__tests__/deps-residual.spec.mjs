@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
-import { commitIn, git, host } from './git-host.mjs'
+import { rulingSites } from '../lib/deps/sites.mjs'
+import { BERRY_LOCK, commitIn, git, host } from './git-host.mjs'
 
 const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, text))
 const entry = (name, over = {}) => ({
@@ -336,5 +337,18 @@ describe('deps.mjs apply --rulings, the failures', () => {
     assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), true)
     assert.equal((await decideIn(change, MAJOR)).ok, true)
     assert.equal(existsSync(join(change, 'adf/changes/add-x/deps/apply-rulings.json')), false)
+  })
+})
+
+describe('rulingSites, a yarn resolution and a copy that is not vulnerable', () => {
+  it('an override site of a package with a second installed copy is override-ambiguous, introduced or not', () => {
+    const { change } = host()
+    commitIn(change, 'package.json', JSON.stringify({ name: 'h', dependencies: { other: '^1.0.0' } }), 'pkg')
+    commitIn(change, 'yarn.lock', BERRY_LOCK, 'lock')
+    const qs = { key: 'qs@6.0.0#GHSA-q', package: 'qs', version: '6.0.0', ids: ['GHSA-q'], class: 'runtime-high', gate: true, affected: [{ id: 'GHSA-q', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '6.0.4' }] }] }] }
+    write(join(change, 'adf/changes/add-x/deps/scan-r1.json'), JSON.stringify({ round: 1, manager: 'yarn', findings: [qs] }))
+    assert.deepEqual(rulingSites(change, 'add-x').map((i) => [i.key, i.kind, i.why]), [['qs@6.0.0', 'override', 'override-ambiguous']])
+    write(join(change, 'adf/changes/add-x/deps/scan-r1.json'), JSON.stringify({ round: 1, manager: 'npm', findings: [qs] }))
+    assert.deepEqual(rulingSites(change, 'add-x').map((i) => i.why), ['introduced'])
   })
 })

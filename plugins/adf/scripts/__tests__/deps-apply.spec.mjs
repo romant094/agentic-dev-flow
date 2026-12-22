@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
 import { bisect } from '../lib/deps/apply.mjs'
-import { commitIn, git, host } from './git-host.mjs'
+import { BERRY_LOCK, commitIn, git, host } from './git-host.mjs'
 
 const write = (path, text) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, text))
 const NAMES = ['pkg-a', 'pkg-b', 'pkg-c', 'pkg-d']
@@ -322,5 +322,19 @@ describe('deps.mjs apply, pnpm workspaces', () => {
     const { runner, calls } = stub()
     await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
     assert.ok(calls.includes('pnpm add pkg-a@^1.0.1'))
+  })
+})
+
+describe('deps.mjs apply, a yarn resolution that would move a copy that is not vulnerable', () => {
+  it('refuses an override of a package that yarn.lock holds in two versions, and changes nothing', async () => {
+    const { change } = setup({ manager: 'yarn', names: ['qs'], entries: [entry('qs', { version: '6.0.0', key: 'qs@6.0.0', keys: ['qs@6.0.0'], kind: 'override', target: '6.0.4', direct: false })] })
+    commitIn(change, 'yarn.lock', BERRY_LOCK, 'lock2')
+    const pkgBefore = readFileSync(join(change, 'package.json'), 'utf8')
+    const { runner, calls } = stub()
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.equal(out.ok, false)
+    assert.match(out.refusal, /qs@6\.0\.0: yarn\.lock holds 2 versions of qs/)
+    assert.equal(readFileSync(join(change, 'package.json'), 'utf8'), pkgBefore)
+    assert.deepEqual(calls, [])
   })
 })

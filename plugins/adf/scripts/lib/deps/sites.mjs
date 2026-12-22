@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readRecord, recordsDir } from './exec.mjs'
-import { directSite, installedTop, targetOf } from './plan.mjs'
+import { ambiguousOverride, directSite, installedTop, installedVersions, targetOf } from './plan.mjs'
 import { compare, kindOf } from './semver.mjs'
 
 const CLASS_ORDER = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
@@ -57,6 +57,13 @@ export function rulingSites(root, change) {
     sites.get(site).push(f)
   }
   let direct = null
+  let installed
+  // A yarn override of a package with a second installed copy is ambiguous, whichever step made it.
+  const ambiguous = (item) => {
+    if (item.kind !== 'override' || scan.manager !== 'yarn') return item
+    installed ??= installedVersions(root, scan.manager)
+    return ambiguousOverride(item.package, { manager: scan.manager, findings: scan.findings, installed }) ? { ...item, why: 'override-ambiguous' } : item
+  }
   const items = []
   for (const [site, list] of sites) {
     if (!list.some((f) => f.gate)) continue
@@ -73,12 +80,12 @@ export function rulingSites(root, change) {
         why = 'broke-tests'
         log = bad.get(site)
       } else why = 'loop-exhausted'
-      items.push({ ...base, target: e.target, kind: e.kind, direct: e.direct, why, ...(log ? { log } : {}) })
+      items.push(ambiguous({ ...base, target: e.target, kind: e.kind, direct: e.direct, why, ...(log ? { log } : {}) }))
       continue
     }
     direct ??= directSite({ pkg: readPkg(root), top: installedTop(root, scan.manager), manager: scan.manager, findings: scan.findings })
     const isDirect = direct(base.package, base.version)
-    items.push({ ...base, ...fixOfSite(list, isDirect), direct: isDirect, why: 'introduced' })
+    items.push(ambiguous({ ...base, ...fixOfSite(list, isDirect), direct: isDirect, why: 'introduced' }))
   }
   return items
 }

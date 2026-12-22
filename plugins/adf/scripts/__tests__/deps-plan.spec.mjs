@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
-import { installedTop, planFindings } from '../lib/deps/plan.mjs'
+import { installedTop, installedVersions, planFindings } from '../lib/deps/plan.mjs'
+import { BERRY_LOCK } from './git-host.mjs'
 
 const fixedIn = (fixed) => [{ id: 'GHSA-x', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }]
 const finding = (over = {}) => ({
@@ -160,6 +161,32 @@ describe('planFindings, yarn overrides (I6)', () => {
     assert.equal(planFindings(scanOf(qs('6.0.0', '6.0.4')), { pkg, manager: 'yarn', previous: previous('6.0.0') })[0].why, undefined)
     const npm = planFindings(scanOf(qs('6.0.0', '6.0.4'), qs('5.0.0', '5.0.2')), { pkg, previous: previous('6.0.0', '5.0.0') })
     assert.deepEqual(npm.map((e) => e.why), [undefined, undefined])
+  })
+})
+
+describe('installedVersions', () => {
+  it('yarn lists every version of a package that the lock file holds', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'adf-iv-')))
+    writeFileSync(join(root, 'yarn.lock'), BERRY_LOCK)
+    const got = installedVersions(root, 'yarn')
+    assert.deepEqual([...got.get('qs')].sort(), ['5.2.0', '6.0.0'])
+    assert.deepEqual([...got.get('resolve')], ['1.22.0'])
+    assert.ok(got.has('@s/a'))
+  })
+
+  it('npm and pnpm have no such listing', () => {
+    assert.equal(installedVersions('/nowhere', 'npm'), null)
+    assert.equal(installedVersions('/nowhere', 'pnpm'), null)
+  })
+})
+
+describe('planFindings, a yarn resolution and a copy that is not vulnerable', () => {
+  it('a second installed version that no finding names still makes the override ambiguous', () => {
+    const qs = finding({ package: 'qs', key: 'qs@6.0.0', version: '6.0.0', affected: fixedIn('6.0.4') })
+    const previous = { entries: [{ key: 'qs@6.0.0', kind: 'refresh' }] }
+    const installed = new Map([['qs', new Set(['6.0.0', '5.2.0'])]])
+    assert.equal(planFindings(scanOf(qs), { pkg, manager: 'yarn', previous, installed })[0].why, 'override-ambiguous')
+    assert.equal(planFindings(scanOf(qs), { pkg, manager: 'yarn', previous, installed: new Map([['qs', new Set(['6.0.0'])]]) })[0].why, undefined)
   })
 })
 

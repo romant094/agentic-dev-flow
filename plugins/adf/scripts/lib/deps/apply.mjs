@@ -9,6 +9,7 @@ import { depsOf, readSettings } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
 import { changedPaths, depsSdd, PNP_FILES, readRecord, step, writeRecord } from './exec.mjs'
 import { refuseMain } from './isolate.mjs'
+import { ambiguousOverride, installedVersions } from './plan.mjs'
 import { chooseManager, COMMANDS, LOCKFILES, OVERRIDE_FIELD } from './manager.mjs'
 
 // Halves the list: a passing half stays applied and is good, a failing single entry is bad.
@@ -52,6 +53,11 @@ function setOverride(pkg, path, name, target) {
 export function updateEntries(root, manager, label, list, run) {
   const pkgFile = join(root, 'package.json')
   const commands = COMMANDS[manager]
+  // The last guard of every path that writes a resolution: no step starts with a bad one.
+  const installed = installedVersions(root, manager)
+  for (const entry of list) {
+    if (entry.kind === 'override' && ambiguousOverride(entry.package, { manager, findings: [], installed })) throw new Refusal(`${entry.key}: yarn.lock holds ${installed.get(entry.package).size} versions of ${entry.package}, and a resolution moves every copy; rule replace, fork, patch or debt`)
+  }
   const workspaceRoot = existsSync(join(root, 'pnpm-workspace.yaml'))
   let overrides = false
   for (const [i, entry] of list.entries()) {
