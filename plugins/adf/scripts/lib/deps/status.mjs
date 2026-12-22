@@ -26,7 +26,9 @@ export function status(root, change) {
     const rescan = applied?.rescanRound
     if (Number.isInteger(rescan) && readRecord(root, change, `scan-r${rescan}.json`) === null) return out('rescan', null, rescan)
     const sites = rulingSites(root, change)
-    const ruled = new Set((readRecord(root, change, 'decisions.json')?.rulings ?? []).map((r) => r.key))
+    // A ruling whose update failed is open again: its site needs a new ruling, on the rescan.
+    const failed = new Set((applied?.bad ?? []).map((b) => b.key))
+    const ruled = new Set((readRecord(root, change, 'decisions.json')?.rulings ?? []).map((r) => r.key).filter((k) => !failed.has(k)))
     if (sites.some((s) => !ruled.has(s.key))) {
       const judged = new Set((readRecord(root, change, 'residual.json')?.items ?? []).map((i) => i.key))
       return out(sites.every((s) => judged.has(s.key)) ? 'decide' : 'residual')

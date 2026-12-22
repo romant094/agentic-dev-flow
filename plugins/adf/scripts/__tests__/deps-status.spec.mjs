@@ -80,6 +80,12 @@ describe('deps.mjs status', () => {
       const fresh = { round: 3, manager: 'npm', findings: [{ key: 'n@1.0.0#N', package: 'n', version: '1.0.0', ids: ['N'], class: 'runtime-high', gate: true }] }
       assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': fresh }))).step, 'residual')
     })
+    it('a partial failure of apply --rulings demands the rescan first, then a new decision on the failed keys', async () => {
+      const partial = { rescanRound: 3, good: [], bad: [{ key: 'a@1.0.0', log: 'l' }] }
+      const files = { ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': partial }
+      assert.deepEqual(await at(audit(files)), { ok: true, step: 'rescan', round: null, scanRound: 3 })
+      assert.equal((await at(audit({ ...files, 'scan-r3.json': gate }))).step, 'decide')
+    })
     it('the rescan done is review', async () => {
       assert.equal((await at(audit({ ...base, 'residual.json': REPLY, 'decisions.json': RULED, 'apply-rulings.json': { rescanRound: 3 }, 'scan-r3.json': {} }))).step, 'review')
     })

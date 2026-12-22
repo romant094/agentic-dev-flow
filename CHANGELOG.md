@@ -22,6 +22,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 - `/adf:deps-audit`: a direct update at the root of a pnpm workspace runs `pnpm add -w`, which pnpm needs there.
 - `/adf:deps-audit`: a yarn resolution that would also move a copy that is not vulnerable is parked as ambiguous. The plan reads every installed version from `yarn.lock`, and a ruling or a stage that writes such a resolution is refused.
+- `/adf:deps-audit`: after an `apply --rulings` that failed in part, `deps.mjs status` names the rescan first, and then a new ruling for the keys that failed. The skill follows it, so no decision uses the scan from before the update.
 
 ## [0.23.0] — 2026-12-08
 

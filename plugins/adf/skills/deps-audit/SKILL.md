@@ -222,7 +222,8 @@ provision` no more for the change.
    status`. On `ok: false`, show `refusal`:
    - after a `stage`: fix the code from the failed log, and run `apply --rulings` again. To drop
      the staged update, run `deps.mjs unstage --change <name> --root <root>`.
-   - a refusal that names the rulings that failed: go back to step 8 for those keys.
+   - a refusal that names the rulings that failed: the other rulings are carried out, so scan
+     for `rescanRound`, then run `deps.mjs status`. It names step 8 for those keys, on the new scan.
    - else: fix the code from the failed log, commit, and run `apply --rulings` again.
 
 10. **Review.** Record the phase `deps-verify`, and commit the records: the review refuses a
