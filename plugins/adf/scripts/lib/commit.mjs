@@ -79,13 +79,17 @@ export const FILES = '{files}'
 // A path as one shell word: `/bin/sh -c` on POSIX, `cmd.exe` on Windows.
 export const quote = (path) => (process.platform === 'win32' ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`)
 
+// Generated files that are committed but never formatted: the lock files of the three managers and
+// the files of Yarn Plug'n'Play, at any depth of the tree.
+const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|\.pnp\.cjs|\.pnp\.loader\.mjs|\.yarn(\/.*)?)$/
+
 // Runs the settings' format command in `root` on the paths that exist, `{files}` replaced by them,
 // through the platform shell: the command is the developer's own line in the settings, not a string
-// built from input. No command, or no path left, runs nothing. A command that exits non-zero
-// refuses with its output. Returns the command run, or null.
+// built from input. A generated file (GENERATED) is left out. No command, or no path left, runs
+// nothing. A command that exits non-zero refuses with its output. Returns the command run, or null.
 export function formatPaths(root, paths) {
   const template = getSetting(root, 'formatCommand')
-  const present = paths.filter((p) => existsSync(join(resolve(root), p)))
+  const present = paths.filter((p) => !GENERATED.test(p) && existsSync(join(resolve(root), p)))
   if (template === null || present.length === 0) return null
   const command = template.replaceAll(FILES, present.map(quote).join(' '))
   const run = spawnSync(command, { cwd: root, shell: true, encoding: 'utf8', windowsHide: true })

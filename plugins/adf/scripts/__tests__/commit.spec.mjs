@@ -212,6 +212,21 @@ test('the settings\' format command runs on the step\'s paths before the commit,
   assert.equal(git(change, 'status', '--porcelain', '--', 'adf/changes/add-x/proposal.md', "it's here.txt"), '')
 })
 
+test('lock files and Yarn Plug\'n\'Play files are committed but never reach the format command', () => {
+  const { change } = host()
+  writeChange(change)
+  const seen = join(mkdtempSync(join(tmpdir(), 'adf-seen-')), 'seen.txt')
+  guide(change, `printf '%s\\n' {files} > '${seen}'`)
+  const generated = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'packages/w/yarn.lock', '.pnp.cjs', '.pnp.loader.mjs', '.yarn/cache/a-1.zip', '.yarn/releases/yarn.cjs']
+  for (const f of generated) {
+    mkdirSync(join(change, f, '..'), { recursive: true })
+    writeFileSync(join(change, f), 'x\n')
+  }
+  const out = commitPaths(change, { only: ['adf/changes/add-x/proposal.md', ...generated, '.yarn/cache'], message: 'm' })
+  assert.equal(readFileSync(seen, 'utf8'), 'adf/changes/add-x/proposal.md\n')
+  for (const f of generated) assert.ok(out.files.includes(f), `${f} is committed`)
+})
+
 test('a format command that exits non-zero refuses with its output, and nothing is staged or committed', () => {
   const { change } = host()
   writeChange(change)
