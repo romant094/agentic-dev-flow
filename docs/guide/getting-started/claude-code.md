@@ -79,6 +79,7 @@ Restart Claude Code in the project. The skills load at the restart.
 - the format command that every commit of the flow runs;
 - the command that runs the tests of the changed files, which a quick task uses;
 - how apply reviews the code: a review of each task and each group merge, or one review of the whole change at the end. See [/adf:apply](../cycle/apply.md);
+- how `/adf:deps-audit` builds the project and what counts as runtime: the build command and the runtime scope;
 - whether archive keeps a metrics record of each change (yes by default). See [Metrics](../concepts/metrics.md);
 - which model each capability level runs on in this runtime, or the runtime's choice. See [Capability levels](../concepts/capability-levels.md).
 

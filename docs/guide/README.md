@@ -24,6 +24,8 @@ The sections of this guide, in reading order.
 - [/adf:verify](cycle/verify.md)
 - [/adf:review](cycle/review.md)
 - [/adf:archive](cycle/archive.md)
+- [/adf:quick](cycle/quick.md)
+- [/adf:deps-audit](cycle/deps-audit.md)
 - [/adf:retro](cycle/retro.md)
 - [Extension points](extension-points/README.md)
 - [The tracker role](extension-points/contract/tracker.md)

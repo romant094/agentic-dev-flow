@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dependency plan record",
+  "description": "The plan of one round: plan-r<n>.json, written by deps.mjs plan.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["round", "entries", "loop", "residual"],
+  "properties": {
+    "round": { "type": "integer", "minimum": 1 },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "loop": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "residual": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "skipped": { "description": "the judged sites that are no gate finding and have no patch or minor fix (kind major or none): no update and no ruling, but judged, so no untried fix (F1).", "type": "array", "items": { "$ref": "#/$defs/entry" } }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [{ "if": { "properties": { "kind": { "const": "parent" } } }, "then": { "required": ["parents"] } }],
+      "required": ["key", "keys", "package", "version", "target", "kind", "direct", "class", "gate"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "keys": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "type": "string" },
+        "target": { "type": ["string", "null"] },
+        "kind": { "type": "string", "enum": ["refresh", "bump", "parent", "override", "major", "none"] },
+        "direct": { "type": "boolean" },
+        "class": { "type": "string", "enum": ["kev", "malicious", "runtime-high", "runtime-medium", "runtime-low", "dev"] },
+        "gate": { "type": "boolean" },
+        "held": { "type": "string" },
+        "broke": { "type": "string" },
+        "why": { "type": "string", "enum": ["override-ambiguous", "lock-unchanged"] },
+        "parentCheck": { "description": "failed: the registry check for a parent bump failed; the next round asks again.", "type": "string", "enum": ["failed"] },
+        "parentCheckReason": { "description": "the registry command that failed and its log.", "type": "string", "minLength": 1 },
+        "lowestFix": {
+          "description": "the fix of every advisory of the site and the advisory that sets it (the one with the highest fix), when a known advisory of the package holds it and the target is the lowest safe version above it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "advisory"],
+          "properties": {
+            "version": { "type": "string", "minLength": 1 },
+            "advisory": { "type": "string", "minLength": 1 }
+          }
+        },
+        "unsafeBy": { "description": "with lowestFix: the ids of the OSV advisories that hold a release from the lowest fix up to the target (excluded), which made the plan pass over it.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "targetCheck": { "description": "failed: the registry or OSV could not be asked, and the next round asks again; unsafe: no published version is safe. Either way the target is the lowest fix.", "type": "string", "enum": ["failed", "unsafe"] },
+        "targetCheckReason": { "description": "the check that failed and its log, or why no version is safe.", "type": "string", "minLength": 1 },
+        "parents": {
+          "description": "kind parent: the root dependencies that lead to the site, each bumped to the newest version in its major.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["package", "version", "target"],
+            "properties": {
+              "package": { "type": "string", "minLength": 1 },
+              "version": { "type": "string" },
+              "target": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

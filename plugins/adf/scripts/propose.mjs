@@ -2,7 +2,7 @@
 // CLI over lib/propose.mjs: the fixed sequences of /adf:propose. Prints one JSON object on
 // stdout; exit 1 on a refusal, exit 2 on a usage error.
 //
-//   propose.mjs create --change <name> --branch <branch> --base integration|current [--schema full|quick]
+//   propose.mjs create --change <name> --branch <branch> --base integration|current [--schema full|quick|deps]
 //                      [--root <main>]
 //       From the main checkout, after `preflight.mjs --phase propose` passed and the developer
 //       chose the base and confirmed the branch: makes the branch and its worktree, the change
@@ -27,7 +27,7 @@ import { isMain } from './lib/main.mjs'
 import { commitChange, createChange } from './lib/propose.mjs'
 import { loadSchema, schemaOf } from './lib/schema.mjs'
 
-export const USAGE = 'usage: propose.mjs create --change <name> --branch <branch> --base integration|current [--schema full|quick] [--root <dir>] | propose.mjs commit [--change <name>] [--root <dir>]'
+export const USAGE = 'usage: propose.mjs create --change <name> --branch <branch> --base integration|current [--schema full|quick|deps] [--root <dir>] | propose.mjs commit [--change <name>] [--root <dir>]'
 class Usage extends Error {}
 
 function parse(argv) {

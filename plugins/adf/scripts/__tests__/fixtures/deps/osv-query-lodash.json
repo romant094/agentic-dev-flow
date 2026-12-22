@@ -1,0 +1,998 @@
+{
+ "vulns": [
+  {
+   "id": "GHSA-29mw-wpgm-hmr9",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.17.21"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.17.21"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.trimend",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.trimend"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "last_affected": "4.5.1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.trim",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.trim"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "last_affected": "4.5.1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.17.21"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "4.0.0",
+      "4.11.2",
+      "4.12.0"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-35jh-r3h4-6jhm",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.21"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.21"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.template",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.template"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "last_affected": "4.5.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-template",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-template"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "last_affected": "1.0.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.21"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "0.10.0",
+      "0.7.0",
+      "0.8.1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-4xc9-xhrj-v574",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.11"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.11"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "0.10.0",
+      "0.7.0",
+      "0.8.1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-f23m-r3pf-42rh",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.17.23"
+        },
+        {
+         "fixed": "4.18.1"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "4.17.23"
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.17.23"
+        },
+        {
+         "fixed": "4.18.1"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "4.17.23"
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-amd",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-amd"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.17.23"
+        },
+        {
+         "fixed": "4.18.1"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "4.17.23"
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.unset",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.unset"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.omit",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.omit"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-fvqr-27wr-82fm",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.5"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.5"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "0.10.0",
+      "0.7.0",
+      "0.8.1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-jf85-cpcp-j695",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.12"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.14"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-amd",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-amd"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.13"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.defaultsdeep",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.defaultsdeep"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.6.1"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "fixed": "4.17.12"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "0.10.0",
+      "0.7.0",
+      "0.8.1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-p6mc-m468-83gw",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "3.7.0"
+        },
+        {
+         "fixed": "4.17.19"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "3.7.0"
+        },
+        {
+         "fixed": "4.17.20"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.pick",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.pick"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "last_affected": "4.4.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.set",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.set"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "3.7.0"
+        },
+        {
+         "last_affected": "4.3.2"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.setwith",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.setwith"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "last_affected": "4.3.2"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.update",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.update"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "last_affected": "4.10.2"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.updatewith",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.updatewith"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "0"
+        },
+        {
+         "last_affected": "4.10.2"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "3.7.0"
+        },
+        {
+         "fixed": "4.17.19"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "3.10.0",
+      "3.10.1",
+      "3.7.0"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-r5fr-rjxr-66jc",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-amd",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-amd"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.template",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.template"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-x5rq-j2xg-h7qm",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.7.0"
+        },
+        {
+         "fixed": "4.17.11"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.7.0"
+        },
+        {
+         "fixed": "4.17.11"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-amd",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-amd"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.7.0"
+        },
+        {
+         "fixed": "4.17.11"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-rails",
+      "ecosystem": "RubyGems",
+      "purl": "pkg:gem/lodash-rails"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "4.7.0"
+        },
+        {
+         "fixed": "4.17.11"
+        }
+       ]
+      }
+     ],
+     "versions": [
+      "4.11.2",
+      "4.12.0",
+      "4.13.1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "GHSA-xxjr-mmjv-4gpg",
+   "affected": [
+    {
+     "package": {
+      "name": "lodash",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.17.23"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-amd",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-amd"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.17.23"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash-es",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash-es"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.17.23"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.omit",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.omit"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "lodash.unset",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/lodash.unset"
+     },
+     "ranges": [
+      {
+       "type": "SEMVER",
+       "events": [
+        {
+         "introduced": "4.0.0"
+        },
+        {
+         "fixed": "4.18.0"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

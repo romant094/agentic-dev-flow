@@ -270,6 +270,25 @@ export const CORE_COMMIT_SCRIPTS = {
     if (args[0] === 'set') return [`${FLOW_ROOT}/settings.json`]
     return null
   },
+  // deps.mjs settings --set <json> --commit: the flow's settings; deps.mjs settings --debt-root
+  // <path> --commit: the debt tree's root index. deps.mjs commit --change <name>: deps.md, the
+  // records of the audit and the debt tree its report wrote to, at the registry's debt.root.
+  'deps.mjs': (args, dir) => {
+    if (args[0] === 'settings' && args.includes('--commit')) {
+      const debtRoot = optionValues(args, '--debt-root')[0]
+      return debtRoot ? [`${debtRoot.replace(/\/$/, '')}/index.md`] : [`${FLOW_ROOT}/settings.json`]
+    }
+    const change = optionValues(args, '--change')[0]
+    if (args[0] !== 'commit' || !change) return null
+    const root = resolve(dir, optionValues(args, '--root')[0] ?? '.')
+    let debtRoot = null
+    try {
+      debtRoot = JSON.parse(readFileSync(join(root, '.claude', 'adf-extensions.json'), 'utf8'))?.debt?.root ?? null
+    } catch {
+      // No registry: the commit takes no debt tree.
+    }
+    return { root, paths: [`${FLOW_ROOT}/changes/${change}/deps.md`, `${FLOW_ROOT}/changes/${change}/deps`, ...(typeof debtRoot === 'string' ? [debtRoot] : [])] }
+  },
   // settings.mjs set --key <k> --value <json> --commit: the flow's settings.
   'settings.mjs': (args) => (args[0] === 'set' && args.includes('--commit') ? [`${FLOW_ROOT}/settings.json`] : null),
   // dup.mjs mark --file <path> --commit: the marked file.

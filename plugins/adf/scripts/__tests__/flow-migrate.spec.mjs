@@ -37,7 +37,8 @@ test('a filled guide converts with no value lost and validates', () => {
     formatCommand: 'npx biome format --write {files}',
     levelModels: {},
     sharedFiles: [],
-    reviewMode: null
+    reviewMode: null,
+    deps: null
   })
   // The prose under the new template's headings, and the team's own section after them.
   assert.match(guide, /^# Planning Guide\n/)

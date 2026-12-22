@@ -31,7 +31,7 @@ First it runs `update.mjs check`. The result of `check` decides the path:
 1. `plan` clones the repository at the pinned tag and at the new tag. It reads the project at the tip of the integration branch, not at your working tree. It writes nothing in the project.
 2. The command shows the plan. You answer whether to go on.
 3. For each host file that you edited, the command asks how to merge it.
-4. `apply` makes the branch `chore/adf-update-<version>` in its own worktree. It writes the files. It commits them with the message `chore(adf): update to v<version>` when no merge conflict and no manual file remains. Otherwise `update.mjs commit` makes the commit after you finish those files.
+4. `apply` makes the branch `chore/adf-update-<version>` in its own worktree. It writes the files. It adds the `.gitignore` lines of the local state that the project lacks, as `/adf:init` does, and commits `.gitignore` with them. It commits them with the message `chore(adf): update to v<version>` when no merge conflict and no manual file remains. Otherwise `update.mjs commit` makes the commit after you finish those files.
 5. The command opens a draft merge request, writes its description, and finalizes it. Without a forge plugin, it tells you that the branch is yours to push and merge.
 6. The command removes its temporary clones.
 

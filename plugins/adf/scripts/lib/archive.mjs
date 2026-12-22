@@ -13,8 +13,8 @@
 // the hurt signals of this change's record.
 //
 // What each step reads and writes:
-//   check         (a quick change: quick.md's `## Summary` must hold text, and no spec base is
-//                 checked) the review record through review-state's checkRecord: PASS only (one
+//   check         (a quick change: quick.md's `## Summary` must hold text; a deps change: deps.md's
+//                 `## Policy` and `## Summary`; neither checks a spec base) the review record through review-state's checkRecord: PASS only (one
 //                 verdict route: a developer ruling with a reason makes the computed verdict
 //                 PASS), the record committed, the reviewed commit read and an ancestor of HEAD,
 //                 no commit after it touching anything but the record (`git log <sha>..HEAD --
@@ -36,7 +36,8 @@
 //                 uses; an entry already resolved counts as resolved, one in neither file is
 //                 reported as gone, and the debt tree's uncommitted files are recorded: they are
 //                 the placement's.
-//   merge         a quick change has no delta specs: `skipped`, reason `quick task`. Otherwise
+//   merge         a quick change has no delta specs: `skipped`, reason `quick task`; a deps change:
+//                 `skipped`, reason `dependency audit`. Otherwise
 //                 lib/specs.mjs writeMerge, after the preview: a conflict writes its texts for the
 //                 `spec-merge <capability>` dispatch and fails the step; a new capability's
 //                 placeholder Purpose refuses until `--purpose <capability>=<file>` gives it.
@@ -107,7 +108,7 @@ import { debtGroups, findScope, namesKey, SCOPE_FILE, scopeKeys, trackerTargets 
 import { checkResolutions, checkSpecsBase, mergePreview, writeMerge } from './specs.mjs'
 import { writeConflictTexts } from './spec-merge.mjs'
 import { buildLinks, linksInput } from './mr-links.mjs'
-import { checkQuickSummary, schemaOf } from './schema.mjs'
+import { checkDepsSummary, checkQuickSummary, schemaOf } from './schema.mjs'
 import { defaultProjectsDir, scrubber } from './transcripts.mjs'
 import { fetchRef, LINT_DUE, sinceLastRetro } from './window.mjs'
 import { remove as removeWorktree } from './workspace.mjs'
@@ -351,12 +352,18 @@ export function handEditedProse(verifyText) {
 
 // ---------------------------------------------------------------- check
 
-// A quick change has the quick schema; every other change reads as full.
-export const isQuick = (root, change) => schemaOf(root, change).name === 'quick'
+// The cycle of a change: `full`, `quick` or `deps`.
+export const cycleOf = (root, change) => schemaOf(root, change).name
+export const isQuick = (root, change) => cycleOf(root, change) === 'quick'
 
-// The command that reviews a change again: a quick change has its review inside /adf:quick.
+// The command that reviews a change again: a quick change has its review inside /adf:quick, a
+// deps change inside /adf:deps-audit.
 const reviewCommand = (root, change) =>
-  existsSync(join(root, CHANGES_DIR, change)) && isQuick(root, change) ? `/adf:quick ${change}` : `/adf:review ${change}`
+  existsSync(join(root, CHANGES_DIR, change)) && isQuick(root, change)
+    ? `/adf:quick ${change}`
+    : existsSync(join(root, CHANGES_DIR, change)) && cycleOf(root, change) === 'deps'
+      ? `/adf:deps-audit ${change}`
+      : `/adf:review ${change}`
 
 export function checkStep(ctx) {
   return runStep(ctx, 'check', () => {
@@ -388,14 +395,19 @@ export function checkStep(ctx) {
         { roots, stale: after.split('\n') }
       )
     }
-    const quick = isQuick(root, change)
+    const cycle = cycleOf(root, change)
     const warnings = []
-    if (quick) {
+    if (cycle === 'quick') {
       const file = join(root, CHANGES_DIR, change, 'quick.md')
       if (!checkQuickSummary(existsSync(file) ? readFileSync(file, 'utf8') : '').ok) refuse('quick.md has no summary; write ## Summary, then run check again', { roots })
     }
-    // A quick change has no delta specs, so no base to check.
-    const base = quick ? { ok: true } : checkSpecsBase(root, change)
+    if (cycle === 'deps') {
+      const file = join(root, CHANGES_DIR, change, 'deps.md')
+      const errors = checkDepsSummary(existsSync(file) ? readFileSync(file, 'utf8') : '')
+      if (errors.length > 0) refuse(`${errors.join('; ')}; run deps.mjs report, then run check again`, { roots })
+    }
+    // A quick or deps change has no delta specs, so no base to check.
+    const base = cycle === 'quick' || cycle === 'deps' ? { ok: true } : checkSpecsBase(root, change)
     if (base.warning) {
       warnings.push(base.warning)
     } else if (!base.ok) {
@@ -499,8 +511,9 @@ function resolveTakenDebt(ctx, debt) {
 export function mergeStep(ctx, { resolutionFiles = [], purposeFiles = {} } = {}) {
   return runStep(ctx, 'merge', () => {
     const { root, change } = ctx
-    // A quick change has no delta specs to merge.
+    // A quick or deps change has no delta specs to merge.
     if (isQuick(root, change)) return { state: 'skipped', detail: { reason: 'quick task' } }
+    if (cycleOf(root, change) === 'deps') return { state: 'skipped', detail: { reason: 'dependency audit' } }
     const resolutions = resolutionFiles.flatMap((file) => {
       let value
       try {
@@ -836,6 +849,22 @@ export function mrInput(ctx) {
       goal: text('Goal'),
       summary: text('Summary'),
       plan: text('Plan'),
+      links: buildLinks(ctx.root, changeScope(ctx), baseOf(ctx)),
+      bodyFile: bodyPath(ctx.main, ctx.change)
+    }
+  }
+  if (cycleOf(ctx.root, ctx.change) === 'deps') {
+    // The forge's template knows a full and a quick body: a deps change gets the quick-shaped one.
+    const deps = read('deps.md') ?? ''
+    const text = (title) => (section(deps, title) ?? '').replace(/<!--[\s\S]*?-->/g, '').trim()
+    return {
+      ok: true,
+      change: ctx.change,
+      changeDir: dir,
+      cycle: 'deps',
+      goal: text('Goal'),
+      summary: text('Summary'),
+      policy: text('Policy'),
       links: buildLinks(ctx.root, changeScope(ctx), baseOf(ctx)),
       bodyFile: bodyPath(ctx.main, ctx.change)
     }

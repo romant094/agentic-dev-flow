@@ -101,6 +101,12 @@ export const SCOPE_ROLES = {
 export const QUICK_ROLES = {
   'quick-estimate': { level: 'integration', schema: 'quick-estimate.schema.json' }
 }
+// The dependency audit's residual: one read-only agent for every finding the loop could not
+// close, named `deps-residual`, replying in JSON checked by `deps.mjs residual-check`
+// (lib/deps/residual.mjs). Its input and reply live in .superpowers/sdd/<change>/deps/.
+export const DEPS_ROLES = {
+  'deps-residual': { level: 'architecture', schema: 'deps-residual.schema.json' }
+}
 // A scope item's key: a tracker key or a debt id, with no space, colon, pipe or backtick.
 export const SCOPE_KEY = /^[^\s:|`]+$/
 export const scopeCheckName = (key) => {
@@ -612,6 +618,10 @@ export function ruleSkeletons({ role, check, round, subject }, { testFirst = fal
   return parts
 }
 
+// A rule skeleton that forbids the agent any dispatch, and the frame's dispatch bullet.
+const NO_DISPATCH = /\bdispatch no agent\b/i
+const DISPATCH_BULLET = /\n- Dispatch every agent\b[^\n]*(?:\n {2}[^\n]*)*/
+
 // skeletons: { name: text }; fields: [[label, value]] in display order (empty values dropped).
 export function renderPrompt({ plan, change, skeletons, fields, question, tokens, testFirst, dispositions, proof, classes, finalOnly = false, unproved = false, questionOptional = false }) {
   if (question === undefined && QUESTION_REQUIRED.includes(plan.role) && !questionOptional) {
@@ -630,13 +640,16 @@ export function renderPrompt({ plan, change, skeletons, fields, question, tokens
     base: tokens['<base>'] ?? ''
   }
   const rules = ruleSkeletons(plan, { testFirst, dispositions, proof, classes, finalOnly, unproved }).map((n) => fill(skeletons[n], values, tokens))
+  // An agent whose rules say it dispatches no agent gets no rule on how to dispatch one (N8):
+  // the frame's dispatch bullet, with its indented lines, is left out of its Tools section.
+  const frame = rules.some((r) => NO_DISPATCH.test(r)) ? skeletons.frame.replace(DISPATCH_BULLET, '') : skeletons.frame
   const fieldText = fields
     .filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
     .map(([label, v]) => (Array.isArray(v) ? `${label}:\n${v.map((x) => `  - ${x}`).join('\n')}` : `${label}: ${v}`))
     .map((l) => `- ${l}`)
     .join('\n')
   return fill(
-    skeletons.frame,
+    frame,
     { ...values, fields: fieldText, question: question === undefined ? 'None beyond the rules below.' : question.trim(), rules: rules.join('\n\n') },
     {}
   )

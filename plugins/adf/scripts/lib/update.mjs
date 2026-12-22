@@ -15,7 +15,7 @@ import { cli, detectRuntime, installCommand, runtimeHome } from './runtime.mjs'
 import { claudeHome, countsHere, mergeSettings, readJson } from './superpowers.mjs'
 import { create, worktreePath } from './workspace.mjs'
 import { convertGuide, LEGACY_GUIDE, legacyMentions, reviewPromptPath } from './flow-migrate.mjs'
-import { createGuide, createSettings } from './host-files.mjs'
+import { createGuide, createSettings, ignoreLocalDirs } from './host-files.mjs'
 import { ARCHIVE, CHANGES_DIR, GUIDE_FILE, LEGACY_ROOT, ROOT, SETTINGS_FILE } from './layout.mjs'
 import { writeSettings } from './settings.mjs'
 
@@ -606,11 +606,13 @@ export async function applyUpdate(root, { to, clones, base, choices = {} }) {
     mkdirSync(dirname(join(worktree, path)), { recursive: true })
     writeFileSync(join(worktree, path), text)
   }
-  const written = [...writes.keys()]
+  // The lines the flow needs in `.gitignore`, as /adf:init adds them; written before the record.
+  const ignore = ignoreLocalDirs(worktree)
+  const written = [...writes.keys(), ...(ignore.added.length > 0 ? ['.gitignore'] : [])]
   const record = join(worktree, updateRecord(version))
   mkdirSync(dirname(record), { recursive: true })
   writeFileSync(record, `${JSON.stringify({ to, written, manual, conflicts, ...(migration ? { migrated: true } : {}) }, null, 2)}\n`)
-  const result = { worktree, branch, written, manual, conflicts, dropped, ran, committed: false }
+  const result = { worktree, branch, written, manual, conflicts, dropped, ran, gitignore: ignore.added, committed: false }
   if (migration) result.migration = { ...migration, notes, mentions: legacyMentions(worktree) }
   if (conflicts.length === 0 && manual.length === 0) {
     // A failing commit (a hook, say) leaves the files written: `commit` finishes it.

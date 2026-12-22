@@ -1,0 +1,16 @@
+{
+  "name": "deps",
+  "version": 1,
+  "description": "The dependency audit cycle: one file, deps.md, holds the goal, the policy in force and, at the end, the summary that deps.mjs report renders. It has no apply, verify or specs.",
+  "artifacts": [
+    {
+      "id": "deps",
+      "generates": "deps.md",
+      "description": "Goal, policy and closing summary of a dependency audit",
+      "template": "deps.md",
+      "instruction": "deps.md",
+      "gates": [],
+      "requires": []
+    }
+  ]
+}

@@ -196,6 +196,23 @@ test('metricsOffReport: no report while on; with metrics off, the window has no 
   assert.equal(metricsOffReport({ records: 2, changes: 3, metrics: 'off' }), 'Metrics are off in the registry (metrics.enabled false): the window has no new records; 2 of 3 changes have a record written before metrics were turned off.')
 })
 
+test('a deps record stays out of the full aggregates', () => {
+  const alone = repo()
+  merge(alone, 'feat/a', { ...archived('2026-09-02-a', { record: v2('a', { rounds: 3 }) }), 'src/x.txt': 'x\n' }, '2026-09-02T10:00:00Z')
+  const only = buildSidecar(alone, { ref: 'develop', date: DATE, asOf: AS_OF })
+  assert.equal(only.aggregates.deps, null, 'no deps change: no deps aggregates')
+  const root = repo()
+  merge(root, 'feat/a', { ...archived('2026-09-02-a', { record: v2('a', { rounds: 3 }) }), 'src/x.txt': 'x\n' }, '2026-09-02T10:00:00Z')
+  merge(root, 'chore/d', { ...archived('2026-09-03-d', { tasks: 0, record: { ...v2('d', { rounds: 1 }), cycle: 'deps' } }), 'src/y.txt': 'y\n' }, '2026-09-03T10:00:00Z')
+  const both = buildSidecar(root, { ref: 'develop', date: DATE, asOf: AS_OF })
+  const { quick, deps, ...full } = both.aggregates
+  assert.deepEqual(full, Object.fromEntries(Object.entries(only.aggregates).filter(([k]) => k !== 'quick' && k !== 'deps')))
+  assert.equal(deps['quality.reviewRounds'].n, 1)
+  assert.equal(quick, null)
+  assert.deepEqual(both.candidates, only.candidates)
+  assert.ok(!both.delta?.notCompared?.some((r) => r.metric === 'deps'))
+})
+
 test('a quick change stays out of the full aggregates and has aggregates of its own', () => {
   const alone = repo()
   merge(alone, 'feat/a', { ...archived('2026-09-02-a', { record: v2('a', { rounds: 3 }) }), 'src/x.txt': 'x\n' }, '2026-09-02T10:00:00Z')

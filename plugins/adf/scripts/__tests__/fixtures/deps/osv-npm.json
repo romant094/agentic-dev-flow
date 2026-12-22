@@ -1,0 +1,38 @@
+{
+  "results": [
+    {
+      "source": { "path": "/p/package-lock.json", "type": "lockfile" },
+      "packages": [
+        {
+          "package": { "name": "minimist", "version": "1.2.0", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-xvch-5gv4-984h",
+              "aliases": ["CVE-2021-44906"],
+              "affected": [
+                { "package": { "name": "minimist", "ecosystem": "npm" }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.6" }] }] }
+              ]
+            }
+          ],
+          "groups": [{ "ids": ["GHSA-xvch-5gv4-984h"], "aliases": ["CVE-2021-44906", "GHSA-xvch-5gv4-984h"], "max_severity": "9.8" }]
+        },
+        {
+          "package": { "name": "pkg-a", "version": "1.0.0", "ecosystem": "npm" },
+          "dependency_groups": ["dev"],
+          "vulnerabilities": [
+            { "id": "MAL-2025-1", "aliases": [], "affected": [{ "package": { "name": "pkg-a", "ecosystem": "npm" }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }] }] }] }
+          ],
+          "groups": [{ "ids": ["MAL-2025-1"], "max_severity": "" }]
+        },
+        {
+          "package": { "name": "pkg-b", "version": "2.1.0", "ecosystem": "npm" },
+          "dependency_groups": ["dev"],
+          "vulnerabilities": [
+            { "id": "GHSA-bbbb-bbbb-bbbb", "aliases": [], "affected": [{ "package": { "name": "pkg-b", "ecosystem": "npm" }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "2.1.1" }] }] }] }
+          ],
+          "groups": [{ "ids": ["GHSA-bbbb-bbbb-bbbb"], "max_severity": "5.3" }]
+        }
+      ]
+    }
+  ]
+}

@@ -18,8 +18,9 @@ const REVIEW_TEMPLATE = join(HOST_DIR, 'review-prompt.md')
 
 // Local working state of the flow, never committed: change worktrees, the execution ledger
 // and Superpowers' own workspace, the Superpowers skills' default output folder, which the
-// flow redirects into the change, and `.adf/`, the extension plugins' local work directory.
-export const IGNORED = [`${WORKTREES_DIR}/`, '.superpowers/', 'docs/superpowers/', '.adf/*']
+// flow redirects into the change, `.adf/`, the extension plugins' local work directory, and
+// the command logs of the deps audit, in a change and in an archived change.
+export const IGNORED = [`${WORKTREES_DIR}/`, '.superpowers/', 'docs/superpowers/', '.adf/*', 'adf/changes/**/deps/logs/']
 // The core's own directories in `.adf/`, committed: re-included after `.adf/*`.
 export const COMMITTED = [`${PRICES_DIR}/`, `${RETRO_DIR}/`]
 
@@ -27,7 +28,8 @@ export function ignoreLocalDirs(root) {
   const git = gitIn(root)
   const ignored = (dir) => {
     try {
-      git('check-ignore', '-q', `${dir.replace(/\*$/, '')}probe`)
+      // `**` probes two levels, so a line that matches one level only does not count.
+      git('check-ignore', '-q', `${dir.replaceAll('**', 'probe/probe').replace(/\*$/, '')}probe`)
       return true
     } catch {
       return false

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "adf/deps-residual.schema.json",
+  "title": "ADF dependency residual reply",
+  "description": "The judgement of each finding the update loop could not close: whether the vulnerable code is reachable, what a major update breaks, whether the update needs code edits, the options and one recommendation. deps.mjs residual-check also refuses what the schema cannot see: a key that is no item or an item left out, a recommendation that is no option, and a large major update as the recommendation. A not_affected recommendation needs a justification; a not_affected option that is not recommended needs none.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "reachable", "reachableWhy", "breaking", "edits", "options", "recommend"],
+        "properties": {
+          "key": { "type": "string", "minLength": 1 },
+          "reachable": { "enum": ["yes", "no", "unknown"] },
+          "reachableWhy": { "type": "string", "minLength": 1 },
+          "breaking": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["change", "files"],
+              "properties": {
+                "change": { "type": "string", "minLength": 1 },
+                "files": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+              }
+            }
+          },
+          "edits": { "description": "the agent's judgement: whether an update to the target needs code edits in the project. deps.mjs decide names stage before apply --rulings only for such an item.", "type": "boolean" },
+          "options": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "what", "effort"],
+              "properties": {
+                "kind": { "enum": ["major", "override", "patch", "fork", "replace", "not_affected", "debt"] },
+                "what": { "type": "string", "minLength": 1 },
+                "effort": { "enum": ["small", "large"] }
+              }
+            }
+          },
+          "recommend": { "enum": ["major", "override", "patch", "fork", "replace", "not_affected", "debt"] },
+          "justification": { "enum": ["component_not_present", "vulnerable_code_not_present", "vulnerable_code_not_in_execute_path", "vulnerable_code_cannot_be_controlled_by_adversary", "inline_mitigations_already_exist"] }
+        },
+        "allOf": [
+          {
+            "if": { "type": "object", "required": ["recommend"], "properties": { "recommend": { "const": "not_affected" } } },
+            "then": { "type": "object", "required": ["justification"] }
+          }
+        ]
+      }
+    }
+  }
+}

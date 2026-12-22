@@ -133,6 +133,21 @@ test('a quick record has cycle quick and its steps as tasks', () => {
   assert.equal(buildRecord({ root: measuredHost().change, change: CHANGE, now: NOW, projectsDir: empty }).cycle, 'full')
 })
 
+test('a deps change writes a metrics record of cycle deps', () => {
+  const h = host({ '.adf.json': JSON.stringify({ schema: 'deps', base: 'develop' }), 'deps.md': '# Deps\n' })
+  const empty = realpathSync(mkdtempSync(join(tmpdir(), 'adf-metrics-none-')))
+  const r = buildRecord({ root: h.change, change: CHANGE, now: NOW, projectsDir: empty })
+  assert.deepEqual(validateRecord(JSON.parse(JSON.stringify(r))), [])
+  assert.equal(r.cycle, 'deps')
+  assert.equal(r.timing.tasks, null)
+  assert.equal(r.verify, null)
+  assert.equal(r.impl, null)
+  assert.deepEqual(r.sources.coverage.verify, { none: 'dependency audit: no verify' })
+  assert.deepEqual(r.sources.coverage.impl, { none: 'dependency audit: no impl' })
+  assert.equal(r.isolation.filesOutsidePlan, null)
+  assert.equal(cycleOf(r), 'deps')
+})
+
 test('a record without cycle validates and reads as full', () => {
   const h = host()
   const empty = realpathSync(mkdtempSync(join(tmpdir(), 'adf-metrics-none-')))

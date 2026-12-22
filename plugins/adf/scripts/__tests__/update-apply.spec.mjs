@@ -148,7 +148,7 @@ test('apply writes the ref, the migrated config and the versions, and commits on
   assert.deepEqual(out.dropped, ['adf-gone@agentic-dev-flow'])
   assert.deepEqual(out.ran, { 'adf-demo@agentic-dev-flow': ['0.2.0'] })
   assert.deepEqual([out.manual, out.conflicts], [[], []])
-  assert.deepEqual(out.written.sort(), ['.claude/adf-extensions.json', '.claude/settings.json', '.demo/mr.md', '.demo/review.md'])
+  assert.deepEqual(out.written.sort(), ['.claude/adf-extensions.json', '.claude/settings.json', '.demo/mr.md', '.demo/review.md', '.gitignore'])
   const wt = out.worktree
   const settings = readFileSync(join(wt, '.claude/settings.json'), 'utf8')
   assert.match(settings, /\n {4}"enabledPlugins"/)
@@ -166,6 +166,26 @@ test('apply writes the ref, the migrated config and the versions, and commits on
   assert.equal(git(wt, 'status', '--porcelain').trim(), '')
   assert.equal(git(root, 'branch', '--show-current').trim(), 'main')
   assert.equal(JSON.parse(readFileSync(join(root, '.claude/settings.json'), 'utf8')).extraKnownMarketplaces['agentic-dev-flow'].source.ref, 'v0.1.0')
+})
+
+test('apply adds the missing ignore lines and commits .gitignore', async () => {
+  const { root, plan } = planned()
+  const out = await apply(root, plan)
+  assert.ok(out.gitignore.includes('adf/changes/**/deps/logs/'))
+  assert.ok(out.written.includes('.gitignore'))
+  assert.equal(out.committed, true)
+  assert.match(git(out.worktree, 'show', 'HEAD:.gitignore'), /^adf\/changes\/\*\*\/deps\/logs\/$/m)
+})
+
+test('apply leaves .gitignore alone when every line is present', async () => {
+  const root = hostProject(repo)
+  const all = '.claude/worktrees/\n.superpowers/\ndocs/superpowers/\n.adf/*\nadf/changes/**/deps/logs/\n!.adf/prices/\n!.adf/retro/\n'
+  put(root, '.gitignore', all)
+  git(root, 'commit', '-q', '-am', 'chore: ignore')
+  const out = await apply(root, run(['plan', '--root', root]))
+  assert.deepEqual(out.gitignore, [])
+  assert.equal(out.written.includes('.gitignore'), false)
+  assert.equal(readFileSync(join(out.worktree, '.gitignore'), 'utf8'), all)
 })
 
 test('apply refuses a dirty main directory and an existing branch', async () => {

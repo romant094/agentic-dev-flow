@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dependency scan record",
+  "description": "The scan record of one round: scan-r<n>.json, written by deps.mjs scan.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["round", "manager", "lockfile", "at", "enrichment", "notes", "expired", "stale", "findings"],
+  "properties": {
+    "round": { "type": "integer", "minimum": 1 },
+    "manager": { "type": "string", "enum": ["npm", "pnpm", "yarn"] },
+    "lockfile": { "type": "string", "minLength": 1 },
+    "at": { "type": "string", "minLength": 1 },
+    "enrichment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kev", "epss"],
+      "properties": { "kev": { "type": "string", "enum": ["ok", "missing"] }, "epss": { "type": "string", "enum": ["ok", "missing"] } }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } },
+    "expired": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "key", "until"],
+        "properties": { "kind": { "type": "string", "enum": ["exclude", "accept"] }, "key": { "type": "string" }, "until": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" } }
+      }
+    },
+    "stale": { "type": "array", "items": { "type": "string" } },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "package", "version", "ecosystem", "ids", "cves", "mal", "cvss", "advisory", "devGroup", "affected", "scope", "kev", "epss", "gate", "class", "priority"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "type": "string" },
+        "ecosystem": { "type": "string" },
+        "ids": { "type": "array", "items": { "type": "string" } },
+        "cves": { "type": "array", "items": { "type": "string" } },
+        "mal": { "type": "boolean" },
+        "cvss": { "type": ["number", "null"] },
+        "advisory": { "type": ["string", "null"] },
+        "devGroup": { "type": "boolean" },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "ranges"],
+            "properties": {
+              "id": { "type": "string" },
+              "ranges": {
+                "type": "array",
+                "items": { "type": "object", "required": ["type", "events"], "properties": { "type": { "type": "string", "enum": ["SEMVER", "ECOSYSTEM"] }, "events": { "type": "array", "items": { "type": "object" } } } }
+              }
+            }
+          }
+        },
+        "scope": { "type": "string", "enum": ["runtime", "dev"] },
+        "kev": { "type": "boolean" },
+        "epss": { "type": ["number", "null"] },
+        "gate": { "type": "boolean" },
+        "class": { "type": "string", "enum": ["kev", "malicious", "runtime-high", "runtime-medium", "runtime-low", "dev"] },
+        "priority": { "type": "integer", "minimum": 0 },
+        "rule": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason", "until"],
+          "properties": { "kind": { "type": "string", "enum": ["exclude", "accept"] }, "reason": { "type": "string" }, "until": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" } }
+        }
+      }
+    }
+  }
+}

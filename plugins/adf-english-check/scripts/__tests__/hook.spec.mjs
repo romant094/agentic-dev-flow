@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -453,7 +453,7 @@ test('update.mjs commit checks the files its record lists, under the --worktree 
   assert.equal(hook(`node /p/scripts/update.mjs apply --to v0.2.0 --root ${r.root}`, '/').code, 0)
 })
 
-test('suite.mjs, settings.mjs, dup.mjs and plan.mjs check what they commit only with --commit', (t) => {
+test('suite.mjs, settings.mjs, deps.mjs, dup.mjs and plan.mjs check what they commit only with --commit', (t) => {
   const r = repo()
   t.after(() => rmSync(r.root, { recursive: true, force: true }))
   // settings.json is out of the default scope and plan.md is in the default exclusion.
@@ -472,6 +472,21 @@ test('suite.mjs, settings.mjs, dup.mjs and plan.mjs check what they commit only 
   const record = `node /p/scripts/settings.mjs set --key formatCommand --value null --root ${r.root}`
   assert.match(hook(`${record} --commit`, '/').stderr, /adf\/settings\.json:1: /)
   assert.equal(hook(record, '/').code, 0)
+  const deps = `node /p/scripts/deps.mjs settings --set '{"maxRounds":2}' --root ${r.root}`
+  assert.match(hook(`${deps} --commit`, '/').stderr, /adf\/settings\.json:1: /)
+  assert.equal(hook(deps, '/').code, 0)
+  r.write('adf/debt/index.md', `${RU}\n`)
+  const debtRoot = `node /p/scripts/deps.mjs settings --debt-root adf/debt --root ${r.root}`
+  assert.match(hook(`${debtRoot} --commit`, '/').stderr, /adf\/debt\/index\.md:1: /)
+  assert.equal(hook(debtRoot, '/').code, 0)
+  r.write('adf/changes/x/deps.md', `${RU}\n`)
+  assert.match(hook(`node /p/scripts/deps.mjs commit --change x --root ${r.root}`, '/').stderr, /adf\/changes\/x\/deps\.md:1: /)
+  // The debt tree the report wrote to, at the registry's debt.root, goes with the records.
+  r.write('adf/changes/x/deps.md', 'English.\n')
+  r.write('.claude/adf-extensions.json', JSON.stringify({ ...JSON.parse(readFileSync(join(r.root, '.claude/adf-extensions.json'), 'utf8')), debt: { root: 'adf/debt' } }))
+  r.write('adf/debt/deps/index.md', `${RU}\n`)
+  assert.match(hook(`node /p/scripts/deps.mjs commit --change x --root ${r.root}`, '/').stderr, /adf\/debt\/deps\/index\.md:1: /)
+  assert.equal(hook(`node /p/scripts/deps.mjs status --change x --root ${r.root}`, '/').code, 0)
   const mark = `node /p/scripts/dup.mjs mark --change x --file adf/changes/x/notes.md --existing a --why b --reason c --root ${r.root}`
   assert.match(hook(`${mark} --commit`, '/').stderr, /adf\/changes\/x\/notes\.md:1: /)
   assert.equal(hook(mark, '/').code, 0)

@@ -41,7 +41,7 @@ A script runs each step. One agent reasons over the numbers that the scripts com
 
 The input names the review mode of each change. The aggregates mix both modes.
 
-The report has a `Changes` table. When the window holds a quick change, the report adds a section after it for each cycle that has a change in the window: `### Full cycle` and `### Quick cycle`. A window with only quick changes has the `### Quick cycle` section only. Each section lists, for each change of that cycle, the active minutes, the turns, the tokens and the cost. A window with no quick change has neither section.
+The report has a `Changes` table. When the window holds a quick change, the report adds a section after it for each cycle that has a change in the window: `### Full cycle` and `### Quick cycle`. A window with only quick changes has the `### Quick cycle` section only. Each section lists, for each change of that cycle, the active minutes, the turns, the tokens and the cost. When the window holds a dependency audit, the report adds a `### Dependency audit` section in the same way. A window with no quick change and no dependency audit has none of these sections.
 
 ## What it asks
 

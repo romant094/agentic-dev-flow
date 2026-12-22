@@ -306,9 +306,12 @@ The branch and `quick.md` stay for the developer to keep or remove.
    Write `## Summary` of `quick.md`: what was wrong, what changed, the tests run, and the
    review's result. Name what was fixed and what was not. Leave the summary uncommitted:
    `commit-specs` commits it with the move. A commit of it after the review record makes `check`
-   refuse. Then run the archive's steps, one at a time, as `next` gives them:
+   refuse. Then run the archive's preflight, as the archive instruction's step 1 states it. On
+   `ok: false`, show `refusal` and stop. Then run the archive's steps, one at a time, as `next`
+   gives them:
 
    ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.mjs" --phase archive --change <name> --root <root>
    node "${CLAUDE_PLUGIN_ROOT}/scripts/archive.mjs" next --change <name> --root <root>
    ```
 

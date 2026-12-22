@@ -14,7 +14,8 @@
 //       record one value, given as JSON (a string in quotes, null, a list), checked with the rest
 //       of the file before anything is written; the file is created when absent:
 //       { file, key, value }. --commit then commits the file alone through lib/commit.mjs with
-//       the message setMessage(<key>): { ..., commit }
+//       the message setMessage(<key>): { ..., commit }. With --commit, a root that is not a change's
+//       worktree refuses before the file is written
 //   settings.mjs models [--set '<map>'] [--root <dir>]
 //       the level models of the runtime that runs the script: { file, runtime, models, recorded },
 //       `recorded` true when levelModels has a member for that runtime. --set records the map,
@@ -22,7 +23,7 @@
 //       other runtime's map
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { commitPaths } from './lib/commit.mjs'
+import { checkCommitPlace, commitPaths } from './lib/commit.mjs'
 import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
 import { getSetting, KEYS, readSettings, recordLevelModels, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsSchema } from './lib/settings.mjs'
@@ -104,6 +105,9 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
       } catch {
         throw new UsageError(`--value must be JSON, such as "\\"npm test\\"", null or "[\\".env\\"]"; got ${values.value}`)
       }
+      // A commit is made only in a change's worktree: check the place before the file is written,
+      // so a refusal leaves no dirty file in the main checkout.
+      if (values.commit) checkCommitPlace(root)
       const written = setSetting(root, key, value)
       const out = { file: written.file, key, value: written.value }
       if (!values.commit) return out

@@ -316,15 +316,36 @@ test('init ignores .adf/, the extension plugins\' local work directory, once, an
   const root = host()
   execFileSync('git', ['init', '-q', root])
   writeFileSync(join(root, '.gitignore'), 'node_modules/')
-  assert.deepEqual(ignoreLocalDirs(root).added, ['.claude/worktrees/', '.superpowers/', 'docs/superpowers/', '.adf/*', '!.adf/prices/', '!.adf/retro/'])
+  assert.deepEqual(ignoreLocalDirs(root).added, ['.claude/worktrees/', '.superpowers/', 'docs/superpowers/', '.adf/*', 'adf/changes/**/deps/logs/', '!.adf/prices/', '!.adf/retro/'])
   execFileSync('git', ['check-ignore', '-q', '.adf/jira/bulk/plan-transition-2026-10-21-1000.json'], { cwd: root, stdio: 'ignore' })
   for (const path of ['.adf/retro/2026-10-19-window.json', '.adf/prices/2026-10-19.json']) {
     assert.throws(() => execFileSync('git', ['check-ignore', '-q', path], { cwd: root, stdio: 'ignore' }), undefined, `${path} is committed, never ignored`)
   }
   const once = readFileSync(join(root, '.gitignore'), 'utf8')
-  assert.equal(once, 'node_modules/\n.claude/worktrees/\n.superpowers/\ndocs/superpowers/\n.adf/*\n!.adf/prices/\n!.adf/retro/\n')
+  assert.equal(once, 'node_modules/\n.claude/worktrees/\n.superpowers/\ndocs/superpowers/\n.adf/*\nadf/changes/**/deps/logs/\n!.adf/prices/\n!.adf/retro/\n')
   assert.deepEqual(ignoreLocalDirs(root).added, [])
   assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), once)
+})
+
+test('the deps logs line ignores a log and no record', () => {
+  const root = host()
+  execFileSync('git', ['init', '-q', root])
+  ignoreLocalDirs(root)
+  const check = (path) => execFileSync('git', ['check-ignore', '-q', path], { cwd: root, stdio: 'ignore' })
+  check('adf/changes/x/deps/logs/r1-scan.log')
+  check('adf/changes/archive/2026-12-14-x/deps/logs/r1-scan.log')
+  assert.throws(() => check('adf/changes/x/deps/scan-r1.json'))
+  assert.throws(() => check('adf/changes/archive/2026-12-14-x/deps/scan-r1.json'))
+  assert.deepEqual(ignoreLocalDirs(root).added, [])
+})
+
+test('a project with the old deps logs line gets the line that also ignores an archived change', () => {
+  const root = host()
+  execFileSync('git', ['init', '-q', root])
+  writeFileSync(join(root, '.gitignore'), 'adf/changes/*/deps/logs/\n')
+  assert.ok(ignoreLocalDirs(root).added.includes('adf/changes/**/deps/logs/'))
+  execFileSync('git', ['check-ignore', '-q', 'adf/changes/archive/2026-12-14-x/deps/logs/r1-scan.log'], { cwd: root, stdio: 'ignore' })
+  assert.deepEqual(ignoreLocalDirs(root).added, [])
 })
 
 test('metricsSwitch reads metrics.enabled, a missing key is on, and setMetricsSwitch records it beside pricesUrl', () => {

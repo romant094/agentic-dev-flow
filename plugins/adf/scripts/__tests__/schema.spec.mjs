@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildOrder, checkQuickPlan, checkQuickSummary, GATES, loadSchema, loadSchemaDir, SCHEMA_DIR, validateSchema } from '../lib/schema.mjs'
+import { buildOrder, checkQuickPlan, checkDepsSummary, checkQuickSummary, GATES, loadSchema, loadSchemaDir, SCHEMA_DIR, validateSchema } from '../lib/schema.mjs'
 import { STEPS } from '../lib/archive.mjs'
 import { STEPS as RETRO_STEPS } from '../lib/retro-run.mjs'
 import { checkRecord } from '../lib/review-state.mjs'
@@ -85,8 +85,8 @@ test('the shipped schema gates specs, tasks and plan with the checks propose use
     plan: ['plan-symbols', 'plan-lint']
   })
   const quick = loadSchema('quick').artifacts.flatMap((a) => a.gates ?? [])
-  // quick-summary guards no artifact: the end of a quick change runs it.
-  assert.deepEqual([...new Set([...Object.values(gates).flat(), ...quick, 'quick-summary'])].sort(), [...GATES].sort())
+  // quick-summary and deps-summary guard no artifact: the end of the change runs them.
+  assert.deepEqual([...new Set([...Object.values(gates).flat(), ...quick, 'quick-summary', 'deps-summary'])].sort(), [...GATES].sort())
 })
 
 test('full and adf load the core schema, quick loads its own, any other name throws', () => {
@@ -98,7 +98,21 @@ test('full and adf load the core schema, quick loads its own, any other name thr
   assert.deepEqual(quick.artifacts.map((a) => a.id), ['quick'])
   assert.equal(quick.apply, undefined)
   assert.deepEqual(validateSchema(quick, quick.dir), [])
-  assert.throws(() => loadSchema('other'), { message: 'unknown schema "other"; known: full, quick' })
+  assert.throws(() => loadSchema('other'), { message: 'unknown schema "other"; known: full, quick, deps' })
+})
+
+test('the deps schema loads and has one artifact deps.md with no gate', () => {
+  const deps = loadSchema('deps')
+  assert.equal(deps.name, 'deps')
+  assert.deepEqual(deps.artifacts.map((a) => a.generates), ['deps.md'])
+  assert.deepEqual(deps.artifacts[0].gates, [])
+  assert.deepEqual(validateSchema(deps, deps.dir), [])
+})
+
+test('checkDepsSummary refuses an empty Summary or Policy', () => {
+  assert.equal(checkDepsSummary('## Goal\n\ng\n\n## Policy\n\n<!-- c -->\n\n## Summary\n\n').length, 2)
+  assert.equal(checkDepsSummary('## Goal\n\ng\n\n## Policy\n\nruntime High\n\n## Summary\n\n').length, 1)
+  assert.deepEqual(checkDepsSummary('## Goal\n\ng\n\n## Policy\n\nruntime High\n\n## Summary\n\ndone\n'), [])
 })
 
 const STEP = (n, files = '`a.mjs`') => `${n}. Do it\n   **Files:** ${files}\n   **Check:** run\n`
@@ -208,6 +222,31 @@ test('the archive block points at an instruction naming every archive.mjs step, 
   assert.match(command, /archive\.mjs" next --change/)
   assert.match(command, /archive\.mjs" report --change <name> --root <main>/)
   for (const step of STEPS) assert.match(command, new RegExp(`\`${step}\``), `the command names no ${step}`)
+})
+
+// Wave 3b: quick step 9 and deps-audit step 11 run the archive preflight before the archive steps,
+// as the archive instruction's step 1 states it, so they record an `archive` session too.
+test('quick and deps-audit run the archive preflight before archive.mjs next', () => {
+  const quick = readFileSync(join(SCHEMA_DIR, '..', 'skills', 'quick', 'SKILL.md'), 'utf8')
+  const step9 = quick.slice(quick.indexOf('9. **End the change.**'), quick.indexOf('10. **Report.**'))
+  assert.match(step9, /preflight\.mjs" --phase archive --change <name> --root <root>\n\s*node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/archive\.mjs" next --change/)
+  const deps = readFileSync(join(SCHEMA_DIR, '..', 'skills', 'deps-audit', 'SKILL.md'), 'utf8')
+  const step11 = deps.slice(deps.indexOf('11. **End the change.**')).replace(/\s+/g, ' ')
+  assert.match(step11, /Run the archive's preflight and steps as quick step 9 states them, from `preflight\.mjs --phase archive` and `archive\.mjs next`/)
+})
+
+// Wave 3b: the deps-audit skill's prose wraps at the file's width, 100; the front matter, the
+// shared runtime line, the tables and the code blocks are no prose.
+test('every prose line of the deps-audit skill is at most 100 characters', () => {
+  const lines = readFileSync(join(SCHEMA_DIR, '..', 'skills', 'deps-audit', 'SKILL.md'), 'utf8').split('\n')
+  const end = lines.indexOf('---', 1)
+  let fence = false
+  const long = []
+  lines.forEach((line, i) => {
+    if (/^\s*```/.test(line)) fence = !fence
+    else if (!fence && i > end && !/^In a runtime that does not substitute them/.test(line) && !/^\s*\|/.test(line) && line.length > 100) long.push(`${i + 1}: ${line.length}`)
+  })
+  assert.deepEqual(long, [])
 })
 
 // The archive surfaces carry --no-ci and the report lines the script builds after the steps.

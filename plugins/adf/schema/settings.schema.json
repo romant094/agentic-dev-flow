@@ -82,6 +82,86 @@
       "description": "How apply reviews the code of a change: `per-task` reviews each task, each group merge and then the whole change; `final-only` runs no task review and no merge review, one final review of the whole change and one fix loop. Null, the default, reads as `per-task`. The first apply preflight of a change reads it once and records it in the change's ledger, so a later edit never moves a change in flight. /adf:init asks for it. Set it with `settings.mjs set --key reviewMode --value '\"final-only\"' --commit`.",
       "type": ["string", "null"],
       "enum": ["per-task", "final-only", null]
+    },
+    "deps": {
+      "description": "How /adf:deps-audit audits and fixes the project's dependencies: the package manager, the build command, what counts as runtime, the round limit, and the packages and advisories it leaves alone. Null until `/adf:init` or `/adf:deps-audit` records it. Tests run with `wholeSuiteCommand`. Every `exclude` and `accept` entry has a reason and an end date, and after that date the finding counts again. Set a field with `deps.mjs settings --set '<json>'`.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "packageManager": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "npm",
+            "pnpm",
+            "yarn",
+            null
+          ]
+        },
+        "buildCommand": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "runtimeScope": {
+          "type": "string",
+          "enum": [
+            "dependencies",
+            "bundle"
+          ]
+        },
+        "bundleStats": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "command",
+            "file"
+          ],
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "maxRounds": {
+          "description": "The most rounds of the update loop. The default is 5: a transitive finding needs up to three rounds (refresh, parent, override), and one that an update brings in starts later.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "hold": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/depsHold"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/depsExclude"
+          }
+        },
+        "accept": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/depsAccept"
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -94,6 +174,75 @@
         "architecture": { "$ref": "#/$defs/model" }
       }
     },
-    "model": { "type": "string", "minLength": 1, "pattern": "^\\S+$" }
+    "model": { "type": "string", "minLength": 1, "pattern": "^\\S+$" },
+    "depsHold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "maxMajor",
+        "reason"
+      ],
+      "properties": {
+        "package": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxMajor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "depsExclude": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package",
+        "reason",
+        "until"
+      ],
+      "properties": {
+        "package": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      }
+    },
+    "depsAccept": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reason",
+        "until"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      }
+    }
   }
 }

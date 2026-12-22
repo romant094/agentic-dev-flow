@@ -14,7 +14,7 @@
 //         entries: [entry], resolved: [resolved], groups: [{ key, entries: [id] }] }
 //       entries are the open debt; resolved are the rows of the blocks' resolved.md, never entries
 //       groups: each tracker key with the ids of the debt entries holding it, in tree order
-//       entry (kind debt) { id, kind, block, subBlock, title, anchors, class, source, tracker,
+//       entry (kind debt) { id, kind, block, subBlock, title, anchors, class, source, tracker, due,
 //                           precedent }
 //       resolved          { id, kind, block, title, anchors, class, tracker, resolvedBy, date }
 //       entry (kind adf)  { id, kind, block, title, plugin, pluginVersion, change, class,
@@ -22,11 +22,13 @@
 //       a block `flow` written before the kind was renamed lists as kind adf.
 //   debt.mjs add --block <id> --title <t> --anchors <a1,a2> --class defect|debt|decision
 //                --source <s> [--sub <sub-block>] [--covers <text>] [--precedent <resolved id>]
+//                [--due YYYY-MM-DD]
 //       the block's next id; anchors split at a comma not followed by a digit, so
 //       `file.ts:187,207` is one. A new block gets its directory and its root-index row
 //       (--covers fills its Covers cell). --precedent names a row of some block's resolved.md
-//       in the Precedent column, added to the table when it has none. The same block, title and
-//       source again changes nothing.
+//       in the Precedent column, added to the table when it has none; --due writes the date a
+//       policy set for the entry in the Due column, likewise. The same block, title and source
+//       again changes nothing.
 //       { ok, created, newBlock, entry, files }
 //   debt.mjs anchor --id <id> --anchor <site>
 //       one more code site for an existing entry. { ok, added, entry }
@@ -59,7 +61,7 @@ import { readDebtRoot, setDebtRoot } from './lib/registry.mjs'
 export const USAGE = `usage:
   debt.mjs root [--set <path>] [--root <dir>]
   debt.mjs list [--kind debt|adf] [--root <dir>] [--tree <dir>]
-  debt.mjs add --block <id> --title <t> --anchors <a1,a2> --class defect|debt|decision --source <s> [--sub <sub-block>] [--covers <text>] [--precedent <resolved id>] [--root <dir>] [--tree <dir>]
+  debt.mjs add --block <id> --title <t> --anchors <a1,a2> --class defect|debt|decision --source <s> [--sub <sub-block>] [--covers <text>] [--precedent <resolved id>] [--due YYYY-MM-DD] [--root <dir>] [--tree <dir>]
   debt.mjs anchor --id <id> --anchor <site> [--root <dir>] [--tree <dir>]
   debt.mjs resolve --id <id> --by <archived change dir> [--date YYYY-MM-DD] [--root <dir>] [--tree <dir>]
   debt.mjs remove --id <id> [--root <dir>] [--tree <dir>]
@@ -74,7 +76,7 @@ export class UsageError extends Error {}
 const TAKES = {
   root: { required: [], optional: ['set'] },
   list: { required: [], optional: ['kind'] },
-  add: { required: ['block', 'title', 'anchors', 'class', 'source'], optional: ['sub', 'covers', 'precedent'] },
+  add: { required: ['block', 'title', 'anchors', 'class', 'source'], optional: ['sub', 'covers', 'precedent', 'due'] },
   anchor: { required: ['id', 'anchor'], optional: [] },
   resolve: { required: ['id', 'by'], optional: ['date'] },
   remove: { required: ['id'], optional: [] },
@@ -153,7 +155,7 @@ export function run(argv, { cwd = process.cwd() } = {}) {
         .split(/,(?!\d)/)
         .map((a) => a.trim())
         .filter(Boolean)
-      return { ok: true, ...addEntry(tree, { block: values.block, title: values.title, anchors, class: values.class, source: values.source, subBlock: values.sub ?? null, covers: values.covers ?? null, precedent: values.precedent ?? null }) }
+      return { ok: true, ...addEntry(tree, { block: values.block, title: values.title, anchors, class: values.class, source: values.source, subBlock: values.sub ?? null, covers: values.covers ?? null, precedent: values.precedent ?? null, due: values.due ?? null }) }
     }
     case 'anchor':
       return { ok: true, ...addAnchor(tree, { id: values.id, anchor: values.anchor }) }

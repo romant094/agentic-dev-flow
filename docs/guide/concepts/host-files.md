@@ -35,7 +35,7 @@ A plugin can add host files of its own. They are the `hostFiles` of its `adf-ext
 
 ## Local state
 
-`/adf:init` adds these lines to `.gitignore`. The project does not commit what they name.
+`/adf:init` adds these lines to `.gitignore`. `/adf:update` adds the lines that the project lacks. The project does not commit what they name.
 
 | Line | Holds |
 |---|---|
@@ -43,6 +43,7 @@ A plugin can add host files of its own. They are the `hostFiles` of its `adf-ext
 | `.superpowers/` | The records of the flow for a change, such as the ledger, and the Superpowers workspace. |
 | `docs/superpowers/` | The default output folder of the Superpowers skills. The flow redirects it into the change. |
 | `.adf/*` | The local work directory of the extension plugins. |
+| `adf/changes/**/deps/logs/` | The command logs of `/adf:deps-audit`, also in an archived change. The records beside them stay committed. |
 
 ## The `.adf/` directory
 
@@ -76,6 +77,7 @@ In a project that archived changes before the flow, `/adf:init` writes a window 
 | `levelModels` | map | The model of each capability level, for each runtime. A level with no entry runs on the runtime's choice. |
 | `sharedFiles` | list of globs | The files that many changes edit, such as locale files. A later fix that shares only these files with a change does not count against it in the retrospective. |
 | `reviewMode` | `per-task`, `final-only` or null | How apply reviews the code: a review of each task and each group merge, then the final review; or one final review of the whole change. Null reads as `per-task`. The first apply of a change records it, so a later edit does not move a change in flight. |
+| `deps` | object or null | How `/adf:deps-audit` audits the dependencies: the package manager, the build command, the runtime scope, the round limit, and the packages and advisories it leaves alone. Each `exclude` and `accept` entry has a reason and an end date. Null until `/adf:init` or `/adf:deps-audit` records it. |
 
 The plan and verify agents read the settings with the planning guide.
 

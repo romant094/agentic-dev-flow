@@ -280,7 +280,7 @@ step's rule below says how to settle it here. Never edit `state.json` by hand.
    stays `pending`, records nothing, and returns the `bodyFile` and what it is `waiting` for.
    Run `archive.mjs mr-input`, and from
    its `tasks`, `why`, `scenarios` and `evidence` (for a quick change, which has `cycle: quick`:
-   its `goal`, `summary` and `plan`) write the merge request body to its `bodyFile`:
+   its `goal`, `summary` and `plan`; for a dependency audit, which has `cycle: deps`: its `goal`, `summary` and `policy`, in the quick body shape) write the merge request body to its `bodyFile`:
    the sections of the forge plugin's merge request template, the steps a tester follows taken
    from the scenarios, and the evidence `verify.md` recorded. For a quick change, the QA section
    takes the plan's **Check:** lines and the affected tests record,

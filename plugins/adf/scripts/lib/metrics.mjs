@@ -38,7 +38,7 @@ export const SCHEMA_PATH = join(PLUGIN_ROOT, 'schema', 'metrics.schema.json')
 export const RECORD_FILE = 'metrics.json'
 // The groups `sources.coverage` names, each `record` or `{ none: reason }`.
 export const GROUPS = ['transcripts', 'range', 'generator', 'dispatches', 'tokens', 'context', 'cacheTtl', 'outliers', 'timing', 'autonomy', 'replies', 'impl', 'tests', 'findings', 'review', 'verify', 'ledger', 'isolation', 'compliance', 'maintainability']
-// The groups a quick change has no source for: its verify is the affected tests, its work no dispatched implementer.
+// The groups a quick change and a dependency audit have no source for: its verify is the affected tests, its work no dispatched implementer.
 const QUICK_ABSENT = ['verify', 'impl']
 const SDD_GROUPS = ['replies', 'impl', 'findings', 'compliance', 'tests', 'review', 'verify', 'ledger']
 export const TRANSCRIPT_GROUPS = ['transcripts', 'dispatches', 'tokens', 'context', 'cacheTtl', 'outliers', 'autonomy']
@@ -206,14 +206,17 @@ export function buildRecord({ root, change, branch, base, now = new Date(), proj
   const coverage = {}
   const warnings = []
 
-  // A quick change names its schema in its metadata; it has no verify run and no implementer.
-  const quick = dir ? readChangeMeta(root, dir)?.schema === 'quick' : false
+  // A quick change and a dependency audit name their schema in their metadata; neither has a verify
+  // run or an implementer, and a dependency audit has no plan steps.
+  const schema = dir ? readChangeMeta(root, dir)?.schema : null
+  const deps = schema === 'deps'
+  const quick = schema === 'quick'
   const sdd = readSddRecords(root, change)
   for (const g of SDD_GROUPS) coverage[g] = sdd.coverage[g] === 'record' ? 'record' : none(scrub(sdd.coverage[g].none))
-  if (quick) {
+  if (quick || deps) {
     for (const g of QUICK_ABSENT) {
       sdd[g] = null
-      coverage[g] = none(`quick task: no ${g}`)
+      coverage[g] = none(`${deps ? 'dependency audit' : 'quick task'}: no ${g}`)
     }
     sdd.isolation = { filesOutsidePlan: null }
   }
@@ -247,7 +250,7 @@ export function buildRecord({ root, change, branch, base, now = new Date(), proj
   warnings.push(...generator.warnings)
 
   const proposedAt = proposedAtOf(git, change, range)
-  const tasksFile = dir ? join(dir, quick ? 'quick.md' : 'tasks.md') : null
+  const tasksFile = dir && !deps ? join(dir, quick ? 'quick.md' : 'tasks.md') : null
   const timing = {
     proposedAt,
     extractedAt: at,
@@ -278,7 +281,7 @@ export function buildRecord({ root, change, branch, base, now = new Date(), proj
     generatedAt: at,
     generator: generator.value,
     runtime,
-    cycle: quick ? 'quick' : 'full',
+    cycle: deps ? 'deps' : quick ? 'quick' : 'full',
     ...(mode ? { reviewMode: mode } : {}),
     sources: {
       transcripts: tx.value ? { runtime: tx.value.runtime, sessions: transcriptSessions(tx.value, facts), unresolved: tx.value.unresolved } : null,

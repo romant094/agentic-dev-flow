@@ -23,12 +23,12 @@ kebab-case. `debt.mjs add --block <id>` creates a missing block and its root row
 
 ## Entries
 
-A block index holds tables with exactly these columns, optionally followed by a last
-`Precedent` column:
+A block index holds tables with exactly these columns, optionally followed by a `Due` column,
+a `Precedent` column, or both in that order:
 
-| ID | Title | Anchors | Class | Source | Tracker | Precedent |
-|---|---|---|---|---|---|---|
-| `snmp-04` | Trailing index extracted in three places | `a.ts:12`, `b.ts:40,52` | debt | `some-change` | | `snmp-01` |
+| ID | Title | Anchors | Class | Source | Tracker | Due | Precedent |
+|---|---|---|---|---|---|---|---|
+| `snmp-04` | Trailing index extracted in three places | `a.ts:12`, `b.ts:40,52` | debt | `some-change` | | | `snmp-01` |
 
 - **ID** is `<block>-<number>`, at least two digits, allocated by `debt.mjs add` as one more
   than the highest number the tree names for that block, in a row or in prose, `resolved.md`
@@ -47,6 +47,10 @@ A block index holds tables with exactly these columns, optionally followed by a 
   dash) until then, and one key per row. One tracker issue mirrors a group of related entries,
   so several entries may hold the same key. The plugin writes it with
   `debt.mjs track --id <id> --key <key>`, once.
+- **Due** is optional: the date, `YYYY-MM-DD`, that a policy set for the entry when it was
+  written, such as the due date of a dependency audit's debt; empty (or a dash) for none.
+  `debt.mjs add --due <date>` writes it, adding the column to the table when it has none. It
+  is a fact of the entry, not a plan: the tracker still owns the planning.
 - **Precedent** is optional: the id of a resolved entry, a row of some block's `resolved.md`,
   whose fix this entry may reuse; empty (or a dash) for none. `debt.mjs add --precedent <id>`
   writes it, adding the column to the table when it has none. A table without the column,
@@ -112,8 +116,8 @@ by the same rules; `mark-filed` and `remove` work on its ids; no record is writt
 - a root index missing, or without its `Block | Covers` table; any other table in the root
   index; a block with no root row, a root row not linking `<block>/index.md`, a block with no
   `index.md`;
-- a table whose columns are not exactly the block's columns (a block index may add
-  `Precedent` last), naming any planning or count column;
+- a table whose columns are not exactly the block's columns (a block index may add `Due`,
+  `Precedent` or both, in that order), naming any planning or count column;
 - a `resolved.md` with no table, or a table whose columns are not exactly the resolved columns;
 - a row whose ID is not an id of its block (a sub-block written as a row);
 - a high-water line not of the form ``Last id: `<block>-NN` ``, a second one, or a row whose
@@ -121,7 +125,8 @@ by the same rules; `mark-filed` and `remove` work on its ids; no record is writt
 - a duplicate id or filed URL, an index row and a resolved row included;
 - an empty title or source, a class outside the block's vocabulary;
 - a resolved row with an empty Resolved by or a date not of the form `YYYY-MM-DD`;
-- a Precedent that is not a row of any block's `resolved.md`;
+- a Precedent that is not a row of any block's `resolved.md`; a Due that is not of the form
+  `YYYY-MM-DD`;
 - an ADF record without plugin, version, change or body file, or with a filed value that is
   not a URL;
 - a count of entries in an index's prose or headings;

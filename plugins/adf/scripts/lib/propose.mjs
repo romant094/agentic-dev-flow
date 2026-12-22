@@ -25,7 +25,7 @@ import {
   resolveOutputs
 } from './changes.mjs'
 import { commitPaths } from './commit.mjs'
-import { checkQuickPlan, checkQuickSummary } from './schema.mjs'
+import { checkDepsSummary, checkQuickPlan, checkQuickSummary } from './schema.mjs'
 import { mainCheckout } from './installed.mjs'
 import { appendRecord } from './ledger.mjs'
 import { estimateMark } from './quick.mjs'
@@ -71,13 +71,22 @@ const RUNNERS = {
   'plan-lint': async (root, change) => cliGate(await planCli(['lint', '--change', change, '--root', root])),
   'scope-sources': (root, change) => scopeSourcesGate(root, change),
   'quick-plan': (root, change) => quickGate(root, change, checkQuickPlan),
-  'quick-summary': (root, change) => quickGate(root, change, checkQuickSummary)
+  'quick-summary': (root, change) => quickGate(root, change, checkQuickSummary),
+  'deps-summary': (root, change) => depsGate(root, change, checkDepsSummary)
 }
 
 // A check over the text of the change's quick.md.
 function quickGate(root, change, check) {
   const file = join(changeDir(root, change), 'quick.md')
   return existsSync(file) ? check(readFileSync(file, 'utf8')) : { ok: false, findings: [{ message: 'quick.md does not exist' }] }
+}
+
+// The errors of a check over the text of the change's deps.md, as a gate result.
+function depsGate(root, change, check) {
+  const file = join(changeDir(root, change), 'deps.md')
+  if (!existsSync(file)) return { ok: false, findings: [{ message: 'deps.md does not exist' }] }
+  const findings = check(readFileSync(file, 'utf8')).map((message) => ({ message }))
+  return { ok: findings.length === 0, findings }
 }
 
 export const GATE_RUNNERS = Object.keys(RUNNERS)

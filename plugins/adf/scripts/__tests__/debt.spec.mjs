@@ -181,7 +181,7 @@ test('list reads an origin-shaped tree: columns, sub-blocks, body files, dash ke
   })
   const r = listTree(tree)
   assert.deepEqual(r.blocks, [{ id: 'snmp', kind: 'debt', covers: 'SNMP', index: 'snmp/index.md', columns: ['ID', 'Title', 'Anchors', 'Class', 'Source', 'Tracker'], subBlocks: ['Pool'], bodyFiles: ['snmp/background.md'] }])
-  assert.deepEqual(r.entries[0], { id: 'snmp-01', kind: 'debt', block: 'snmp', subBlock: null, title: 'One', anchors: ['a.ts:187,207', 'b.ts'], class: 'defect', source: 'todos.md', tracker: 'KEY-1', precedent: null })
+  assert.deepEqual(r.entries[0], { id: 'snmp-01', kind: 'debt', block: 'snmp', subBlock: null, title: 'One', anchors: ['a.ts:187,207', 'b.ts'], class: 'defect', source: 'todos.md', tracker: 'KEY-1', due: null, precedent: null })
   assert.equal(r.entries[1].tracker, null)
   assert.deepEqual(r.resolved, [])
   assert.deepEqual(checkTree(tree), { ok: true, errors: [] })
@@ -497,6 +497,30 @@ test('check refuses a duplicate id across the index and resolved.md, an empty Re
   assert.deepEqual(checkTree(columns).errors.map((e) => e.message), ['the columns must be ID | Title | Anchors | Class | Tracker | Resolved by | Date, not ID | Title | Anchors | Class | Source | Tracker'])
 })
 
+// N9: the dependency audit's debt carries the due date its policy set, in a Due column of its own.
+test('add --due writes the date in the Due column, before Precedent; check refuses a due that is no date', () => {
+  const tree = tmp()
+  addEntry(tree, entry({ title: 'One' }))
+  const r = run(['add', '--block', 'snmp', '--title', 'Two', '--anchors', 'package.json', '--class', 'debt', '--source', 's', '--due', '2027-03-22', '--tree', tree])
+  assert.deepEqual([r.entry.id, r.entry.due], ['snmp-02', '2027-03-22'])
+  assert.match(readFileSync(join(tree, 'snmp/index.md'), 'utf8'), /\| ID \| Title \| Anchors \| Class \| Source \| Tracker \| Due \|\n\|---\|---\|---\|---\|---\|---\|---\|\n\| `snmp-01` \| One \| `a\.ts:1`, `b\.ts:2` \| debt \| some-change \|  \|  \|\n\| `snmp-02` \| Two \| `package\.json` \| debt \| s \|  \| 2027-03-22 \|\n/)
+  assert.equal(listTree(tree).entries[0].due, null)
+  assert.deepEqual(checkTree(tree), { ok: true, errors: [] })
+  // A new block's table gets the column with its first entry; Precedent goes after it.
+  addEntry(tree, entry({ block: 'deps', title: 'Old', due: '2027-01-01' }))
+  resolveEntry(tree, { id: 'deps-01', by: BY, date: '2026-10-22' })
+  addEntry(tree, entry({ block: 'deps', title: 'New', precedent: 'deps-01' }))
+  assert.match(readFileSync(join(tree, 'deps/index.md'), 'utf8'), /\| ID \| Title \| Anchors \| Class \| Source \| Tracker \| Due \| Precedent \|\n/)
+  addEntry(tree, entry({ block: 'ui', title: 'P', precedent: 'deps-01' }))
+  addEntry(tree, entry({ block: 'ui', title: 'D', due: '2027-02-02' }))
+  assert.match(readFileSync(join(tree, 'ui/index.md'), 'utf8'), /\| Tracker \| Due \| Precedent \|\n[^\n]*\n\| `ui-01` \| P \|[^\n]*\|  \| `deps-01` \|\n\| `ui-02` \| D \|[^\n]*\| 2027-02-02 \|  \|\n/)
+  assert.deepEqual(listTree(tree).entries.filter((e) => e.block === 'ui').map((e) => [e.title, e.due, e.precedent]), [['P', null, 'deps-01'], ['D', '2027-02-02', null]])
+  assert.deepEqual(checkTree(tree), { ok: true, errors: [] })
+  assert.throws(() => addEntry(tree, entry({ title: 'Bad', due: 'soon' })), /due "soon" is not YYYY-MM-DD/)
+  writeFileSync(join(tree, 'snmp/index.md'), readFileSync(join(tree, 'snmp/index.md'), 'utf8').replace('2027-03-22', 'next spring'))
+  assert.deepEqual(checkTree(tree).errors.map((e) => e.message), ['snmp-02: due "next spring" is not YYYY-MM-DD'])
+})
+
 test('add --precedent names a resolved entry, adds the column to an old table, and check refuses a precedent that is not resolved', () => {
   const tree = tmp()
   addEntry(tree, entry({ title: 'One' }))
@@ -519,10 +543,10 @@ test('check and the reader refuse a block table whose last column is Jira, namin
   const jira = '| ID | Title | Anchors | Class | Source | Jira |\n|---|---|---|---|---|---|\n'
   const tree = write(tmp(), { 'index.md': ROOT, 'snmp/index.md': `# SNMP\n\n${jira}| \`snmp-01\` | One | \`a.ts\` | debt | s | KEY-1 |\n` })
   assert.deepEqual(checkTree(tree).errors.map((e) => `${e.file}:${e.line} ${e.message}`), [
-    'snmp/index.md:3 the columns must be ID | Title | Anchors | Class | Source | Tracker, optionally followed by Precedent, not ID | Title | Anchors | Class | Source | Jira; rename the column Jira to Tracker',
+    'snmp/index.md:3 the columns must be ID | Title | Anchors | Class | Source | Tracker, optionally followed by Due, Precedent in that order, not ID | Title | Anchors | Class | Source | Jira; rename the column Jira to Tracker',
     'snmp/index.md:5 snmp-01 is named but no row carries it'
   ])
-  assert.throws(() => listTree(tree), /snmp\/index\.md:3 the columns must be ID \| Title \| Anchors \| Class \| Source \| Tracker, optionally followed by Precedent, not ID \| Title \| Anchors \| Class \| Source \| Jira; rename the column Jira to Tracker; run debt\.mjs check/)
+  assert.throws(() => listTree(tree), /snmp\/index\.md:3 the columns must be ID \| Title \| Anchors \| Class \| Source \| Tracker, optionally followed by Due, Precedent in that order, not ID \| Title \| Anchors \| Class \| Source \| Jira; rename the column Jira to Tracker; run debt\.mjs check/)
   assert.throws(() => addEntry(tree, entry({ title: 'Two' })), /rename the column Jira to Tracker/)
   const precedent = write(tmp(), { 'index.md': ROOT, 'snmp/index.md': '| ID | Title | Anchors | Class | Source | Jira | Precedent |\n|---|---|---|---|---|---|---|\n' })
   assert.match(checkTree(precedent).errors[0].message, /, not ID \| Title \| Anchors \| Class \| Source \| Jira \| Precedent; rename the column Jira to Tracker$/)
@@ -531,7 +555,7 @@ test('check and the reader refuse a block table whose last column is Jira, namin
 test('check and the reader refuse a block table with another header, naming the found and the expected one', () => {
   const tree = write(tmp(), { 'index.md': ROOT, 'snmp/index.md': '| ID | Name | Where |\n|---|---|---|\n| `snmp-01` | One | `a.ts` |\n' })
   assert.deepEqual(checkTree(tree).errors.map((e) => `${e.file}:${e.line} ${e.message}`), [
-    'snmp/index.md:1 the columns must be ID | Title | Anchors | Class | Source | Tracker, optionally followed by Precedent, not ID | Name | Where',
+    'snmp/index.md:1 the columns must be ID | Title | Anchors | Class | Source | Tracker, optionally followed by Due, Precedent in that order, not ID | Name | Where',
     'snmp/index.md:3 snmp-01 is named but no row carries it'
   ])
   assert.throws(() => listTree(tree), /^Error: the debt tree is invalid: snmp\/index\.md:1 the columns must be .*, not ID \| Name \| Where; run debt\.mjs check$/)
