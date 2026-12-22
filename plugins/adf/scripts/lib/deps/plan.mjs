@@ -52,11 +52,14 @@ const readText = (path) => {
 }
 
 // The versions of a pnpm lock block: its dependency sections at `indent`, each name two spaces
-// deeper, as `name: version` or as `name:` with a `version:` line under it. The peer suffix
-// `(...)` is cut.
+// deeper, as `name: version` or as `name:` with a `version:` line under it. The peer suffix is
+// cut: `(...)` from lockfile v6 on, `_<peer>@<version>` in v5. A semver version has no `_`.
 function pnpmBlock(lines, from, indent) {
   const out = new Map()
-  const clean = (v) => v.trim().replace(/^['"]|['"]$/g, '').split('(')[0]
+  const clean = (v) => {
+    const version = v.trim().replace(/^['"]|['"]$/g, '').split('(')[0]
+    return /^\d/.test(version) ? version.split('_')[0] : version
+  }
   let section = false
   let name = null
   for (let k = from; k < lines.length; k += 1) {

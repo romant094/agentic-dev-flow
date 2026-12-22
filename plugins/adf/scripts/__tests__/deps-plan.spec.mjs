@@ -143,6 +143,33 @@ describe('installedTop', () => {
     assert.deepEqual([...installedTop(dir({ 'pnpm-lock.yaml': yaml }), 'pnpm')], [['lodash', '4.17.21']])
   })
 
+  it('pnpm reads a lockfile v5 version, with the `_` peer suffix cut', () => {
+    const yaml = [
+      'lockfileVersion: 5.4',
+      '',
+      'importers:',
+      '',
+      '  .:',
+      '    specifiers:',
+      '      lodash: ^4.17.0',
+      '      react-dom: ^18.0.0',
+      '      other: ^1.0.0',
+      '    dependencies:',
+      '      lodash: 4.17.21',
+      '      react-dom: 18.0.0_react@18.0.0',
+      '      other: 1.2.3_react-dom@18.0.0+react@18.0.0',
+      '',
+      'packages:',
+      '',
+      '  /lodash/4.17.21:',
+      '    resolution: {integrity: x}',
+      ''
+    ].join('\n')
+    assert.deepEqual([...installedTop(dir({ 'pnpm-lock.yaml': yaml }), 'pnpm')], [['lodash', '4.17.21'], ['react-dom', '18.0.0'], ['other', '1.2.3']])
+    const single = ['lockfileVersion: 5.3', '', 'specifiers:', '  react-dom: ^18.0.0', '', 'dependencies:', '  react-dom: 18.0.0_react@18.0.0', ''].join('\n')
+    assert.deepEqual([...installedTop(dir({ 'pnpm-lock.yaml': single }), 'pnpm')], [['react-dom', '18.0.0']])
+  })
+
   it('yarn has no top-level listing', () => {
     assert.equal(installedTop(dir({ 'yarn.lock': '' }), 'yarn'), null)
   })
