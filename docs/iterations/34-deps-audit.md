@@ -211,8 +211,11 @@ change.
 
 After the last scan, the change runs the review stage's one round, as a quick change does.
 Archive requires a PASS `review.md`, so the verification is that round, not a second mechanism.
-`deps.mjs review-context` adds a section to the reviewer's payload: each updated package and its
-version range, the lock-file changes that no plan entry names, and what to check: behaviour that
+`deps.mjs review-context` adds a section to the reviewer's payload: each updated package with the
+version the lock file holds (the planned target too when it differs, and the parents of a parent
+bump), the changelog range of each updated package (from, to, and the repository URL from the
+installed `package.json` when there is one; nothing is fetched), the lock-file changes that no plan
+entry names (npm, pnpm and yarn locks), and what to check: behaviour that
 changed with no test that covers it (such as a new default), code edits of a major update that
 look incomplete, and unplanned dependency changes. The findings use the existing review schema; a
 blocking finding goes back to the session to fix, then `deps.mjs tests` runs the build and the

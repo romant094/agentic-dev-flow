@@ -6,6 +6,7 @@ import { CHANGES_DIR } from '../layout.mjs'
 import { appendRecord, listRecords } from '../ledger.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
+import { appliedFixes, fixText, installedView } from './context.mjs'
 import { readRecord, recordsDir, writeRecord } from './exec.mjs'
 import { ACCEPT_KINDS, openState, rulingRecord, rulingRuns } from './status.mjs'
 
@@ -61,17 +62,13 @@ function applyRecords(root, change) {
   return [...rounds, ...rulingRuns(root, change).map(rulingRecord)]
 }
 
-// The applied fix of each closed finding key, from the plans and the apply records.
-function fixesOf(root, change) {
-  const good = new Set()
-  for (const f of applyRecords(root, change)) for (const k of readRecord(root, change, f)?.good ?? []) good.add(k)
+// The applied fix of each closed finding key, with the version the lock file now holds (Ru7).
+function fixesOf(root, change, manager) {
+  const view = installedView(root, change, manager)
   const fixes = new Map()
-  for (const f of existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)) : []) {
-    if (!/^plan-r\d+\.json$/.test(f)) continue
-    for (const e of readRecord(root, change, f)?.entries ?? []) {
-      if (!good.has(e.key)) continue
-      for (const k of e.keys) fixes.set(k, `${e.package} ${e.version} -> ${e.target} (${e.kind})`)
-    }
+  for (const fix of appliedFixes(root, change)) {
+    const text = fixText(view, fix)
+    if (text !== null) for (const k of fix.entry.keys ?? []) fixes.set(k, text)
   }
   return fixes
 }
@@ -178,7 +175,7 @@ export function report(root, change, { today = today10(), env = process.env } = 
   const gate = accepted.length === 0 ? 'Gate: clean' : `Gate: clean; ${accepted.length} gate finding${accepted.length === 1 ? '' : 's'} ruled debt or not_affected`
   const deps = depsOf(readSettings(root))
   const policy = [...POLICY_LINES, '', `Runtime scope: ${deps.runtimeScope}.`, `Package manager: ${last.manager}.`]
-  const fixes = fixesOf(root, change)
+  const fixes = fixesOf(root, change, last.manager ?? 'npm')
   const nowKeys = new Set(last.findings.map((f) => f.key))
   const closed = first.findings.filter((f) => !nowKeys.has(f.key)).map((f) => `- ${f.key}: ${fixes.get(f.key) ?? 'closed outside the plan'}`)
   const broken = brokenOf(root, change, last)

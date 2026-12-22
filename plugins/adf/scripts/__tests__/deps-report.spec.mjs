@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
 import { listRecords } from '../lib/ledger.mjs'
+import { lockText } from './deps-locks.mjs'
 import { commitIn, git, host } from './git-host.mjs'
 
 const write = (path, value) => (mkdirSync(join(path, '..'), { recursive: true }), writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value)))
@@ -15,8 +16,9 @@ const scan = (round, findings, over = {}) => ({ round, manager: 'npm', enrichmen
 const DEPS_MD = '# add-x\n\n## Goal\n\nAudit the lock file.\n\n## Policy\n\n<!-- later -->\n\n## Summary\n\n<!-- later -->\n'
 const TODAY = '2026-12-14'
 
-function setup({ first, last, rulings = [], residual = [], extra = {} }) {
+function setup({ first, last, rulings = [], residual = [], extra = {}, lock = { fixed: '1.0.1' } }) {
   const h = host()
+  if (lock !== null) write(join(h.change, 'package-lock.json'), lockText('npm', lock))
   const dir = join(h.change, 'adf/changes/add-x')
   write(join(dir, 'deps.md'), DEPS_MD)
   write(join(dir, 'deps/scan-r1.json'), scan(1, first))
@@ -113,13 +115,22 @@ describe('deps.mjs report', () => {
         ] },
         'apply-rulings-1.json': { rescanRound: 2, good: [], bad: [{ key: 'jw@1.0.0', log: 'adf/changes/add-x/deps/logs/rulings-apply-tests.log' }] },
         'apply-rulings-2.json': { rescanRound: 2, good: ['jw@1.0.0'], bad: [] }
-      }
+      },
+      lock: { fixed: '1.0.1', jw: '2.0.0' }
     })
     const out = await report(h)
     assert.equal(out.ok, true, out.refusal)
     assert.match(out.summary, /- jw@1\.0\.0#GHSA-jw: jw 1\.0\.0 -> 2\.0\.0 \(major\)/)
     assert.doesNotMatch(out.summary, /closed outside the plan/)
     assert.match(out.summary, /Broken updates:\n- jw@1\.0\.0 \(update to 2\.0\.0\): the tests broke, log adf\/changes\/add-x\/deps\/logs\/rulings-apply-tests\.log; closed by a later step/)
+  })
+
+  it('names the installed version from the lock, and the planned target when it differs (Ru7, P11)', async () => {
+    const out = await report(setup({ first: [finding('fixed')], last: [], lock: { fixed: '1.0.2' } }))
+    assert.equal(out.ok, true, out.refusal)
+    assert.match(out.summary, /- fixed@1\.0\.0#GHSA-fixed: fixed 1\.0\.0 -> 1\.0\.2 \(bump; planned 1\.0\.1\)/)
+    const none = await report(setup({ first: [finding('fixed')], last: [], lock: null }))
+    assert.match(none.summary, /- fixed@1\.0\.0#GHSA-fixed: fixed 1\.0\.0 -> 1\.0\.1 \(bump; planned, no lock file read\)/)
   })
 
   it('refuses a fix ruling that no run carried out yet, and names apply --rulings (Ru6)', async () => {

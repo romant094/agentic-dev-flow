@@ -128,6 +128,7 @@ function npmLock(text) {
   const isCopy = (path, name, version) => nameOf(path) === name && packages[path]?.version === version
   return {
     versions: (name) => versions.get(name) ?? new Set(),
+    names: () => [...versions.keys()],
     // The copies that resolve `name` to `version`: [{ package, version }], or null when the root
     // or a path with no package name (a workspace member) is one of them.
     parents(name, version) {
@@ -184,6 +185,7 @@ function pnpmLock(text) {
   const root = pnpmRoot(lines)
   return {
     versions: (name) => versions.get(name) ?? new Set(),
+    names: () => [...versions.keys()],
     parents: () => null,
     ancestors(name, version) {
       const roots = [...root].filter(([d]) => d !== name).map(([d, v]) => ({ package: d, version: v, node: `${d}@${v}` }))
@@ -226,6 +228,7 @@ function yarnLock(text) {
   const isCopy = (b, name, version) => b.name === name && b.version === version
   return {
     versions: (name) => versions.get(name) ?? new Set(),
+    names: () => [...versions.keys()],
     parents: () => null,
     ancestors(name, version) {
       const roots = (rootBlock?.deps ?? []).map((d) => byDescriptor.get(d)).filter((b) => b && b.name !== name).map((b) => ({ package: b.name, version: b.version, node: b }))
