@@ -64,20 +64,25 @@ export function brief(command, values, root, result) {
     case 'tests':
       return { ok: result.ok, report: `${result.command} at ${short(result.commit)}: exit ${result.status}.${result.output ? `\n${result.output}` : ''}`, status: result.status, commit: result.commit }
     case 'scan': {
+      // Each count names its unit: a finding is one advisory at one site (N5).
       const gate = gateSites(result.findings)
+      const counts = { findings: result.findings.length, sites: new Set(result.findings.map((f) => `${f.package}@${f.version}`)).size, gateFindings: result.findings.filter((f) => f.gate).length, gateSites: gate.length }
       const lines = [
-        `Scan round ${result.round}: ${result.findings.length} finding(s), ${result.findings.filter((f) => f.gate).length} in the gate; enrichment KEV ${result.enrichment.kev}, EPSS ${result.enrichment.epss}.`,
+        `Scan round ${result.round}: ${counts.findings} finding(s) at ${counts.sites} site(s); in the gate ${counts.gateFindings} finding(s) at ${counts.gateSites} site(s); enrichment KEV ${result.enrichment.kev}, EPSS ${result.enrichment.epss}.`,
         `Gate: ${list(gate)}.`,
         ...(result.stale.length ? [`Stale lock files: ${result.stale.join(', ')}.`] : []),
         ...result.notes,
         ...(result.expired.length ? [`Expired: ${result.expired.map((e) => `${e.kind} ${e.key}`).join(', ')}.`] : [])
       ]
-      return { ok: true, report: lines.join('\n'), round: result.round, gate: gate.length, file: join(deps, `scan-r${result.round}.json`) }
+      return { ok: true, report: lines.join('\n'), round: result.round, ...counts, file: join(deps, `scan-r${result.round}.json`) }
     }
     case 'plan': {
-      const line = (e) => `- ${e.key}: ${e.kind}${e.target ? ` ${e.target}` : ''}${e.parents ? ` (${e.parents.map((p) => `${p.package} ${p.version} -> ${p.target}`).join(', ')})` : ''}`
+      // A parent bump moves the parents, not the site: the line names their moves only (N4).
+      const move = (e) => (e.parents ? ` (${e.parents.map((p) => `${p.package} ${p.version} -> ${p.target}`).join(', ')})` : e.target ? ` ${e.target}` : '')
+      const check = (e) => `${e.lowestFix ? ` (the lowest fix ${e.lowestFix} has a known advisory)` : ''}${e.targetCheck ? ` (safe target: ${e.targetCheckReason})` : ''}`
+      const line = (e) => `- ${e.key}: ${e.kind}${move(e)}${e.kind === 'parent' ? '' : check(e)}`
       const parked = (e) => `${line(e)}${e.why ? `, ${e.why}` : ''}${e.broke ? ', broke the tests' : ''}`
-      const lines = [`Plan round ${result.round}: ${result.loop.length} in the loop, ${result.residual.length} to the residual.`, ...result.loop.map(line), ...result.residual.map((e) => `${parked(e)} (residual)`)]
+      const lines = [`Plan round ${result.round}: ${result.loop.length} site(s) in the loop, ${result.residual.length} to the residual.`, ...result.loop.map(line), ...result.residual.map((e) => `${parked(e)} (residual)`)]
       return { ok: true, report: lines.join('\n'), round: result.round, loop: result.loop.length, residual: result.residual.length, file: join(deps, `plan-r${result.round}.json`) }
     }
     case 'apply': {
@@ -110,7 +115,7 @@ export function brief(command, values, root, result) {
     case 'converge':
       return {
         ok: true,
-        report: `Round ${values.round}: next ${result.next}; open ${list(result.open)}; closed ${result.closed.length}; introduced ${list(result.introduced)}.`,
+        report: `Round ${values.round}: next ${result.next}; open in the gate ${list(result.open)}; closed ${result.closed.length} finding(s); new sites ${list(result.introduced)}${result.untried?.length ? `; a patch or minor fix not tried yet at ${list(result.untried)}` : ''}.`,
         next: result.next,
         file: join(deps, `converge-r${values.round}.json`)
       }

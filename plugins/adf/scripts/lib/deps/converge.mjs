@@ -1,8 +1,27 @@
 // The decision after a round: did the updates close gate findings, and is another round worth it.
 import { Refusal } from './baseline.mjs'
 import { readRecord, writeRecord } from './exec.mjs'
+import { targetOf } from './plan.mjs'
+import { compare, kindOf } from './semver.mjs'
 
 const gateKeys = (scan) => new Set(scan.findings.filter((f) => f.gate).map((f) => f.key))
+// The site of a finding, `<package>@<version>`: its key up to the advisory id.
+const siteOf = (f) => (f.package && f.version ? `${f.package}@${f.version}` : String(f.key).split('#')[0])
+
+// The sites of a scan, of any class, whose findings all have a fix and whose highest fix is a
+// patch or minor step: the policy closes such a finding (N2).
+function minorFixSites(scan) {
+  const bySite = new Map()
+  for (const f of scan.findings.filter((x) => !x.rule)) bySite.set(siteOf(f), [...(bySite.get(siteOf(f)) ?? []), f])
+  const out = []
+  for (const [site, list] of bySite) {
+    const targets = list.map(targetOf)
+    if (targets.includes(null)) continue
+    const target = targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
+    if (kindOf(list[0].version, target) !== 'major') out.push(site)
+  }
+  return out
+}
 // A refresh or a parent bump that left the lock as it was (Ru2) has a next kind to try (Ru3).
 const STEPS_ON = new Set(['refresh', 'parent'])
 const goesOn = (plan, bad) => bad.why === 'lock unchanged' && STEPS_ON.has((plan?.entries ?? []).find((e) => e.key === bad.key)?.kind)
@@ -15,7 +34,9 @@ export function converge(root, change, round, { maxRounds }) {
   const was = gateKeys(before)
   const now = gateKeys(after)
   const closed = [...was].filter((k) => !now.has(k)).sort()
-  const introduced = [...now].filter((k) => !was.has(k)).sort()
+  // The new sites of every class (N2).
+  const sitesBefore = new Set(before.findings.map(siteOf))
+  const introduced = [...new Set(after.findings.map(siteOf))].filter((s) => !sitesBefore.has(s)).sort()
   const open = [...now].sort()
   const present = new Set(after.findings.map((f) => f.key))
   let residual = false
@@ -38,11 +59,16 @@ export function converge(root, change, round, { maxRounds }) {
   const refreshing = new Set((plan?.loop ?? []).filter((e) => STEPS_ON.has(e.kind) && !broke.has(e.key)).flatMap((e) => e.keys ?? []))
   // A site whose registry check failed tries the parent bump again next round.
   for (const e of plan?.entries ?? []) if (e.parentCheck === 'failed') for (const k of e.keys ?? []) refreshing.add(k)
+  // The open sites of any class with a patch or minor fix that no plan of the audit tried (N2).
+  const tried = new Set()
+  for (let n = 1; n <= round; n += 1) for (const e of readRecord(root, change, `plan-r${n}.json`)?.entries ?? []) tried.add(e.key)
+  const untried = minorFixSites(after).filter((s) => !tried.has(s)).sort()
   let next = 'round'
-  if (open.length === 0) next = residual ? 'residual' : 'done'
+  if (untried.length > 0 && round + 1 <= maxRounds) next = 'round'
+  else if (open.length === 0) next = residual ? 'residual' : 'done'
   else if (round + 1 > maxRounds) next = 'residual'
   else if (open.some((k) => refreshing.has(k))) next = 'round'
   else if (closed.length === 0 || open.every((k) => parked.has(k))) next = 'residual'
-  writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced })
-  return { ok: true, next, open, closed, introduced }
+  writeRecord(root, change, `converge-r${round}.json`, { round, next, open, closed, introduced, untried })
+  return { ok: true, next, open, closed, introduced, untried }
 }

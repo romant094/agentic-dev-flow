@@ -121,7 +121,7 @@ describe('the dependency audit loop', () => {
     assert.deepEqual([a1.ok, a1.good, a1.bad], [true, ['minimist@1.2.0'], [{ key: 'pkg-t@1.0.0', why: 'lock unchanged' }]])
     await d('scan', '--round', '2')
     const c1 = await d('converge', '--round', '1')
-    assert.deepEqual(c1, { ok: true, next: 'round', open: ['pkg-m@1.0.0#GHSA-mmmm-mmmm-mmmm', 'pkg-t@1.0.0#GHSA-tttt-tttt-tttt'], closed: ['minimist@1.2.0#GHSA-xvch-5gv4-984h'], introduced: [] })
+    assert.deepEqual(c1, { ok: true, next: 'round', open: ['pkg-m@1.0.0#GHSA-mmmm-mmmm-mmmm', 'pkg-t@1.0.0#GHSA-tttt-tttt-tttt'], closed: ['minimist@1.2.0#GHSA-xvch-5gv4-984h'], introduced: [], untried: [] })
     assert.deepEqual(await d('status'), { ok: true, step: 'plan', round: 2, scanRound: 3 })
 
     // Round 2: refresh did not close pkg-t, so it becomes an override.
@@ -309,8 +309,9 @@ describe('the dependency audit loop', () => {
     const text = JSON.stringify(scan, null, 2)
     assert.ok(text.length < 1500, `scan printed ${text.length} bytes`)
     assert.equal(scan.file, 'adf/changes/add-x/deps/scan-r1.json')
-    assert.match(scan.report, /^Scan round 1: 12 finding\(s\), 12 in the gate/)
-    assert.equal(scan.findings, undefined)
+    // Every count names its unit, and the fields hold the same numbers (N5).
+    assert.match(scan.report, /^Scan round 1: 12 finding\(s\) at 4 site\(s\); in the gate 12 finding\(s\) at 4 site\(s\);/)
+    assert.deepEqual([scan.findings, scan.sites, scan.gateFindings, scan.gateSites], [12, 4, 12, 4])
     const plan = await call('plan', '--round', '1')
     assert.equal(plan.entries, undefined)
     assert.match(plan.report, /- lodash@1\.0\.0: bump 1\.0\.5/)
@@ -355,6 +356,20 @@ describe('brief.mjs', () => {
   it('apply --rulings with nothing to carry out prints what comes next and names no record', () => {
     const out = brief('apply', { ...values, rulings: true }, '/r', { ok: true, steps: [], good: [], bad: [], commit: null, next: 'no ruling to carry out: run deps.mjs status --change c' })
     assert.deepEqual(out, { ok: true, report: 'no ruling to carry out: run deps.mjs status --change c', commit: null, next: 'no ruling to carry out: run deps.mjs status --change c' })
+  })
+
+  it('plan names the parents\' moves for a parent bump, and the lowest fix a safe target replaced (N4, N1)', () => {
+    const e = { key: 'minimist@0.0.8', keys: ['k'], package: 'minimist', version: '0.0.8', target: '0.2.4', kind: 'parent', parents: [{ package: 'mkdirp', version: '0.5.1', target: '0.5.6' }] }
+    const b = { key: 'lodash@4.17.15', keys: ['k'], package: 'lodash', version: '4.17.15', target: '4.18.1', lowestFix: '4.18.0', kind: 'bump' }
+    const out = brief('plan', { ...values, round: '1' }, '/r', { ok: true, round: 1, entries: [e, b], loop: [e, b], residual: [] })
+    assert.equal(out.report, ['Plan round 1: 2 site(s) in the loop, 0 to the residual.', '- minimist@0.0.8: parent (mkdirp 0.5.1 -> 0.5.6)', '- lodash@4.17.15: bump 4.18.1 (the lowest fix 4.18.0 has a known advisory)'].join('\n'))
+  })
+
+  it('scan states its counts with their units, as its fields hold them (N5)', () => {
+    const f = (name, gate) => ({ key: `${name}@1.0.0#${gate}`, package: name, version: '1.0.0', gate })
+    const out = brief('scan', { ...values, round: '2' }, '/r', { ok: true, round: 2, enrichment: { kev: 'ok', epss: 'ok' }, notes: [], expired: [], stale: [], findings: [f('a', true), { ...f('a', true), key: 'a2' }, f('b', false), f('c', true)] })
+    assert.equal(out.report.split('\n')[0], 'Scan round 2: 4 finding(s) at 3 site(s); in the gate 3 finding(s) at 2 site(s); enrichment KEV ok, EPSS ok.')
+    assert.deepEqual([out.findings, out.sites, out.gateFindings, out.gateSites], [4, 3, 3, 2])
   })
 
   it('check names the unpushed integration branch', () => {

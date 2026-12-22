@@ -178,14 +178,14 @@ describe('deps.mjs converge', () => {
 
   it('a gate finding open and one closed starts another round', async () => {
     const out = await go(records({ before: ['a@1', 'b@1'], after: ['b@1'] }))
-    assert.deepEqual(out, { ok: true, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [] })
+    assert.deepEqual(out, { ok: true, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [], untried: [] })
   })
 
   it('writes the decision to converge-r<n>.json', async () => {
     const change = records({ before: ['a@1', 'b@1'], after: ['b@1'] })
     await go(change)
     const saved = JSON.parse(readFileSync(join(change, 'adf/changes/add-x/deps/converge-r1.json'), 'utf8'))
-    assert.deepEqual(saved, { round: 1, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [] })
+    assert.deepEqual(saved, { round: 1, next: 'round', open: ['b@1'], closed: ['a@1'], introduced: [], untried: [] })
   })
 
   it('nothing closed goes to the residual', async () => {
@@ -257,6 +257,39 @@ describe('deps.mjs converge', () => {
     const e = { key: 't', keys: ['t@1'], kind: 'major', parentCheck: 'failed' }
     write(join(change, 'adf/changes/add-x/deps/plan-r1.json'), JSON.stringify({ round: 1, entries: [e], loop: [], residual: [e] }))
     assert.equal((await go(change)).next, 'round')
+  })
+
+  // N2: the policy closes a Medium or Low finding when a patch or minor update exists, so a site of
+  // any class with such a fix that no plan tried keeps the loop going, within maxRounds.
+  it('an open finding of any class with an untried patch or minor fix starts another round; introduced names new sites of every class', async () => {
+    const fixed = (fix) => [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '4.17.23' }, { fixed: fix }] }] }]
+    const jwt = { key: 'jsonwebtoken@8.5.1#G1', package: 'jsonwebtoken', version: '8.5.1', class: 'runtime-high', gate: true, affected: [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '9.0.0' }] }] }] }
+    const lodash = { key: 'lodash@4.18.0#GHSA-f23m', package: 'lodash', version: '4.18.0', class: 'runtime-medium', gate: false, affected: fixed('4.18.1') }
+    const setup = (after, entries) => {
+      const { change } = host()
+      const deps = join(change, 'adf/changes/add-x/deps')
+      write(join(deps, 'scan-r1.json'), JSON.stringify({ round: 1, findings: [jwt, { key: 'lodash@4.17.15#A', package: 'lodash', version: '4.17.15', class: 'runtime-high', gate: true }] }))
+      write(join(deps, 'scan-r2.json'), JSON.stringify({ round: 2, findings: after }))
+      const plan = entries.map((key) => ({ key, keys: key.startsWith('jsonwebtoken') ? [jwt.key] : [`${key}#x`], kind: key.startsWith('jsonwebtoken') ? 'major' : 'bump' }))
+      write(join(deps, 'plan-r1.json'), JSON.stringify({ round: 1, entries: plan, loop: plan.filter((e) => e.kind === 'bump'), residual: plan.filter((e) => e.kind === 'major') }))
+      return change
+    }
+    const out = await go(setup([jwt, lodash], ['lodash@4.17.15', 'jsonwebtoken@8.5.1']))
+    assert.deepEqual(out, { ok: true, next: 'round', open: ['jsonwebtoken@8.5.1#G1'], closed: ['lodash@4.17.15#A'], introduced: ['lodash@4.18.0'], untried: ['lodash@4.18.0'] })
+    // The same site after a plan tried it, a major-only fix and no fix are no reason for a round.
+    const tried = setup([jwt, lodash], ['lodash@4.17.15', 'jsonwebtoken@8.5.1', 'lodash@4.18.0'])
+    assert.deepEqual([(await go(tried)).next, (await go(tried)).untried], ['residual', []])
+    const majorOnly = await go(setup([jwt, { ...lodash, affected: fixed('5.0.0') }], ['lodash@4.17.15', 'jsonwebtoken@8.5.1']))
+    assert.deepEqual([majorOnly.next, majorOnly.untried], ['residual', []])
+    const noFix = await go(setup([jwt, { ...lodash, affected: [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }] }] }] }], ['lodash@4.17.15', 'jsonwebtoken@8.5.1']))
+    assert.deepEqual([noFix.next, noFix.untried], ['residual', []])
+    // A clean gate with such a site is not done yet; an excluded finding is no reason.
+    assert.equal((await go(setup([lodash], ['lodash@4.17.15', 'jsonwebtoken@8.5.1']))).next, 'round')
+    assert.equal((await go(setup([{ ...lodash, rule: { kind: 'accept' } }], ['lodash@4.17.15']))).next, 'done')
+    // At the cap the loop stops.
+    const capped = setup([jwt, lodash], ['lodash@4.17.15', 'jsonwebtoken@8.5.1'])
+    write(join(capped, 'adf/settings.json'), JSON.stringify({ deps: { maxRounds: 1 } }))
+    assert.equal((await go(capped)).next, 'residual')
   })
 
   it('an override whose lock did not change is no reason for another round', async () => {
