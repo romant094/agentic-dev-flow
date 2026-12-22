@@ -21,7 +21,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Fixed
 
-- `/adf:quick` runs the archive preflight (`preflight.mjs --phase archive`) before the archive steps, as the archive instruction states.
+- `/adf:quick` and `/adf:deps-audit` run the archive preflight (`preflight.mjs --phase archive`) before the archive steps, as the archive instruction states. Like `/adf:archive`, they now record an `archive` session in the ledger, so the metrics count the archive time of a quick or deps change as the `archive` phase, not as `end`.
 - A dispatch prompt whose rules forbid the agent any dispatch, such as `ai-review`, `ai-fix` and the read-only roles, no longer carries the frame's rule to dispatch every agent in the foreground.
 - The format command of the settings no longer runs on lock files or on Yarn Plug'n'Play files (`.pnp.cjs`, `.pnp.loader.mjs`, `.yarn/`). A commit still holds them.
 - `settings.mjs set --commit` on the main checkout refuses before it writes the settings file, so the refusal leaves no uncommitted file behind.

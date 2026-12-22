@@ -224,6 +224,31 @@ test('the archive block points at an instruction naming every archive.mjs step, 
   for (const step of STEPS) assert.match(command, new RegExp(`\`${step}\``), `the command names no ${step}`)
 })
 
+// Wave 3b: quick step 9 and deps-audit step 11 run the archive preflight before the archive steps,
+// as the archive instruction's step 1 states it, so they record an `archive` session too.
+test('quick and deps-audit run the archive preflight before archive.mjs next', () => {
+  const quick = readFileSync(join(SCHEMA_DIR, '..', 'skills', 'quick', 'SKILL.md'), 'utf8')
+  const step9 = quick.slice(quick.indexOf('9. **End the change.**'), quick.indexOf('10. **Report.**'))
+  assert.match(step9, /preflight\.mjs" --phase archive --change <name> --root <root>\n\s*node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/archive\.mjs" next --change/)
+  const deps = readFileSync(join(SCHEMA_DIR, '..', 'skills', 'deps-audit', 'SKILL.md'), 'utf8')
+  const step11 = deps.slice(deps.indexOf('11. **End the change.**')).replace(/\s+/g, ' ')
+  assert.match(step11, /Run the archive's preflight and steps as quick step 9 states them, from `preflight\.mjs --phase archive` and `archive\.mjs next`/)
+})
+
+// Wave 3b: the deps-audit skill's prose wraps at the file's width, 100; the front matter, the
+// shared runtime line, the tables and the code blocks are no prose.
+test('every prose line of the deps-audit skill is at most 100 characters', () => {
+  const lines = readFileSync(join(SCHEMA_DIR, '..', 'skills', 'deps-audit', 'SKILL.md'), 'utf8').split('\n')
+  const end = lines.indexOf('---', 1)
+  let fence = false
+  const long = []
+  lines.forEach((line, i) => {
+    if (/^\s*```/.test(line)) fence = !fence
+    else if (!fence && i > end && !/^In a runtime that does not substitute them/.test(line) && !/^\s*\|/.test(line) && line.length > 100) long.push(`${i + 1}: ${line.length}`)
+  })
+  assert.deepEqual(long, [])
+})
+
 // The archive surfaces carry --no-ci and the report lines the script builds after the steps.
 test('the archive instruction states --no-ci and every report line; the command points at both', () => {
   const instruction = readFileSync(join(SCHEMA_DIR, 'instructions', 'archive.md'), 'utf8')

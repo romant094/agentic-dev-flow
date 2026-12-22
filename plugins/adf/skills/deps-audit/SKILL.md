@@ -208,12 +208,13 @@ provision` no more for the change.
 
 8. **Rule on each item.** The `report` of `residual-check` holds each item: its key, `reachable` and
    why, the `breaking` changes with their files, whether the update needs code edits, and the
-   options, the recommended one first and marked `*`. On a resume here, or on a return from step 10, that report is not at hand: run
-   `deps.mjs residual-input`, and take the items of its `file` with their judgments from
-   `adf/changes/<name>/deps/residual.json`, by key. Ask the developer one question for each item,
-   with that text and those options. An item's key is its site key `<package>@<version>`. A
-   `not_affected` ruling carries the `justification` or a note. Write the rulings file with Write at
-   `<root>/.adf/deps-rulings.json`. Then record the phase `deps-decide` and the rulings:
+   options, the recommended one first and marked `*`. On a resume here, or on a return from step 10,
+   that report is not at hand: run `deps.mjs residual-input`, and take the items of its `file` with
+   their judgments from `adf/changes/<name>/deps/residual.json`, by key. Ask the developer one
+   question for each item, with that text and those options. An item's key is its site key
+   `<package>@<version>`. A `not_affected` ruling carries the `justification` or a note. Write the
+   rulings file with Write at `<root>/.adf/deps-rulings.json`. Then record the phase `deps-decide`
+   and the rulings:
 
    ```json
    { "rulings": [{ "key": "<package>@<version>", "kind": "<option kind>", "note": "<text>" }] }
