@@ -1,14 +1,25 @@
 // The end of a dependency audit: deps.md's Policy and Summary, the VEX of the not_affected rulings
-// and the due-dated debt (Ruling 4). Every line comes from the records; the model writes none.
+// and the due-dated debt (Ruling 4), written to the ledger and to the debt store (N12). Every line
+// comes from the records; the model writes none.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { addEntry, listTree, removeEntry } from '../debt.mjs'
 import { CHANGES_DIR } from '../layout.mjs'
 import { appendRecord, listRecords } from '../ledger.mjs'
+import { readDebtRoot, readRegistry } from '../registry.mjs'
 import { readSettings, depsOf } from '../settings.mjs'
 import { Refusal } from './baseline.mjs'
 import { appliedFixes, fixText, installedView } from './context.mjs'
 import { readRecord, recordsDir, writeRecord } from './exec.mjs'
+import { LOCKFILES } from './manager.mjs'
+import { targetOf } from './plan.mjs'
+import { compare, kindOf } from './semver.mjs'
 import { ACCEPT_KINDS, openState, rulingRecord, rulingRuns } from './status.mjs'
+
+// The block of the debt store that holds the audit's debt, and its root-index row.
+export const DEBT_BLOCK = 'deps'
+const DEBT_COVERS = 'Known vulnerabilities of dependencies that a dependency audit left open'
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
 
 const CLASSES = ['kev', 'malicious', 'runtime-high', 'runtime-medium', 'runtime-low', 'dev']
 const DUE_DAYS = { 'runtime-medium': 90, 'runtime-low': 180, dev: 180 }
@@ -75,6 +86,37 @@ function fixesOf(root, change, manager) {
 
 const BROKE = [[/-build\.log$/, 'the build'], [/-tests\.log$/, 'the tests'], [/-update-\d+\.log$/, 'the update command'], [/-install\.log$/, 'the install']]
 
+// Why an open Medium or Low site is debt, from the records (N3): `no fix` when an advisory has
+// none, `major only` when the fix is a major step, `not tried` when no plan named the site, else
+// `tried, <why>` with what the last plan or apply record says.
+function debtWhy(root, change, list) {
+  const targets = list.map(targetOf)
+  if (targets.includes(null)) return 'no fix'
+  const target = targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
+  if (kindOf(list[0].version, target) === 'major') return 'major only'
+  const key = site(list[0])
+  const dir = existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []
+  const entries = dir.filter((f) => /^plan-r\d+\.json$/.test(f)).flatMap((f) => (readRecord(root, change, f)?.entries ?? []).filter((e) => e.key === key))
+  if (entries.length === 0) return 'not tried'
+  const last = entries.at(-1)
+  const bad = applyRecords(root, change).flatMap((f) => readRecord(root, change, f)?.bad ?? []).filter((b) => b.key === key).at(-1)
+  if (last.why) return `tried, ${last.kind} parked as ${last.why}`
+  if (bad) return `tried, ${last.kind} to ${last.target}: ${bad.why ?? `${BROKE.find(([pattern]) => pattern.test(bad.log ?? ''))?.[1] ?? 'a step'} broke, log ${bad.log ?? 'none'}`}`
+  return `tried, ${last.kind} to ${last.target} left it open`
+}
+
+// The anchor of a site's debt entry: the root manifest for a package it declares, else the lock
+// file.
+function anchorOf(root, manager, name) {
+  let pkg = {}
+  try {
+    pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  } catch {
+    // No manifest to read: the lock file is the anchor.
+  }
+  return DEP_FIELDS.some((f) => Object.hasOwn(pkg[f] ?? {}, name)) ? 'package.json' : LOCKFILES[manager] ?? LOCKFILES.npm
+}
+
 // The sites whose update an apply record names as bad, each once, with the target of the plan
 // entry and what broke, read from the name of the log.
 function brokenOf(root, change, last) {
@@ -97,6 +139,15 @@ function brokenOf(root, change, last) {
 export function report(root, change, { today = today10(), env = process.env } = {}) {
   const rounds = scanRounds(root, change)
   if (rounds.length === 0) throw new Refusal('no scan record: run deps.mjs scan first')
+  // The debt goes to the debt store (N12): with no store, the report writes nothing.
+  const debtRoot = readDebtRoot(root)
+  if (debtRoot === null) {
+    throw new Refusal(
+      readRegistry(root) === null
+        ? 'the project has no ADF registry, so no debt store: run /adf:init, then deps.mjs settings --debt-root <path> --commit, and run report again'
+        : `the registry sets no debt.root, the debt store the report writes to: run deps.mjs settings --debt-root <path> --commit --root ${root} (deps.mjs check proposes one), and run report again`
+    )
+  }
   const first = readRecord(root, change, `scan-r${rounds[0]}.json`)
   const last = readRecord(root, change, `scan-r${rounds.at(-1)}.json`)
   const decisions = readRecord(root, change, 'decisions.json')
@@ -135,13 +186,24 @@ export function report(root, change, { today = today10(), env = process.env } = 
   for (const f of open) bySite.set(site(f), [...(bySite.get(site(f)) ?? []), f])
   for (const [key, list] of bySite) {
     const cls = worst(list)
-    wanted.set(key, { key, ids: [...new Set(list.flatMap((f) => f.ids))].sort(), days: DUE_DAYS[cls], reason: `${cls}: open after the last scan, no patch or minor update closed it` })
+    wanted.set(key, { key, ids: [...new Set(list.flatMap((f) => f.ids))].sort(), days: DUE_DAYS[cls], reason: `${cls}: open after the last scan; ${debtWhy(root, change, list)}` })
   }
-  // One open debt entry per site (Ru6): a site's open entry stays while it is due as early as the
-  // new one; a new entry due earlier (a worse class) takes the ids of both and supersedes it.
+  // One open debt entry per site (Ru6), in the ledger and in the debt store (N12): a site's entry
+  // stays while it is due as early as the new one; a new entry due earlier (a worse class) takes
+  // the ids of both and supersedes it. An entry whose site is no debt any more is dropped. The
+  // ledger record is resolved as tech-debt at its store entry, so archive has nothing to place.
   const DUE = / \(due (\d{4}-\d{2}-\d{2})\)$/
-  const existing = new Map(listRecords(root, change, { unresolvedOnly: true }).filter((r) => r.kind === 'debt').map((r) => [r.what.split(' ')[0], r]))
-  const debts = []
+  const tree = join(root, debtRoot)
+  const records = listRecords(root, change)
+  const dropped = new Set(records.filter((r) => r.kind === 'resolve' && r.as === 'accepted').map((r) => r.debt))
+  const placedAt = (record) => listRecords(root, change).filter((r) => r.kind === 'resolve' && r.debt === record.id && r.as === 'tech-debt').at(-1)?.where ?? null
+  const existing = new Map(records.filter((r) => r.kind === 'debt' && !dropped.has(r.id)).map((r) => [r.what.split(' ')[0], r]))
+  const unplace = (record, why) => {
+    const where = placedAt(record)
+    if (where !== null && listTree(tree).entries.some((e) => e.id === where)) removeEntry(tree, { id: where })
+    appendRecord(root, change, 'resolve', { debt: record.id, as: 'accepted', where: why }, { env })
+  }
+  let added = 0
   for (const w of wanted.values()) {
     const due = addDays(today, w.days)
     const old = existing.get(w.key)
@@ -150,9 +212,23 @@ export function report(root, change, { today = today10(), env = process.env } = 
     const oldIds = old ? (old.what.replace(DUE, '').split(' ')[1] ?? '').split(',').filter(Boolean) : []
     const base = `${w.key} ${[...new Set([...w.ids, ...oldIds])].sort().join(',')}`.trim()
     const { record } = appendRecord(root, change, 'debt', { what: `${base} (due ${due})`, reason: w.reason }, { env })
-    if (old) appendRecord(root, change, 'resolve', { debt: old.id, as: 'accepted', where: `superseded by ${record.id}` }, { env })
+    if (old) unplace(old, `superseded by ${record.id}`)
     existing.set(w.key, record)
-    debts.push(base)
+    added += 1
+  }
+  for (const [key, record] of existing) {
+    if (wanted.has(key)) continue
+    unplace(record, 'closed by a later step of the audit')
+    existing.delete(key)
+  }
+  const debts = []
+  for (const record of existing.values()) {
+    const due = DUE.exec(record.what)?.[1] ?? null
+    const base = record.what.replace(DUE, '')
+    const name = base.slice(0, base.split(' ')[0].lastIndexOf('@'))
+    const { entry } = addEntry(tree, { block: DEBT_BLOCK, title: `${base}, ${record.reason}`, anchors: [anchorOf(root, last.manager ?? 'npm', name)], class: 'debt', source: change, covers: DEBT_COVERS, due })
+    if (placedAt(record) !== entry.id) appendRecord(root, change, 'resolve', { debt: record.id, as: 'tech-debt', where: entry.id }, { env })
+    debts.push(`${base}: due ${due ?? 'none'}, ${record.reason} (${entry.id})`)
   }
 
   // VEX.
@@ -201,6 +277,10 @@ export function report(root, change, { today = today10(), env = process.env } = 
     'Rulings:',
     ...(rulings.length > 0 ? rulings.map((r) => `- ${r.key}: ${r.kind}${r.note ? ` - ${r.note}` : ''}`) : ['- none']),
     '',
+    // The debt entries the report prints, with their ids in the debt store (N6).
+    'Debt:',
+    ...(debts.length > 0 ? debts.map((d) => `- ${d}`) : ['- none']),
+    '',
     `Stale lock files: ${last.stale.length > 0 ? last.stale.join(', ') : 'none'}.`,
     `Enrichment: KEV ${last.enrichment.kev}, EPSS ${last.enrichment.epss}.`,
     ...(last.notes.length > 0 ? ['Notes:', ...last.notes.map((n) => `- ${n}`)] : []),
@@ -210,5 +290,5 @@ export function report(root, change, { today = today10(), env = process.env } = 
   mkdirSync(join(root, CHANGES_DIR, change), { recursive: true })
   const text = existsSync(file) ? readFileSync(file, 'utf8') : '# deps\n\n## Goal\n\n'
   writeFileSync(file, setSection(setSection(text, 'Policy', policy), 'Summary', summary))
-  return { ok: true, gate, summary: summary.join('\n'), vex: statements.length > 0 ? vexPath : null, debts }
+  return { ok: true, gate, summary: summary.join('\n'), vex: statements.length > 0 ? vexPath : null, debts, added, debtRoot }
 }

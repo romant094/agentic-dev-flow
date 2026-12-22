@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path'
 import { commitPaths } from '../commit.mjs'
 import { sddDir } from '../dispatch.mjs'
 import { CHANGES_DIR } from '../layout.mjs'
+import { readDebtRoot } from '../registry.mjs'
 
 export const depsSdd = (root, change) => join(sddDir(root, change), 'deps')
 export const recordsDir = (root, change) => join(root, CHANGES_DIR, change, 'deps')
@@ -55,10 +56,11 @@ export function changedPaths(root, paths) {
   })
 }
 
-// Commits every record of the audit and deps.md; the logs are ignored. No commit when nothing
-// changed: { ok, commit }.
+// Commits every record of the audit, deps.md and the debt store the report wrote to; the logs are
+// ignored. No commit when nothing changed: { ok, commit }.
 export function commitRecords(root, change) {
-  const paths = changedPaths(root, [join(CHANGES_DIR, change, 'deps'), join(CHANGES_DIR, change, 'deps.md')])
+  const debtRoot = readDebtRoot(root)
+  const paths = changedPaths(root, [join(CHANGES_DIR, change, 'deps'), join(CHANGES_DIR, change, 'deps.md'), ...(debtRoot === null ? [] : [debtRoot])])
   if (paths.length === 0) return { ok: true, commit: null }
   return { ok: true, commit: commitPaths(root, { only: paths, message: `docs(adf): record the dependency audit of ${change}` }).commit }
 }

@@ -122,7 +122,8 @@ export function brief(command, values, root, result) {
     case 'review-context':
       return { ok: true, report: `The review context is written: ${at(result.file)}.`, file: result.file }
     case 'report': {
-      const lines = [result.gate, `Debt: ${list(result.debts)}.`, `VEX: ${result.vex ? at(result.vex) : 'none'}.`]
+      // The debt lines are those of deps.md's Summary, each with its id in the debt store (N6).
+      const lines = [result.gate, ...(result.debts.length ? [`Debt, in the debt store ${result.debtRoot}:`, ...result.debts.map((d) => `- ${d}`)] : ['Debt: none.']), `VEX: ${result.vex ? at(result.vex) : 'none'}.`]
       return { ok: true, report: lines.join('\n'), gate: result.gate, debts: result.debts.length, file: join(CHANGES_DIR, change, 'deps.md') }
     }
     case 'commit':

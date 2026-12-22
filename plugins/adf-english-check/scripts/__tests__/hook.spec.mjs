@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -481,6 +481,11 @@ test('suite.mjs, settings.mjs, deps.mjs, dup.mjs and plan.mjs check what they co
   assert.equal(hook(debtRoot, '/').code, 0)
   r.write('adf/changes/x/deps.md', `${RU}\n`)
   assert.match(hook(`node /p/scripts/deps.mjs commit --change x --root ${r.root}`, '/').stderr, /adf\/changes\/x\/deps\.md:1: /)
+  // The debt tree the report wrote to, at the registry's debt.root, goes with the records.
+  r.write('adf/changes/x/deps.md', 'English.\n')
+  r.write('.claude/adf-extensions.json', JSON.stringify({ ...JSON.parse(readFileSync(join(r.root, '.claude/adf-extensions.json'), 'utf8')), debt: { root: 'adf/debt' } }))
+  r.write('adf/debt/deps/index.md', `${RU}\n`)
+  assert.match(hook(`node /p/scripts/deps.mjs commit --change x --root ${r.root}`, '/').stderr, /adf\/debt\/deps\/index\.md:1: /)
   assert.equal(hook(`node /p/scripts/deps.mjs status --change x --root ${r.root}`, '/').code, 0)
   const mark = `node /p/scripts/dup.mjs mark --change x --file adf/changes/x/notes.md --existing a --why b --reason c --root ${r.root}`
   assert.match(hook(`${mark} --commit`, '/').stderr, /adf\/changes\/x\/notes\.md:1: /)

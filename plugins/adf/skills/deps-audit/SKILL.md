@@ -205,14 +205,13 @@ provision` no more for the change.
    On `ok: false`, send `errors` to the same agent once. After a second refusal, go to step 8
    with the items of `file` from the input and no recommendation.
 
-8. **Rule on each item.** Record the phase `deps-decide`. The `report` of `residual-check`
-   holds each item: its key, `reachable` and why, the `breaking` changes with their files, and the
+8. **Rule on each item.** The `report` of `residual-check` holds each item: its key, `reachable` and why, the `breaking` changes with their files, and the
    options, the recommended one first and marked `*`. On a resume here, or on a return from step
    10, that report is not at hand: run `deps.mjs residual-input`, and take the items of its `file`
    with their judgments from `adf/changes/<name>/deps/residual.json`, by key. Ask the developer one question for each
    item, with that text and those options. An item's key is its site key `<package>@<version>`.
    A `not_affected` ruling carries the `justification` or a note. Write the rulings file with
-   Write at `<root>/.adf/deps-rulings.json`, then record it:
+   Write at `<root>/.adf/deps-rulings.json`. Then record the phase `deps-decide` and the rulings:
 
    ```json
    { "rulings": [{ "key": "<package>@<version>", "kind": "<option kind>", "note": "<text>" }] }
@@ -257,8 +256,9 @@ provision` no more for the change.
      nothing out for the rulings of that run; `decide` takes a new ruling for every open item.
 
 10. **Report and review.** Record the phase `deps-verify`. Write the summary and the debt
-    first, and commit `deps.md` and the records, so the review sees them and nothing but the
-    review record follows the reviewed commit:
+    first, and commit `deps.md`, the records and the debt store, so the review sees them and
+    nothing but the review record follows the reviewed commit. `report` writes each debt entry
+    to the debt store itself:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase deps-verify --root <root>
@@ -268,18 +268,23 @@ provision` no more for the change.
 
     On a `report` refusal that names a gate finding with no ruling, or a fix that did not close
     one, go back to step 8 once for it. After that, the developer rules `debt`. On another
-    refusal, run `deps.mjs status`, and resume at its step. Show the `report`. Then run the whole suite and the build, and write the dependency context of the
-    reviewer. Run `review-context` right before `review.mjs input`:
+    refusal, run `deps.mjs status`, and resume at its step. A refusal that names no debt root
+    names its route: follow it. Show the `report`. Then run the whole suite and the build:
 
     ```bash
     node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" tests --change <name> --root <root>
-    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" review-context --change <name> --root <root>
     ```
 
     On a failure of `tests`, fix the code, commit the fix, and run it again. Then run the review
-    as quick step 8 states it, with one round. A fix that follows the review runs `deps.mjs
-    tests` in place of `quick.mjs tests`, and `review-context` again before a fresh run. A
-    blocking finding whose fix changes a version or an override needs the lock file, and only
+    as quick step 8 states it, with one round. In it, after `review.mjs round` and right before
+    `review.mjs input`, write the dependency context of the reviewer:
+
+    ```bash
+    node "${CLAUDE_PLUGIN_ROOT}/scripts/deps.mjs" review-context --change <name> --root <root>
+    ```
+
+    A fix that follows the review runs `deps.mjs tests` in place of `quick.mjs tests`, and
+    `review-context` again before a fresh run. A blocking finding whose fix changes a version or an override needs the lock file, and only
     `deps.mjs` installs: rule on its site in step 8, carry the ruling out in step 9, and run
     `report` and `commit` above again. Record the commit of `apply --rulings` as the fix. When
     `decide` refuses the key, put the finding to the developer as quick step 8 states it.
@@ -290,9 +295,11 @@ provision` no more for the change.
     node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" session --change <name> --phase end --root <root>
     ```
 
-    `deps.md` holds its summary from step 10: write no other. Run the archive's steps as quick
-    step 9 states them, from `archive.mjs next`. The `merge` step is skipped, as for a quick
-    change. An archive refusal that names `/adf:deps-audit <name>` is not a resume point here:
-    show it, and stop. At the end, run `archive.mjs report --change <name> --root <main>`, show
-    its `report`, and tell the developer: after the merge request is merged, run `/adf:land
-    <name>`.
+    `deps.md` holds its summary from step 10: write no other. The audit's debt is in the debt
+    store already: `report` wrote each entry and resolved its ledger record at it. Write no
+    debt entry by hand. Run the archive's steps as quick step 9 states them, from `archive.mjs
+    next`; `placements` asks only for what the review left. The `merge` step is skipped, as for
+    a quick change. An archive refusal that names `/adf:deps-audit <name>` is not a resume point
+    here: show it, and stop. At the end, run `archive.mjs report --change <name> --root <main>`,
+    and show its `report`. Name `/adf:land <name>` only when the report names it (`land` is not
+    null): it runs after the merge request is merged.

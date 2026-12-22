@@ -1,10 +1,12 @@
 // Covers lib/deps/report.mjs through the deps.mjs report command: the summary, the VEX and the debt.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
+import { listTree } from '../lib/debt.mjs'
 import { listRecords } from '../lib/ledger.mjs'
+import { REGISTRY_PATH, setDebtRoot } from '../lib/registry.mjs'
 import { lockText } from './deps-locks.mjs'
 import { commitIn, git, host } from './git-host.mjs'
 
@@ -16,8 +18,11 @@ const scan = (round, findings, over = {}) => ({ round, manager: 'npm', enrichmen
 const DEPS_MD = '# add-x\n\n## Goal\n\nAudit the lock file.\n\n## Policy\n\n<!-- later -->\n\n## Summary\n\n<!-- later -->\n'
 const TODAY = '2026-12-14'
 
-function setup({ first, last, rulings = [], residual = [], extra = {}, lock = { fixed: '1.0.1' } }) {
+// `debtRoot`: the registry's debt.root; null sets none, and `registry: false` removes the registry.
+function setup({ first, last, rulings = [], residual = [], extra = {}, lock = { fixed: '1.0.1' }, debtRoot = 'docs/tech-debt', registry = true }) {
   const h = host()
+  if (debtRoot !== null) setDebtRoot(h.change, debtRoot)
+  if (!registry) rmSync(join(h.change, REGISTRY_PATH))
   if (lock !== null) write(join(h.change, 'package-lock.json'), lockText('npm', lock))
   const dir = join(h.change, 'adf/changes/add-x')
   write(join(dir, 'deps.md'), DEPS_MD)
@@ -73,8 +78,66 @@ describe('deps.mjs report', () => {
       'low@1.0.0 GHSA-low (due 2027-06-12)'
     ])
     assert.equal(debts[0].reason, 'runtime-high: no fix yet')
-    assert.match(debts[1].reason, /^runtime-medium: /)
-    assert.deepEqual(out.debts.length, 3)
+    // The fixture's findings carry no advisory ranges: no fix (N3).
+    assert.equal(debts[1].reason, 'runtime-medium: open after the last scan; no fix')
+    assert.deepEqual([out.debts.length, out.added], [3, 3])
+    // The debt store holds one entry per debt, with its due date; the ledger places each there (N9, N12).
+    const store = listTree(join(h.change, 'docs/tech-debt')).entries
+    assert.deepEqual(store.map((e) => [e.id, e.title, e.anchors, e.class, e.source, e.due]), [
+      ['deps-01', 'dbt@1.0.0 GHSA-dbt, runtime-high: no fix yet', ['package-lock.json'], 'debt', 'add-x', '2027-01-13'],
+      ['deps-02', 'med@1.0.0 GHSA-med, runtime-medium: open after the last scan; no fix', ['package-lock.json'], 'debt', 'add-x', '2027-03-14'],
+      ['deps-03', 'low@1.0.0 GHSA-low, runtime-low: open after the last scan; no fix', ['package-lock.json'], 'debt', 'add-x', '2027-06-12']
+    ])
+    assert.deepEqual(listRecords(h.change, 'add-x', { unresolvedOnly: true }).filter((r) => r.kind === 'debt'), [])
+    assert.deepEqual(listRecords(h.change, 'add-x').filter((r) => r.kind === 'resolve').map((r) => [r.debt, r.as, r.where]), [['debt-1', 'tech-debt', 'deps-01'], ['debt-2', 'tech-debt', 'deps-02'], ['debt-3', 'tech-debt', 'deps-03']])
+    // deps.md's Summary lists the debt the report prints (N6).
+    assert.match(md, /\nDebt:\n- dbt@1\.0\.0 GHSA-dbt: due 2027-01-13, runtime-high: no fix yet \(deps-01\)\n- med@1\.0\.0 GHSA-med: due 2027-03-14, runtime-medium: open after the last scan; no fix \(deps-02\)\n- low@1\.0\.0 GHSA-low: due 2027-06-12, runtime-low: open after the last scan; no fix \(deps-03\)\n/)
+    assert.deepEqual(out.debts, ['dbt@1.0.0 GHSA-dbt: due 2027-01-13, runtime-high: no fix yet (deps-01)', 'med@1.0.0 GHSA-med: due 2027-03-14, runtime-medium: open after the last scan; no fix (deps-02)', 'low@1.0.0 GHSA-low: due 2027-06-12, runtime-low: open after the last scan; no fix (deps-03)'])
+  })
+
+  it('the debt reason says what the records show: not tried, tried and why, no fix, major only (N3)', async () => {
+    const ranged = (name, fixed, over = {}) => finding(name, { class: 'runtime-medium', gate: false, affected: [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, ...(fixed ? [{ fixed }] : [])] }] }], ...over })
+    const sites = [ranged('nt', '1.0.1'), ranged('tr', '1.0.2'), ranged('mj', '2.0.0'), ranged('nf', null), ranged('pk', '1.0.3')]
+    const h = setup({
+      first: [finding('fixed')],
+      last: sites,
+      extra: {
+        'plan-r2.json': { round: 2, entries: [{ key: 'tr@1.0.0', keys: ['tr@1.0.0#GHSA-tr'], package: 'tr', version: '1.0.0', target: '1.0.2', kind: 'bump' }, { key: 'pk@1.0.0', keys: ['pk@1.0.0#GHSA-pk'], package: 'pk', version: '1.0.0', target: '1.0.3', kind: 'override', why: 'override-ambiguous' }] },
+        'apply-r2.json': { good: [], bad: [{ key: 'tr@1.0.0', log: 'adf/changes/add-x/deps/logs/r2-tests.log' }] }
+      }
+    })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    const why = Object.fromEntries(listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt').map((r) => [r.what.split(' ')[0], r.reason]))
+    assert.deepEqual(why, {
+      'nt@1.0.0': 'runtime-medium: open after the last scan; not tried',
+      'tr@1.0.0': 'runtime-medium: open after the last scan; tried, bump to 1.0.2: the tests broke, log adf/changes/add-x/deps/logs/r2-tests.log',
+      'mj@1.0.0': 'runtime-medium: open after the last scan; major only',
+      'nf@1.0.0': 'runtime-medium: open after the last scan; no fix',
+      'pk@1.0.0': 'runtime-medium: open after the last scan; tried, override parked as override-ambiguous'
+    })
+  })
+
+  it('a direct package\'s debt is anchored at package.json; with no debt root the report refuses and names the route (N12)', async () => {
+    const h = setup({ first: [finding('fixed')], last: [finding('med', { class: 'runtime-medium', gate: false })] })
+    write(join(h.change, 'package.json'), { dependencies: { med: '1.0.0' } })
+    await report(h)
+    assert.deepEqual(listTree(join(h.change, 'docs/tech-debt')).entries.map((e) => e.anchors), [['package.json']])
+    const none = setup({ first: [finding('fixed')], last: [], debtRoot: null })
+    const refused = await report(none)
+    assert.equal(refused.ok, false)
+    assert.match(refused.refusal, /no debt\.root.*deps\.mjs settings --debt-root <path> --commit --root /)
+    assert.equal(readFileSync(join(none.dir, 'deps.md'), 'utf8'), DEPS_MD)
+    assert.match((await report(setup({ first: [finding('fixed')], last: [], debtRoot: null, registry: false }))).refusal, /no ADF registry.*\/adf:init/)
+  })
+
+  it('deps.mjs commit commits the debt store with the records (N12)', async () => {
+    const h = setup({ first: [finding('fixed')], last: [finding('med', { class: 'runtime-medium', gate: false })] })
+    await report(h)
+    const out = await run(['commit', '--change', 'add-x', '--root', h.change], { cwd: h.change })
+    assert.ok(out.commit)
+    assert.deepEqual(git(h.change, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort(), ['adf/changes/add-x/deps.md', 'docs/tech-debt/deps/index.md', 'docs/tech-debt/index.md'])
+    assert.equal(git(h.change, 'status', '--porcelain'), '')
   })
 
   it('names every site whose update broke, gate or not, with what broke', async () => {
@@ -148,6 +211,7 @@ describe('deps.mjs report', () => {
     assert.equal(out.ok, true, out.refusal)
     const debts = listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt')
     assert.deepEqual(debts.map((d) => d.what), ['mm@1.0.0 GHSA-mm,GHSA-mm-m (due 2027-01-13)', 'two@1.0.0 GHSA-two-l,GHSA-two-m (due 2027-03-14)'])
+    assert.equal(listTree(join(h.change, 'docs/tech-debt')).entries.length, 2)
     assert.match(debts[0].reason, /^runtime-high: no fix/)
   })
 
@@ -178,17 +242,29 @@ describe('deps.mjs report', () => {
   it('a later, worse debt of a site supersedes the earlier entry: one open entry, the earliest due date (review 6)', async () => {
     const med = finding('mm', { key: 'mm@1.0.0#GHSA-mm-m', ids: ['GHSA-mm-m'], class: 'runtime-medium', gate: false })
     const h = setup({ first: [med], last: [med] })
-    assert.equal((await report(h)).debts.length, 1)
+    assert.equal((await report(h)).added, 1)
     // A later rescan finds a gate finding at the site, and the developer rules it debt.
     write(join(h.dir, 'deps/scan-r3.json'), scan(3, [finding('mm'), med]))
     write(join(h.dir, 'deps/decisions.json'), { rulings: [{ key: 'mm@1.0.0', kind: 'debt', note: 'no fix', run: 0 }] })
     const again = await report(h)
     assert.equal(again.ok, true, again.refusal)
-    const open = listRecords(h.change, 'add-x', { unresolvedOnly: true }).filter((r) => r.kind === 'debt')
-    assert.deepEqual(open.map((d) => d.what), ['mm@1.0.0 GHSA-mm,GHSA-mm-m (due 2027-01-13)'])
-    assert.match(open[0].reason, /^runtime-high: no fix/)
+    assert.equal(again.added, 1)
+    assert.deepEqual(again.debts, ['mm@1.0.0 GHSA-mm,GHSA-mm-m: due 2027-01-13, runtime-high: no fix (deps-02)'])
+    const records = listRecords(h.change, 'add-x')
+    assert.deepEqual(records.filter((r) => r.kind === 'resolve').map((r) => [r.debt, r.as, r.where]), [['debt-1', 'tech-debt', 'deps-01'], ['debt-1', 'accepted', 'superseded by debt-2'], ['debt-2', 'tech-debt', 'deps-02']])
+    assert.match(records.find((r) => r.id === 'debt-2').reason, /^runtime-high: no fix/)
+    // The superseded store entry is gone; its id is never allocated again.
+    assert.deepEqual(listTree(join(h.change, 'docs/tech-debt')).entries.map((e) => [e.id, e.due]), [['deps-02', '2027-01-13']])
     // A third report adds nothing: the open entry is due as early as a new one.
-    assert.deepEqual((await report(h)).debts, [])
+    const third = await report(h)
+    assert.deepEqual([third.added, third.debts], [0, again.debts])
+    assert.equal(listTree(join(h.change, 'docs/tech-debt')).entries.length, 1)
+    // A later scan without the site drops its debt from the ledger and the store.
+    write(join(h.dir, 'deps/scan-r4.json'), scan(4, []))
+    const gone = await report(h)
+    assert.deepEqual(gone.debts, [])
+    assert.deepEqual(listTree(join(h.change, 'docs/tech-debt')).entries, [])
+    assert.deepEqual(listRecords(h.change, 'add-x').filter((r) => r.kind === 'resolve').at(-1), { ...listRecords(h.change, 'add-x').filter((r) => r.kind === 'resolve').at(-1), debt: 'debt-2', as: 'accepted', where: 'closed by a later step of the audit' })
   })
 
   it('a report with no broken update has no such section', async () => {
@@ -230,6 +306,7 @@ describe('deps.mjs report', () => {
     assert.equal(listRecords(h.change, 'add-x').find((r) => r.kind === 'debt').what, 'm@1.0.0 GHSA-m (due 2027-03-14)')
     assert.equal(listRecords(h.change, 'add-x').find((r) => r.kind === 'debt').reason, 'runtime-medium: later')
     assert.equal(out.debts.length, 1)
+    assert.equal(listTree(join(h.change, 'docs/tech-debt')).entries[0].due, '2027-03-14')
   })
 
   it('a clean last scan reports Gate: clean and writes no VEX', async () => {
@@ -239,14 +316,17 @@ describe('deps.mjs report', () => {
     assert.equal(out.vex, null)
     assert.equal(existsSync(join(h.dir, 'deps/vex.json')), false)
     assert.deepEqual(out.debts, [])
+    assert.match(out.summary, /\nDebt:\n- none\n/)
   })
 
-  it('a second report adds no second debt', async () => {
+  it('a second report adds no second debt, in the ledger or the store, and still lists it', async () => {
     const h = setup({ first: [finding('med', { class: 'runtime-medium', gate: false })], last: [finding('med', { class: 'runtime-medium', gate: false })] })
-    assert.equal((await report(h)).debts.length, 1)
+    assert.equal((await report(h)).added, 1)
     const again = await run(['report', '--change', 'add-x', '--root', h.change], { cwd: h.change, today: '2026-12-20', env: {} })
-    assert.deepEqual(again.debts, [])
+    assert.deepEqual([again.added, again.debts], [0, ['med@1.0.0 GHSA-med: due 2027-03-14, runtime-medium: open after the last scan; no fix (deps-01)']])
     assert.equal(listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt').length, 1)
+    assert.equal(listRecords(h.change, 'add-x').filter((r) => r.kind === 'resolve').length, 1)
+    assert.equal(listTree(join(h.change, 'docs/tech-debt')).entries.length, 1)
   })
 
   it('report needs --change and a scan record', async () => {

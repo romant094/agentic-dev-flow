@@ -11,6 +11,7 @@ import { main, run } from '../deps.mjs'
 import { run as review } from '../review.mjs'
 import { brief } from '../lib/deps/brief.mjs'
 import { EPSS_URL, KEV_URL } from '../lib/deps/enrich.mjs'
+import { setDebtRoot } from '../lib/registry.mjs'
 import { commitIn, git, host } from './git-host.mjs'
 
 const fixture = (name) => readFileSync(join(import.meta.dirname, 'fixtures', 'deps', name), 'utf8')
@@ -81,6 +82,9 @@ function project({ dependencies = {}, top = {}, deps = {}, files = {} } = {}) {
   const packages = { '': { name: 'h', dependencies }, ...Object.fromEntries(Object.entries(top).map(([n, v]) => [`node_modules/${n}`, { version: v }])) }
   commitIn(change, 'package-lock.json', `${JSON.stringify({ lockfileVersion: 3, packages, log: [] }, null, 2)}\n`, 'lock')
   commitIn(change, 'adf/settings.json', JSON.stringify({ wholeSuiteCommand: 'npm test', deps: { buildCommand: 'npm run build', packageManager: 'npm', ...deps } }), 'settings')
+  // The debt store the report writes to (N12).
+  setDebtRoot(change, 'docs/tech-debt')
+  git(change, 'commit', '-qam', 'debt root')
   return change
 }
 
@@ -423,6 +427,19 @@ describe('deps-audit SKILL.md', () => {
     assert.ok(three.search(records) > three.indexOf('workspace.mjs" provision'), 'step 3 records a setting before the provision')
     // A resume at isolate goes back to step 3; a later resume point has run the provision.
     assert.match(step(2).replace(/\s+/g, ' '), /\| `isolate` \| step 3, at the provision, the settings and the isolation \|/)
+  })
+
+  // N10, N11, N12, N13 of the second pilot.
+  it('names each call once and in the order it runs, writes no debt by hand, and names land only when the report does', () => {
+    const eight = step(8)
+    assert.equal(eight.match(/deps-decide/g).length, 2, 'step 8 names the phase once in its text and once in its block')
+    assert.ok(eight.indexOf('record the phase `deps-decide`') > eight.indexOf('deps-rulings.json`'), 'step 8 records the phase after the rulings file is written')
+    const ten = step(10)
+    const context = ten.indexOf('deps.mjs" review-context')
+    assert.ok(context > ten.indexOf('deps.mjs" tests'), 'review-context runs after tests')
+    assert.match(ten.slice(0, context).replace(/\s+/g, ' '), /after `review\.mjs round` and right before `review\.mjs input`, write the dependency context of the reviewer: ```bash node "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/$/)
+    assert.doesNotMatch(text, /debt\.mjs" add|debt\.mjs add/)
+    assert.match(step(11).replace(/\s+/g, ' '), /Name `\/adf:land <name>` only when the report names it \(`land` is not null\)/)
   })
 
   it('passes --root to every script it runs', () => {
