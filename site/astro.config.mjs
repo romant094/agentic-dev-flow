@@ -15,7 +15,10 @@ export default defineConfig({
 			description: 'Agentic Dev Flow: a spec-driven change workflow for Claude Code and Codex.',
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/romant094/agentic-dev-flow' }],
 			sidebar,
-			components: { SocialIcons: './src/components/SocialIcons.astro' },
+			components: {
+				SiteTitle: './src/components/SiteTitle.astro',
+				SocialIcons: './src/components/SocialIcons.astro',
+			},
 		}),
 	],
 });

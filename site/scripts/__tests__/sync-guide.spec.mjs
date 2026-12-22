@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildSidebar, convertPage, slugOf, syncGuide } from '../sync-guide.mjs'
@@ -121,4 +122,11 @@ test('the real guide converts with every link resolved', () => {
   assert.ok(pages.length >= 40)
   const slugs = JSON.stringify(sidebar).match(/"slug":"[^"]*"/g)
   assert.equal(slugs.length, pages.length)
+})
+
+test('the sync takes the ADF version from the marketplace', () => {
+  const { version } = syncGuide({ root: repoRoot, ref: 'main', write: false })
+  const marketplace = JSON.parse(readFileSync(join(repoRoot, '.claude-plugin/marketplace.json'), 'utf8'))
+  assert.equal(version, marketplace.metadata.version)
+  assert.match(version, /^\d+\.\d+\.\d+$/)
 })

@@ -137,6 +137,18 @@ with Opus-MT, about 110 MB per language pair) and a cloud API behind a proxy wer
 - The pure functions (markers, parse check, hash) have unit tests in `npm test`. The API itself
   is checked by hand in Chrome: automated Chrome can report it unavailable.
 
+### Version and README
+
+- The header shows the ADF version after the title: `SiteTitle` is overridden, and the sync
+  writes `site/src/version.json` from `metadata.version` of `.claude-plugin/marketplace.json`. The
+  version links to `CHANGELOG.md` at the tag `v<version>`; the repository has tags and no GitHub
+  releases (`gh release list` is empty, 2026-12-22).
+- `README.md` is the short front page: a link line (Documentation, Install, Changelog,
+  Contributing), the cycle, the commands, the quick start (its pinned tag stays, for
+  `check-release`), the plugins and why ADF. "How it works" and "Documentation" give way to one
+  "Learn more" paragraph. Its links to guide pages point to the site; the site shows the latest
+  release, so a link from `main` can lead a release behind.
+
 ## Not in scope
 
 - New pages, a landing page with new text, a blog, translations.

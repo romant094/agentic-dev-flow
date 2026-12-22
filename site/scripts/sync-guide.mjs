@@ -10,6 +10,9 @@
 // The sidebar comes from the `## Section map` of docs/guide/README.md: one group per directory,
 // in the map's order. A page the map does not name, or a map entry with no page, stops the sync.
 //
+// It also writes site/src/version.json: the ADF version (`metadata.version` of
+// .claude-plugin/marketplace.json), which the header shows.
+//
 // Usage: node scripts/sync-guide.mjs [--ref <git ref>]   (default ref: main)
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
@@ -145,6 +148,9 @@ export function syncGuide({ root, ref = 'main', write = true }) {
   const titles = Object.fromEntries(converted.map((c) => [c.path, c.title]))
   const sidebar = buildSidebar({ mapText: readFileSync(join(guide, 'README.md'), 'utf8'), pages: paths, titles })
 
+  const version = JSON.parse(readFileSync(join(root, '.claude-plugin/marketplace.json'), 'utf8')).metadata?.version
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`.claude-plugin/marketplace.json: metadata.version ${version} is not x.y.z`)
+
   if (write) {
     const out = join(root, 'site/src/content/docs')
     rmSync(out, { recursive: true, force: true })
@@ -153,8 +159,9 @@ export function syncGuide({ root, ref = 'main', write = true }) {
       writeFileSync(join(out, page.outPath), page.text)
     }
     writeFileSync(join(root, 'site/src/sidebar.json'), `${JSON.stringify(sidebar, null, 2)}\n`)
+    writeFileSync(join(root, 'site/src/version.json'), `${JSON.stringify({ version, url: `https://github.com/${REPO}/blob/v${version}/CHANGELOG.md` }, null, 2)}\n`)
   }
-  return { pages: converted, sidebar }
+  return { pages: converted, sidebar, version }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -165,8 +172,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1)
   }
   try {
-    const { pages } = syncGuide({ root: join(dirname(fileURLToPath(import.meta.url)), '..', '..'), ref })
-    console.log(`sync-guide: ${pages.length} pages at ref ${ref}`)
+    const { pages, version } = syncGuide({ root: join(dirname(fileURLToPath(import.meta.url)), '..', '..'), ref })
+    console.log(`sync-guide: ${pages.length} pages at ref ${ref}, ADF ${version}`)
   } catch (error) {
     console.error(`sync-guide: ${error.message}`)
     process.exit(1)
