@@ -739,6 +739,21 @@ test('each apply role prompt names the schema its checker reads', () => {
   }
 })
 
+// An agent whose rules say it dispatches no agent gets no rule on how to dispatch one (N8): the
+// frame's dispatch bullet is for an agent that may dispatch.
+test('a role that may dispatch no agent gets no foreground dispatch rule; one that may keeps it', () => {
+  const skeletons = Object.fromEntries(readdirSync(PROMPTS_DIR).filter((f) => f.endsWith('.md')).map((f) => [f.slice(0, -3), readFileSync(join(PROMPTS_DIR, f), 'utf8')]))
+  const prompt = (role, over = {}) => renderPrompt({ plan: { name: role, role, agent: 'adf:architecture', replyFile: 'r.json', round: 1, ...over }, change: 'c', skeletons, fields: [], question: 'q', tokens: {} })
+  for (const role of ['ai-review', 'ai-fix', 'ingest', 'spec-merge', 'sweep', 'investigate']) {
+    const text = prompt(role)
+    assert.match(text, /dispatch no agent/i, role)
+    assert.doesNotMatch(text, /Dispatch every agent in the foreground/, role)
+    assert.match(text, /## Tools\n\n- Read files with Read/, role)
+    assert.match(text, /its work is lost\.|report it and stop that step\.|named script itself is refused\./, role)
+  }
+  assert.match(prompt('impl', { task: 1 }), /Dispatch every agent in the foreground/)
+})
+
 // The orchestrator's own rules never reach an agent: a prompt is what the agent does.
 test('no apply prompt skeleton speaks to the orchestrator', () => {
   for (const f of readdirSync(PROMPTS_DIR).filter((n) => n.endsWith('.md') && !n.startsWith('verify'))) {
