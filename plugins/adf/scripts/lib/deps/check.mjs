@@ -2,6 +2,9 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readBranches } from '../branches.mjs'
+import { DEBT_ROOT_PROPOSAL } from '../debt.mjs'
+import { readDebtRoot, readRegistry } from '../registry.mjs'
 import { depsOf } from '../settings.mjs'
 import { chooseManager, LOCKFILES } from './manager.mjs'
 
@@ -23,6 +26,17 @@ function scripts(root) {
 }
 
 // A yarn.lock of yarn classic says so in its header; a Berry lock file has `__metadata` instead.
+// Whether the integration branch holds commits that its remote-tracking branch `origin/<it>` does
+// not (no fetch). A new change forks from the remote branch, so those commits would be missing
+// from it. False with no remote, no tracking branch or no branch policy.
+function unpushedOf(root, integration) {
+  if (!integration) return false
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' })
+  if (git('rev-parse', '--verify', '--quiet', `refs/remotes/origin/${integration}`).status !== 0) return false
+  const ahead = git('rev-list', '--count', `refs/remotes/origin/${integration}..refs/heads/${integration}`)
+  return ahead.status === 0 && Number(ahead.stdout.trim()) > 0
+}
+
 const yarnClassic = (root) => /^# yarn lockfile v1\s*$/m.test(readFileSync(join(root, LOCKFILES.yarn), 'utf8').split('\n').slice(0, 5).join('\n'))
 
 export function check(root, { settings, which = defaultWhich, today = new Date().toISOString().slice(0, 10) }) {
@@ -42,6 +56,9 @@ export function check(root, { settings, which = defaultWhich, today = new Date()
     if (!settings.wholeSuiteCommand) missing.push({ key: 'wholeSuiteCommand', proposal: proposable ? (manager === 'npm' ? 'npm test' : `${manager} run test`) : null })
     if (!deps.buildCommand && own.build) missing.push({ key: 'deps.buildCommand', proposal: `${manager} run build` })
   }
+  // The report writes due-dated debt, and archive places it in the debt store.
+  if (readRegistry(root) && readDebtRoot(root) === null) missing.push({ key: 'debt.root', proposal: DEBT_ROOT_PROPOSAL })
+  const integration = readBranches(root)?.integration ?? null
   const expired = [
     ...deps.exclude.filter((e) => e.until < today).map((e) => ({ kind: 'exclude', key: e.package, until: e.until })),
     ...deps.accept.filter((e) => e.until < today).map((e) => ({ kind: 'accept', key: e.id, until: e.until }))
@@ -54,6 +71,8 @@ export function check(root, { settings, which = defaultWhich, today = new Date()
     tools: { osvScanner },
     missing,
     expired,
+    integration,
+    unpushed: unpushedOf(root, integration),
     ...(chosen.ask ? { ask: chosen.ask } : {}),
     ...(refusals.length ? { refusal: refusals.join('; ') } : {})
   }

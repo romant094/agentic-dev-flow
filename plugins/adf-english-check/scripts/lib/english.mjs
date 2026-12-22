@@ -270,10 +270,14 @@ export const CORE_COMMIT_SCRIPTS = {
     if (args[0] === 'set') return [`${FLOW_ROOT}/settings.json`]
     return null
   },
-  // deps.mjs settings --set <json> --commit: the flow's settings. deps.mjs commit --change
-  // <name>: deps.md and the records of the audit.
+  // deps.mjs settings --set <json> --commit: the flow's settings; deps.mjs settings --debt-root
+  // <path> --commit: the debt tree's root index. deps.mjs commit --change <name>: deps.md and the
+  // records of the audit.
   'deps.mjs': (args) => {
-    if (args[0] === 'settings' && args.includes('--commit')) return [`${FLOW_ROOT}/settings.json`]
+    if (args[0] === 'settings' && args.includes('--commit')) {
+      const debtRoot = optionValues(args, '--debt-root')[0]
+      return debtRoot ? [`${debtRoot.replace(/\/$/, '')}/index.md`] : [`${FLOW_ROOT}/settings.json`]
+    }
     const change = optionValues(args, '--change')[0]
     if (args[0] === 'commit' && change) return [`${FLOW_ROOT}/changes/${change}/deps.md`, `${FLOW_ROOT}/changes/${change}/deps`]
     return null

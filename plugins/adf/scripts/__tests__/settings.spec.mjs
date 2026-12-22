@@ -188,6 +188,13 @@ test('settings.mjs models records the member of the runtime that runs it and kee
   assert.throws(() => cli(['models', '--key', 'checks', '--root', root]), /--key does not belong to models/)
 })
 
+// P1: on the main checkout a --commit refuses before it writes the file.
+test('settings.mjs set --commit on the main checkout refuses before it writes', () => {
+  const { root } = host()
+  assert.throws(() => cli(['set', '--key', 'wholeSuiteCommand', '--value', '"npm test"', '--root', root, '--commit']), /is the main checkout/)
+  assert.equal(git(root, 'status', '--porcelain'), '')
+})
+
 test('settings.mjs set --commit commits the settings alone with its fixed message', () => {
   const { change } = host()
   writeFileSync(join(change, 'stray.txt'), 'not mine\n')

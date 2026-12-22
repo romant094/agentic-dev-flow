@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { run } from '../deps.mjs'
+import { main, run } from '../deps.mjs'
+import { brief } from '../lib/deps/brief.mjs'
 import { EPSS_URL, KEV_URL } from '../lib/deps/enrich.mjs'
 import { commitIn, git, host } from './git-host.mjs'
 
@@ -82,6 +83,8 @@ function project({ dependencies = {}, top = {}, deps = {} } = {}) {
 }
 
 const cli = (root, runner) => (...argv) => run([...argv.slice(0, 1), ...(argv[0] === 'check' ? [] : ['--change', CHANGE]), ...argv.slice(1), '--root', root], { runner, fetcher, today: TODAY, delayMs: 0, which: () => '/usr/bin/osv-scanner' })
+// The same calls through the CLI's output: what deps.mjs prints.
+const printed = (root, runner) => (...argv) => main([...argv.slice(0, 1), ...(argv[0] === 'check' ? [] : ['--change', CHANGE]), ...argv.slice(1), '--root', root], { runner, fetcher, today: TODAY, delayMs: 0, which: () => '/usr/bin/osv-scanner' })
 const rulingsFile = (rulings) => {
   const file = join(mkdtempSync(join(tmpdir(), 'adf-rulings-')), 'rulings.json')
   writeFileSync(file, JSON.stringify({ rulings }))
@@ -210,5 +213,92 @@ describe('the dependency audit loop', () => {
     const items = JSON.parse(/## Items\n\n```json\n([\s\S]*?)\n```/.exec(readFileSync(input.file, 'utf8'))[1])
     assert.deepEqual(items.map((i) => [i.key, i.why, i.kind, i.target, i.direct]), [['pkg-n@1.0.0', 'introduced', 'major', '2.0.0', false]])
     assert.equal((await d('decide', '--file', rulingsFile([{ key: 'pkg-n@1.0.0', kind: 'debt', note: 'later' }]))).ok, true)
+  })
+
+  it('every command prints a short object with its report and the record path, never the record (Ru11)', async () => {
+    // The pilot's size: twelve findings, each with an advisory text of about 1.5 KB.
+    const names = ['lodash', 'minimist', 'jsonwebtoken', 'node-fetch']
+    const found = names.flatMap((name) => [1, 2, 3].map((i) => [name, i]))
+    const big = JSON.stringify({
+      results: [{
+        source: { path: '/p/package-lock.json', type: 'lockfile' },
+        packages: names.map((name) => ({
+          package: { name, version: '1.0.0', ecosystem: 'npm' },
+          vulnerabilities: found.filter(([n]) => n === name).map(([, i]) => ({ id: `GHSA-${name}-${i}`, summary: `${name} issue ${i}`, details: 'x'.repeat(1500), aliases: [], affected: [{ package: { name, ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.0.5' }] }] }] })),
+          groups: [1, 2, 3].map((i) => ({ ids: [`GHSA-${name}-${i}`], max_severity: '7.5' }))
+        }))
+      }]
+    })
+    const change = project({ dependencies: Object.fromEntries(names.map((n) => [n, '1.0.0'])), top: Object.fromEntries(names.map((n) => [n, '1.0.0'])) })
+    const { runner } = stub([big, osvOf()])
+    const p = printed(change, runner)
+    const shown = []
+    const call = async (...argv) => {
+      const out = await p(...argv)
+      shown.push([argv[0], out])
+      return out
+    }
+    await call('check')
+    await call('isolate')
+    await call('baseline')
+    const scan = await call('scan', '--round', '1')
+    const record = readFileSync(join(change, scan.file), 'utf8')
+    assert.ok(record.length > 15000, `the scan record is ${record.length} bytes, not the pilot's size`)
+    const text = JSON.stringify(scan, null, 2)
+    assert.ok(text.length < 1500, `scan printed ${text.length} bytes`)
+    assert.equal(scan.file, 'adf/changes/add-x/deps/scan-r1.json')
+    assert.match(scan.report, /^Scan round 1: 12 finding\(s\), 12 in the gate/)
+    assert.equal(scan.findings, undefined)
+    const plan = await call('plan', '--round', '1')
+    assert.equal(plan.entries, undefined)
+    assert.match(plan.report, /- lodash@1\.0\.0: bump 1\.0\.5/)
+    const applied = await call('apply', '--round', '1')
+    assert.equal(applied.steps, undefined)
+    await call('scan', '--round', '2')
+    const converged = await call('converge', '--round', '1')
+    assert.equal(converged.next, 'done')
+    await call('status')
+    await call('report')
+    await call('commit')
+    for (const [command, out] of shown) {
+      assert.equal(typeof out.report, 'string', `${command} prints no report`)
+      assert.ok(JSON.stringify(out).length < 1500, `${command} printed ${JSON.stringify(out).length} bytes`)
+    }
+  })
+})
+
+// lib/deps/brief.mjs: what the CLI prints for the results the flow test does not reach.
+describe('brief.mjs', () => {
+  const values = { change: 'c' }
+  it('a refusal prints its text as the report', () => {
+    assert.deepEqual(brief('scan', { ...values, round: '1' }, '/r', { ok: false, refusal: 'osv-scanner exit 2' }), { ok: false, report: 'osv-scanner exit 2', refusal: 'osv-scanner exit 2' })
+  })
+
+  it('residual-check prints the questions of step 8, the recommendation first and marked', () => {
+    const item = {
+      key: 'jsonwebtoken@8.5.1',
+      reachable: 'yes',
+      reachableWhy: 'src/index.js signs tokens',
+      breaking: [{ change: 'verify() rejects unsigned tokens', files: ['src/index.js'] }],
+      options: [{ kind: 'debt', what: 'record it', effort: 'small' }, { kind: 'major', what: 'update to 9.0.0', effort: 'small' }],
+      recommend: 'major'
+    }
+    const out = brief('residual-check', values, '/r', { ok: true, items: [item], next: 'n' })
+    assert.equal(out.report, ['jsonwebtoken@8.5.1: reachable yes - src/index.js signs tokens', '  breaking: verify() rejects unsigned tokens (src/index.js)', '  * major (small): update to 9.0.0', '  debt (small): record it'].join('\n'))
+    assert.deepEqual([out.items, out.file], [1, 'adf/changes/c/deps/residual.json'])
+    const refused = brief('residual-check', values, '/r', { ok: false, errors: ['a', 'b'], next: 'retry' })
+    assert.deepEqual(refused, { ok: false, report: 'a\nb', errors: ['a', 'b'], next: 'retry' })
+  })
+
+  it('apply --rulings with nothing to carry out prints what comes next and names no record', () => {
+    const out = brief('apply', { ...values, rulings: true }, '/r', { ok: true, steps: [], good: [], bad: [], commit: null, next: 'no ruling to carry out: run deps.mjs status --change c' })
+    assert.deepEqual(out, { ok: true, report: 'no ruling to carry out: run deps.mjs status --change c', commit: null, next: 'no ruling to carry out: run deps.mjs status --change c' })
+  })
+
+  it('check names the unpushed integration branch', () => {
+    const out = brief('check', {}, '/r', { ok: true, manager: 'npm', source: 'lockfile', stale: [], tools: { osvScanner: '/bin/osv' }, missing: [{ key: 'debt.root', proposal: 'docs/tech-debt' }], expired: [], integration: 'main', unpushed: true })
+    assert.match(out.report, /Missing: debt\.root\./)
+    assert.match(out.report, /The integration branch main has commits that origin\/main does not/)
+    assert.deepEqual([out.unpushed, out.missing], [true, [{ key: 'debt.root', proposal: 'docs/tech-debt' }]])
   })
 })

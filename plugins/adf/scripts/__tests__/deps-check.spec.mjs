@@ -8,7 +8,9 @@ import { join } from 'node:path'
 import { check } from '../lib/deps/check.mjs'
 import { DEFAULTS, depsOf, readSettings, setSetting } from '../lib/settings.mjs'
 import { run } from '../deps.mjs'
-import { git, host } from './git-host.mjs'
+import { commitIn, git, host } from './git-host.mjs'
+import { DEBT_ROOT_PROPOSAL } from '../lib/debt.mjs'
+import { readDebtRoot, setDebtRoot } from '../lib/registry.mjs'
 
 function project(pkg = { scripts: {} }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'adf-deps-check-')))
@@ -97,9 +99,60 @@ test('settings --set --commit commits the settings file alone', async () => {
   assert.equal(git(change, 'show', '--name-only', '--format=', 'HEAD'), 'adf/settings.json')
 })
 
+// P1, Ru9: on the main checkout a --commit refuses before it writes, so no dirty settings file is
+// left behind; in the change's worktree it commits, as settings.mjs set --commit does.
+test('settings --commit on the main checkout refuses before it writes anything', async () => {
+  const { root } = host()
+  await assert.rejects(run(['settings', '--set', '{"buildCommand":"npm run build"}', '--commit', '--root', root]), /is the main checkout/)
+  assert.equal(git(root, 'status', '--porcelain'), '')
+})
+
+// Ru10: archive places the report's debt in the debt store, so check asks for its root.
+test('check lists debt.root as missing, with the proposal of debt.mjs, until the registry sets it', () => {
+  const { change } = host()
+  writeFileSync(join(change, 'package-lock.json'), '{}')
+  writeFileSync(join(change, 'package.json'), JSON.stringify({ scripts: {} }))
+  const settings = { ...DEFAULTS, wholeSuiteCommand: 'npm test' }
+  assert.deepEqual(check(change, { settings, which: found }).missing, [{ key: 'debt.root', proposal: DEBT_ROOT_PROPOSAL }])
+  assert.equal(DEBT_ROOT_PROPOSAL, 'docs/tech-debt')
+  setDebtRoot(change, 'docs/debt')
+  assert.deepEqual(check(change, { settings, which: found }).missing, [])
+})
+
+test('settings --debt-root records the debt root and its index and commits them in the worktree', async () => {
+  const { change } = host()
+  const r = await run(['settings', '--debt-root', 'docs/tech-debt', '--commit', '--root', change])
+  assert.equal(r.ok, true)
+  assert.equal(readDebtRoot(change), 'docs/tech-debt')
+  assert.equal(r.commit, git(change, 'rev-parse', 'HEAD'))
+  assert.equal(git(change, 'log', '-1', '--format=%s'), 'docs(adf): record the debt root in the registry')
+  assert.deepEqual(git(change, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['.claude/adf-extensions.json', 'docs/tech-debt/index.md'])
+  assert.equal(git(change, 'status', '--porcelain'), '')
+})
+
+// Ru9, P29: a new change forks from the remote integration branch, so a local commit that is not
+// pushed would be missing from it.
+test('check reports unpushed while the integration branch is ahead of its remote', () => {
+  const { root } = host()
+  writeFileSync(join(root, 'package-lock.json'), '{}')
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: {} }))
+  const settings = { ...DEFAULTS, wholeSuiteCommand: 'npm test' }
+  const r0 = check(root, { settings, which: found })
+  assert.deepEqual([r0.unpushed, r0.integration], [false, 'develop'])
+  const remote = realpathSync(mkdtempSync(join(tmpdir(), 'adf-deps-remote-')))
+  execFileSync('git', ['init', '-q', '--bare', remote])
+  git(root, 'remote', 'add', 'origin', remote)
+  git(root, 'push', '-q', 'origin', 'develop')
+  assert.equal(check(root, { settings, which: found }).unpushed, false)
+  commitIn(root, 'b.txt', 'b\n', 'local')
+  assert.equal(check(root, { settings, which: found }).unpushed, true)
+  git(root, 'push', '-q', 'origin', 'develop')
+  assert.equal(check(root, { settings, which: found }).unpushed, false)
+})
+
 test('usage errors', async () => {
   await assert.rejects(run(['nope']), /usage/)
   await assert.rejects(run(['check', '--set', '{}']), /takes no --set/)
-  await assert.rejects(run(['settings']), /needs --set/)
+  await assert.rejects(run(['settings']), /needs --set <json patch> or --debt-root <path>/)
   await assert.rejects(run(['settings', '--set', '[]']), /JSON object/)
 })

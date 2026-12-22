@@ -15,6 +15,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join, relative } from 'node:path'
 
 export const ROOT_INDEX = 'index.md'
+// The debt root a command proposes when the registry sets none (/adf:init, deps.mjs check).
+export const DEBT_ROOT_PROPOSAL = 'docs/tech-debt'
 export const BLOCK_INDEX = 'index.md'
 export const ADF_BLOCK = 'adf'
 // The block ADF records lived in before the kind was renamed; read as kind `adf`, never written.

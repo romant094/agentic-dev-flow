@@ -475,6 +475,10 @@ test('suite.mjs, settings.mjs, deps.mjs, dup.mjs and plan.mjs check what they co
   const deps = `node /p/scripts/deps.mjs settings --set '{"maxRounds":2}' --root ${r.root}`
   assert.match(hook(`${deps} --commit`, '/').stderr, /adf\/settings\.json:1: /)
   assert.equal(hook(deps, '/').code, 0)
+  r.write('adf/debt/index.md', `${RU}\n`)
+  const debtRoot = `node /p/scripts/deps.mjs settings --debt-root adf/debt --root ${r.root}`
+  assert.match(hook(`${debtRoot} --commit`, '/').stderr, /adf\/debt\/index\.md:1: /)
+  assert.equal(hook(debtRoot, '/').code, 0)
   r.write('adf/changes/x/deps.md', `${RU}\n`)
   assert.match(hook(`node /p/scripts/deps.mjs commit --change x --root ${r.root}`, '/').stderr, /adf\/changes\/x\/deps\.md:1: /)
   assert.equal(hook(`node /p/scripts/deps.mjs status --change x --root ${r.root}`, '/').code, 0)
