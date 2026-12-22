@@ -3,9 +3,10 @@
 // names, and what to check. `report` reads the same installed versions (Ru7).
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { resolveRange } from '../review.mjs'
 import { depsOf, readSettings } from '../settings.mjs'
+import { CHANGES_DIR } from '../layout.mjs'
 import { depsSdd, readRecord, recordsDir } from './exec.mjs'
 import { parseLock, readText } from './lock.mjs'
 import { chooseManager, LOCKFILES } from './manager.mjs'
@@ -194,6 +195,35 @@ function lockChanges(before, after) {
   return lines
 }
 
+// The update records that applied something, in order: every loop round, then every `apply
+// --rulings` run. [{ file, label, record }].
+function updateRecords(root, change) {
+  let files = []
+  try {
+    files = readdirSync(recordsDir(root, change))
+  } catch {
+    return []
+  }
+  const rounds = files.map((f) => /^apply-r(\d+)\.json$/.exec(f)).filter(Boolean).sort((a, b) => Number(a[1]) - Number(b[1])).map((m) => ({ file: m[0], label: `Round ${m[1]}` }))
+  const runs = rulingRuns(root, change).map((n) => ({ file: rulingRecord(n), label: `Rulings run ${n}` }))
+  return [...rounds, ...runs].map((u) => ({ ...u, record: readRecord(root, change, u.file) ?? {} })).filter((u) => (u.record.good ?? []).length + (u.record.code ?? []).length > 0)
+}
+
+// The commit of an update: the first commit that added its record, which `apply` and `apply
+// --rulings` commit with the update. Null when no commit holds it.
+function commitOf(root, change, file) {
+  const path = join(CHANGES_DIR, change, 'deps', file)
+  const out = safeGit(root, 'log', '--format=%H', '--diff-filter=A', '--reverse', 'HEAD', '--', path)
+  return out?.split('\n').find(Boolean) ?? null
+}
+
+// The last build and suite steps of an update record that passed: the state the update left, since
+// a failed try is restored (N4). Their log names.
+function passedLogs(record) {
+  const last = (pattern) => (record.steps ?? []).filter((st) => st.status === 0 && pattern.test(st.name ?? '')).at(-1)
+  return [last(/-build$/), last(/-tests$/)].filter(Boolean).map((st) => basename(st.log ?? `${st.name}.log`))
+}
+
 export function reviewContext(root, change) {
   const manager = chooseManager(root, depsOf(readSettings(root)).packageManager).manager ?? 'npm'
   const view = installedView(root, change, manager)
@@ -215,15 +245,44 @@ export function reviewContext(root, change) {
   const named = new Set(fixes.flatMap((f) => updatedPackages(view, f).map((p) => p.name)))
   for (const e of entriesByKey(root, change).values()) named.add(e.package)
   const lock = LOCKFILES[manager]
+  // Each update with its commit, the build and suite that passed after it (N4), and the lock
+  // changes of its commit beyond the packages it names (N3): a change an update made is no
+  // unplanned change.
+  const explained = new Set()
+  const updates = updateRecords(root, change).map(({ file, label, record }) => {
+    const sha = commitOf(root, change, file)
+    const keys = [...(record.good ?? []), ...(record.code ?? [])]
+    const own = new Set(fixes.filter((f) => keys.includes(f.key)).flatMap((f) => updatedPackages(view, f).map((p) => p.name)))
+    const names = [...new Set(keys.map((k) => k.slice(0, k.lastIndexOf('@'))))]
+    const parts = [`- ${label} (${file}, commit ${sha === null ? 'none' : sha.slice(0, 7)}): ${names.map(quote).join(', ')}.`]
+    const logs = passedLogs(record)
+    parts.push(logs.length > 0 ? `The build and the whole suite passed after it: ${logs.join(', ')}.` : 'No passing build or suite is recorded for it.')
+    if (sha !== null) {
+      const beforeText = safeGit(root, 'show', `${sha}^:${lock}`)
+      const afterText = safeGit(root, 'show', `${sha}:${lock}`)
+      if (afterText !== null) {
+        const other = lockChanges(parseLock(manager, beforeText ?? ''), parseLock(manager, afterText)).filter((c) => !own.has(c.name))
+        for (const c of other) explained.add(c.name)
+        if (other.length > 0) parts.push(`Its other lock changes: ${other.map((c) => c.text).join('; ')}.`)
+      }
+    }
+    return parts.join(' ')
+  })
   const changed = view.base === null ? [] : (safeGit(root, 'diff', '--name-only', view.base, 'HEAD') ?? '').split('\n').filter(Boolean)
   const headText = safeGit(root, 'show', `HEAD:${lock}`)
-  const unplanned = changed.includes(lock) && headText !== null ? lockChanges(view.before ?? parseLock(manager, ''), parseLock(manager, headText)).filter((c) => !named.has(c.name)).map((c) => `- ${c.text}`) : []
+  const unplanned = changed.includes(lock) && headText !== null ? lockChanges(view.before ?? parseLock(manager, ''), parseLock(manager, headText)).filter((c) => !named.has(c.name) && !explained.has(c.name)).map((c) => `- ${c.text}`) : []
   return [
     '## Dependency changes',
     '',
     ...(updated.length ? updated : ['- none applied']),
     '',
     ...changelog,
+    '## Updates',
+    '',
+    'Each update with its commit, the build and whole suite that passed after it, and the lock changes its commit made beyond the packages it names.',
+    '',
+    ...(updates.length ? updates : ['- none']),
+    '',
     '## Not planned',
     '',
     ...(unplanned.length === 0 ? ['- none'] : unplanned),
@@ -231,10 +290,10 @@ export function reviewContext(root, change) {
     '## What to check',
     '',
     `- The lock file \`${lock}\` is part of this change, though the review filter leaves it out of the diff: the lists above are its changes. A finding about it names the lock file.`,
-    '- A version update whose build and whole suite pass needs no new test: report a missing test only for a behaviour change that the changelog names and no test covers.',
+    '- A dependency update whose build and whole suite passed after it (the Updates list says so) needs no new test unless the change edited code: the existing suite is its test. Report a missing test only for a code edit, or for a behaviour change that the changelog names and no test covers.',
     '- A behaviour change with no test: an updated package whose changelog or API changed and that no test covers.',
     '- An incomplete edit of a major update: a call site, a config or a type that still uses the old API.',
-    '- An unplanned change: a package in the Not planned list that no finding needed.',
+    '- An unplanned change: a package in the Not planned list, which no update of the audit made.',
     ''
   ].join('\n')
 }

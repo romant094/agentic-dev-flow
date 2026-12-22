@@ -93,7 +93,7 @@ test('a lock change that no plan names is listed as not planned', async () => {
   // of a plain version update.
   const check = text.slice(text.indexOf('## What to check')).replace(/\s+/g, ' ')
   assert.match(check, /The lock file `package-lock\.json` is part of this change, though the review filter leaves it out of the diff: the lists above are its changes\. A finding about it names the lock file\./)
-  assert.match(check, /A version update whose build and whole suite pass needs no new test: report a missing test only for a behaviour change that the changelog names and no test covers\./)
+  assert.match(check, /needs no new test unless the change edited code: the existing suite is its test\. Report a missing test only for a code edit, or for a behaviour change that the changelog names and no test covers\./)
   const out = await run(['review-context', '--change', 'add-x', '--root', change], { cwd: change })
   assert.equal(out.ok, true)
   assert.equal(readFileSync(out.file, 'utf8'), text)
@@ -117,4 +117,34 @@ test('a code ruling and an introduced site count as applied, with the kind the r
   assert.doesNotMatch(text, /no plan entry/)
   assert.match(text, /## Not planned\n\n- none\n/)
   assert.deepEqual(appliedFixes(change, 'add-x').map((x) => [x.key, x.kind, x.entry.keys]), [['qs@1.0.0', 'override', ['qs@1.0.0#GHSA-qs']], ['pp@1.0.0', 'patch', ['pp@1.0.0#GHSA-pp']]])
+})
+
+// N3, N4: the third pilot's reviewer flagged the lock changes of the jsonwebtoken 9 update as
+// unplanned, and the major update as untested, though the build and the whole suite passed after
+// it. The context now ties each lock change to the update commit that made it, and states the
+// build and the suite of each update with their logs.
+test('each lock change is tied to the update that made it, and each update states its build and suite (N3, N4)', async () => {
+  const { root, change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n' })
+  commitIn(root, 'package-lock.json', lockText('npm', { jsonwebtoken: '8.5.1', 'lodash.includes': '4.3.0', semver: '5.7.2', other: '1.0.0' }))
+  git(change, 'merge', '-q', 'develop')
+  const deps = join(change, 'adf', 'changes', 'add-x', 'deps')
+  const step = (name) => ({ name, command: name.endsWith('build') ? 'npm run build' : 'npm test', status: 0, log: `adf/changes/add-x/deps/logs/${name}.log`, tail: [] })
+  records(change, {
+    'plan-r1.json': { entries: [{ key: 'jsonwebtoken@8.5.1', package: 'jsonwebtoken', version: '8.5.1', target: '9.0.0', kind: 'major' }] },
+    'decisions.json': { rulings: [{ key: 'jsonwebtoken@8.5.1', kind: 'major', note: '', run: 0 }] },
+    'apply-rulings-1.json': { good: ['jsonwebtoken@8.5.1'], code: [], bad: [], kinds: { 'jsonwebtoken@8.5.1': 'major' }, steps: [step('rulings-build'), step('rulings-tests'), { ...step('rulings-apply-build'), status: 1 }, step('rulings-apply-restore'), step('rulings-apply-bisect-1-build'), step('rulings-apply-bisect-1-tests')], commit: null }
+  })
+  // The update commit holds the lock and its record, as apply --rulings commits them.
+  writeFileSync(join(change, 'package-lock.json'), lockText('npm', { jsonwebtoken: '9.0.0', semver: '7.6.3', other: '1.0.0' }))
+  git(change, 'add', 'package-lock.json', join(deps, 'apply-rulings-1.json'))
+  git(change, 'commit', '-qm', 'fix(deps): apply the rulings')
+  const sha = git(change, 'rev-parse', 'HEAD').slice(0, 7)
+  // A later lock change that no update made.
+  commitIn(change, 'package-lock.json', lockText('npm', { jsonwebtoken: '9.0.0', semver: '7.6.3', other: '1.1.0' }))
+  const text = reviewContext(change, 'add-x')
+  const updates = text.slice(text.indexOf('## Updates'), text.indexOf('## Not planned')).replace(/\s+/g, ' ')
+  assert.match(updates, new RegExp(`- Rulings run 1 \\(apply-rulings-1\\.json, commit ${sha}\\): \`jsonwebtoken\`\\. The build and the whole suite passed after it: rulings-apply-bisect-1-build\\.log, rulings-apply-bisect-1-tests\\.log\\. Its other lock changes: lodash\\.includes: 4\\.3\\.0 -> none; semver: 5\\.7\\.2 -> 7\\.6\\.3\\.`))
+  assert.match(text, /## Not planned\n\n- other: 1\.0\.0 -> 1\.1\.0\n\n/)
+  const check = text.slice(text.indexOf('## What to check')).replace(/\s+/g, ' ')
+  assert.match(check, /A dependency update whose build and whole suite passed after it \(the Updates list says so\) needs no new test unless the change edited code/)
 })
