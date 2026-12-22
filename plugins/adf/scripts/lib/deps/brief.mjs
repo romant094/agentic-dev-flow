@@ -47,7 +47,8 @@ export function brief(command, values, root, result) {
         ...(result.missing.length ? [`Missing: ${result.missing.map((m) => m.key).join(', ')}.`] : []),
         ...(result.expired.length ? [`Expired: ${result.expired.map((e) => `${e.kind} ${e.key} (until ${e.until})`).join(', ')}.`] : []),
         ...(result.unpushed ? [`The integration branch ${result.integration} has commits that origin/${result.integration} does not: a new change forks from origin, so push it first.`] : []),
-        ...(result.ask ? [result.ask.question] : [])
+        ...(result.ask ? [result.ask.question] : []),
+        ...(result.refusal ? [result.refusal] : [])
       ]
       return { ok: result.ok, report: lines.join('\n'), ...pick(result, ['manager', 'source', 'stale', 'missing', 'expired', 'integration', 'unpushed', 'ask', 'refusal']) }
     }
@@ -83,6 +84,8 @@ export function brief(command, values, root, result) {
       if (values.rulings) {
         // Only a run with nothing to carry out writes no record; it says what comes next.
         if (result.next !== undefined) return { ok: result.ok, report: result.next, commit: null, next: result.next }
+        // A staged run whose build or suite failed writes no record: its refusal names the log.
+        if (result.good === undefined) return { ok: false, report: result.refusal, refusal: result.refusal }
         const n = Math.max(0, ...rulingRuns(root, change))
         const report = `Rulings run ${n}: good ${list(result.good)}${result.code?.length ? `, code ${list(result.code)}` : ''}, bad ${list(result.bad.map(badText))}; commit ${short(result.commit) ?? 'none'}.${result.refusal ? `\n${result.refusal}` : ''}`
         return { ok: result.ok, report, ...pick(result, ['good', 'code', 'bad', 'commit', 'rescanRound', 'refusal']), file: join(deps, rulingRecord(n)) }

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { run } from '../deps.mjs'
+import { main, run } from '../deps.mjs'
 import { rulingSites } from '../lib/deps/sites.mjs'
 import { lockText, managerStub } from './deps-locks.mjs'
 import { BERRY_LOCK, commitIn, git, host } from './git-host.mjs'
@@ -323,6 +323,12 @@ describe('deps.mjs stage, apply --rulings and unstage', () => {
     assert.equal(git(change, 'rev-parse', 'HEAD'), head)
     assert.equal(JSON.parse(readFileSync(join(change, 'package.json'), 'utf8')).dependencies.minimist, '^2.0.0')
     assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), true)
+    // Review 1: the CLI prints the refusal with its log, and names no record (this run wrote none).
+    const printed = await main(['apply', '--rulings', '--change', 'add-x', '--root', change], { runner: manager(calls, ['npm test']) })
+    assert.equal(printed.ok, false)
+    assert.match(printed.report, /staged-tests failed: exit 1, log adf\/changes\/add-x\/deps\/logs\/staged-tests\.log/)
+    assert.equal(printed.refusal, printed.report)
+    assert.equal(printed.file, undefined)
   })
 
   it('unstage restores package.json and the lock file and installs them', async () => {

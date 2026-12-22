@@ -363,4 +363,32 @@ describe('brief.mjs', () => {
     assert.match(out.report, /The integration branch main has commits that origin\/main does not/)
     assert.deepEqual([out.unpushed, out.missing], [true, [{ key: 'debt.root', proposal: 'docs/tech-debt' }]])
   })
+
+  // Review 1: every ok: false shape each command returns prints its refusal, its errors or its
+  // report, never a crash. The shapes are those of lib/deps and deps.mjs.
+  it('every ok: false shape of every command prints a report', () => {
+    const step = { name: 'x-tests', command: 'npm test', status: 1, log: 'adf/changes/c/deps/logs/x-tests.log', tail: ['boom'] }
+    const thrown = { ok: false, refusal: 'refused, log adf/changes/c/deps/logs/r1-scan.log' }
+    const shapes = [
+      ['check', {}, { ok: false, manager: null, source: null, stale: [], tools: { osvScanner: null }, missing: [], expired: [], integration: null, unpushed: false, refusal: 'osv-scanner is not on the PATH' }, /osv-scanner is not on the PATH/],
+      ['check', {}, { ok: false, manager: null, source: null, stale: [], tools: { osvScanner: '/b' }, missing: [], expired: [], integration: null, unpushed: false, ask: { question: 'npm or yarn?', options: ['npm', 'yarn'] } }, /npm or yarn\?/],
+      ['isolate', {}, { ok: false, removed: [], report: 'two lock files' }, /two lock files/],
+      ['isolate', {}, { ok: false, removed: ['node_modules'], install: step, report: 'the clean install failed: exit 1, log l' }, /clean install failed/],
+      ['baseline', {}, { ok: false, commit: 'abc', build: null, tests: step, report: 'the project fails before any update: x-tests exit 1' }, /fails before any update/],
+      ['tests', {}, { ok: false, command: 'npm test', commit: 'abcdef0', status: 1, output: 'boom' }, /exit 1\.\nboom/],
+      ['apply', { round: '1' }, { ok: false, round: 1, steps: [step], good: [], bad: [{ key: 'a@1.0.0', log: step.log }], commit: null }, /bad a@1\.0\.0 \(log adf\/changes\/c\/deps\/logs\/x-tests\.log\)/],
+      ['apply', { rulings: true }, { ok: false, steps: [step], refusal: 'staged-tests failed: exit 1, log l' }, /staged-tests failed/],
+      ['apply', { rulings: true }, { ok: false, steps: [step], good: [], bad: [{ key: 'a@1.0.0', why: 'lock unchanged' }], commit: null, refusal: 'the rulings failed' }, /a@1\.0\.0 \(lock unchanged\)[\s\S]*the rulings failed/],
+      ['apply', { rulings: true }, { ok: false, round: 1, rescanRound: 3, steps: [step], good: [], code: [], bad: [{ key: 'a@1.0.0', log: 'l' }], kinds: {}, commit: null, refusal: 'x-tests failed: log l' }, /x-tests failed: log l/],
+      ['stage', {}, { ok: false, steps: [step], refusal: 'stage-update-1 failed: exit 1, log l; package.json and the lock file are restored' }, /restored/],
+      ['residual-check', {}, { ok: false, errors: ['e1'], next: 'retry once' }, /e1/],
+      ['decide', {}, { ok: false, errors: ['a@1.0.0 has no ruling'] }, /has no ruling/],
+      ...['scan', 'plan', 'apply', 'stage', 'unstage', 'residual-input', 'residual-check', 'decide', 'converge', 'report', 'isolate', 'baseline', 'tests'].map((c) => [c, { round: '1' }, thrown, /refused, log adf\/changes\/c\/deps\/logs\/r1-scan\.log/])
+    ]
+    for (const [command, extra, result, shown] of shapes) {
+      const out = brief(command, { ...values, ...extra }, '/r', result)
+      assert.equal(out.ok, false, command)
+      assert.match(out.report, shown, `${command}: ${out.report}`)
+    }
+  })
 })
