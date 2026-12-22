@@ -152,8 +152,13 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
 6. **`plan`.** For the whole graph at once: the target, the lowest safe version: the lowest
    published release at or above the fix of every advisory of the site that no known advisory of
    the package affects (the registry's versions and the OSV API's advisories of the package, one
-   query each per package and round, logged; on a failure the lowest fix, with `targetCheck:
-   "failed"` and the reason); the update kind; for a transitive package, `refresh`, then `parent` (each root ancestor from the
+   query each per package and round, logged; the OSV query is a POST from Node's `fetch`, with no
+   shell, and follows `next_page_token` up to 10 pages; each call stops after 30 s; on a failure,
+   a timeout or more pages the lowest fix, with `targetCheck: "failed"` and the reason; a raised
+   target records `lowestFix: { version, advisory }`, the advisory that sets the lowest fix, and
+   `unsafeBy`, the advisories that hold the releases passed over); the OSV ranges are read as the
+   OSV reference pseudocode reads them: events sorted by version, `limit` honored; the update
+   kind; for a transitive package, `refresh`, then `parent` (each root ancestor from the
    lock file to the newest version in its major, from the registry), then an override
    (`overrides` for npm, `pnpm.overrides`, `resolutions` for yarn). The override key pins the
    vulnerable copy only: the bare name with one installed version (npm ignores `name@version`
@@ -165,7 +170,9 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    outside the member's range ends in the residual as `lock-unchanged` (a known limit, pinned by
    a test in `deps-plan.spec.mjs`).
    The `hold` and `exclude` rules apply here. A major update and a finding with no fix go to the
-   residual after their `parent` round; they are never applied in the loop.
+   residual after their `parent` round; they are never applied in the loop. A site that is no
+   gate finding and has only a major fix or none is recorded under the plan's `skipped`: judged,
+   with no update and no ruling.
 7. **`apply`.** All patch and minor updates of the round in one batch, through the project's
    package manager; then the build and the whole suite. On a pass, one commit. On a failure, the
    script restores `package.json` and the lock file and bisects the batch: it halves the batch
@@ -178,7 +185,7 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    entry (`parentCheck`) and tried again in the next round.
 8. **`converge`.** A new scan, compared with the last. The next step is `round` while the gate
    holds findings and the round closed at least one, or while a site of any class has a patch or
-   minor fix that no plan tried (`untried`); `residual` when a round closed none, or at
+   minor fix that no plan judged (`untried`; a `skipped` site is judged); `residual` when a round closed none, or at
    `deps.maxRounds` (default 5); `done` when the gate is clean, no such site is left and no
    residual is left. New findings that an update brought in enter the next `plan` like any
    other; `introduced` lists the new sites of every class.
@@ -186,8 +193,9 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
    finding, its plan entry, the advisory text, the changelog range of a major update, and the
    project's import sites of the package (a grep, run by the script). One read-only agent,
    `deps-residual`, replies in `schema/deps-residual.schema.json`: per finding, the breaking
-   changes and the code they touch, whether the vulnerable code is reachable, and the options
-   with a recommendation. Options: `major` (update with code edits), `override`, `patch`
+   changes and the code they touch, whether the update needs code edits (`edits`, the agent's
+   judgement), whether the vulnerable code is reachable, and the options with a recommendation.
+   The prompt names the worktree root that the paths of the items are relative to. Options: `major` (update with code edits), `override`, `patch`
    (`patch-package` or the manager's own patch command), `fork`, `replace`, `not_affected`
    (with an OpenVEX justification when it is the recommendation), `debt`. The prompt holds only
    the open findings, and `residual.json` keeps the earlier judgments. `residual-check` checks the reply; an invalid reply
@@ -207,19 +215,23 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
     deleted, and `report` reads every run. After each run, a new scan comes first, then
     `status` names the next step: a fix that ran and left its finding open goes back to the
     rulings on that scan. The session stages a `major` or `override` update when the residual
-    reply lists project files under its breaking changes.
+    reply sets `edits` true for its item, and `decide` then names `stage` before `apply
+    --rulings`; files under the breaking changes alone are no reason.
 12. **Report.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
     one debt entry per site, for a `debt` ruling or an open Medium or Low finding, at the worst
     class of the site's findings, with its due date; an entry due earlier supersedes the site's open one, and a `not_affected` site gets none.
     The reason of an open Medium or Low finding comes from the records: `not tried`, `tried,
-    <why>`, `no fix` or `major only`. The report writes each entry to the debt store itself (block
+    <why>`, `no fix` or `major only` (also for a site the last plan judged `none` or `major`). A
+    parent bump's reason names the parents' moves, and a broken update names its apply record in
+    the change, never a log path, which the archive does not keep. The report writes each entry to the debt store itself (block
     `deps`, the due date in the `Due` column, idempotent on a re-run) and resolves its ledger
     record as `tech-debt` at the store id; with no `debt.root` it refuses and names the route. The
     Summary lists the same debt entries the report prints. `deps.mjs commit` then commits
     `deps.md`, the records and the debt store, before the review, so the review sees them. The
     review record names `/adf:deps-audit <name>` as the next step.
 13. **Verify.** See D7.
-14. **End.** The archive steps of the quick path; the session names `/adf:land` only when the
+14. **End.** The archive preflight (`preflight.mjs --phase archive`) and the archive steps of the
+    quick path, as the archive instruction states them; the session names `/adf:land` only when the
     archive report names it. After the reviewed commit, only `review.md`
     is committed, so the archive's check passes; a flow test drives the whole order through
     that check. An archive refusal stops the session: it is not a resume point.
@@ -253,12 +265,14 @@ Archive requires a PASS `review.md`, so the verification is that round, not a se
 `deps.mjs review-context` adds a section to the reviewer's payload: each updated package with the
 version the lock file holds (the planned target too when it differs, and the parents of a parent
 bump), the changelog range of each updated package (from, to, and the repository URL from the
-installed `package.json` when there is one; nothing is fetched), the lock-file changes that no plan
-entry names (npm, pnpm and yarn locks), and what to check: behaviour that
+installed `package.json` when there is one; nothing is fetched), each update record with its
+commit, the build and the whole suite that passed after it (their logs) and the lock changes its
+commit made beyond the packages it names, the lock-file changes that no plan entry names and no
+update commit made (npm, pnpm and yarn locks), and what to check: behaviour that
 changed with no test that covers it (such as a new default), code edits of a major update that
 look incomplete, and unplanned dependency changes. It also states that the lock file is in the
-review's scope, though the review filter leaves it out of the diff, and that a version update
-whose build and suite pass needs no new test. The findings use the existing review schema; a
+review's scope, though the review filter leaves it out of the diff, and that a dependency update
+whose build and whole suite passed after it needs no new test unless the change edited code. The findings use the existing review schema; a
 blocking finding goes back to the session to fix, then `deps.mjs tests` runs the build and the
 suite again. A finding whose fix changes a version or an override goes back to the rulings and
 `apply --rulings`, because only `deps.mjs` installs; `report` and `commit` then run again before

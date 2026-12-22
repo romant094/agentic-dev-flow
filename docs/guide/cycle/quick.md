@@ -89,7 +89,7 @@ A quick change has one review round. The session dispatches the reviewer and fix
 
 ## The end
 
-The session writes `## Summary`: what was wrong, what changed, the tests run and the result of the review. It leaves the summary uncommitted, because the end commits it with the move. It then runs the steps of [/adf:archive](archive.md) one at a time. The `merge` step is skipped, with the reason `quick task`. The step `merge-local` asks you first.
+The session writes `## Summary`: what was wrong, what changed, the tests run and the result of the review. It leaves the summary uncommitted, because the end commits it with the move. It then runs the archive preflight (`preflight.mjs --phase archive`) and the steps of [/adf:archive](archive.md) one at a time. The `merge` step is skipped, with the reason `quick task`. The step `merge-local` asks you first.
 
 The command pushes nothing itself. At the end it shows a report. It tells you to run `/adf:land <name>` after the merge request is merged.
 
