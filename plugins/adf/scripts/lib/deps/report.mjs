@@ -238,9 +238,13 @@ export function report(root, change, { today = today10(), env = process.env } = 
     const due = DUE.exec(record.what)?.[1] ?? null
     const base = record.what.replace(DUE, '')
     const name = base.slice(0, base.split(' ')[0].lastIndexOf('@'))
-    const { entry } = addEntry(tree, { block: DEBT_BLOCK, title: `${base}, ${record.reason}`, anchors: [anchorOf(root, last.manager ?? 'npm', name)], class: 'debt', source: change, covers: DEBT_COVERS, due })
+    // The site, its ids separated by ", ", and the reason after " — ": two separators that differ
+    // (wave 3b). The ledger record keeps its own `what` form.
+    const [siteKey, idList = ''] = base.split(' ')
+    const shown = `${siteKey}${idList ? ` ${idList.split(',').join(', ')}` : ''}`
+    const { entry } = addEntry(tree, { block: DEBT_BLOCK, title: `${shown} — ${record.reason}`, anchors: [anchorOf(root, last.manager ?? 'npm', name)], class: 'debt', source: change, covers: DEBT_COVERS, due })
     if (placedAt(record) !== entry.id) appendRecord(root, change, 'resolve', { debt: record.id, as: 'tech-debt', where: entry.id }, { env })
-    debts.push(`${base}: due ${due ?? 'none'}, ${record.reason} (${entry.id})`)
+    debts.push(`${shown}: due ${due ?? 'none'}, ${record.reason} (${entry.id})`)
   }
 
   // VEX.

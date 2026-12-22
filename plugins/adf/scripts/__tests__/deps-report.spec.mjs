@@ -84,9 +84,9 @@ describe('deps.mjs report', () => {
     // The debt store holds one entry per debt, with its due date; the ledger places each there (N9, N12).
     const store = listTree(join(h.change, 'docs/tech-debt')).entries
     assert.deepEqual(store.map((e) => [e.id, e.title, e.anchors, e.class, e.source, e.due]), [
-      ['deps-01', 'dbt@1.0.0 GHSA-dbt, runtime-high: no fix yet', ['package-lock.json'], 'debt', 'add-x', '2027-01-13'],
-      ['deps-02', 'med@1.0.0 GHSA-med, runtime-medium: open after the last scan; no fix', ['package-lock.json'], 'debt', 'add-x', '2027-03-14'],
-      ['deps-03', 'low@1.0.0 GHSA-low, runtime-low: open after the last scan; no fix', ['package-lock.json'], 'debt', 'add-x', '2027-06-12']
+      ['deps-01', 'dbt@1.0.0 GHSA-dbt — runtime-high: no fix yet', ['package-lock.json'], 'debt', 'add-x', '2027-01-13'],
+      ['deps-02', 'med@1.0.0 GHSA-med — runtime-medium: open after the last scan; no fix', ['package-lock.json'], 'debt', 'add-x', '2027-03-14'],
+      ['deps-03', 'low@1.0.0 GHSA-low — runtime-low: open after the last scan; no fix', ['package-lock.json'], 'debt', 'add-x', '2027-06-12']
     ])
     assert.deepEqual(listRecords(h.change, 'add-x', { unresolvedOnly: true }).filter((r) => r.kind === 'debt'), [])
     assert.deepEqual(listRecords(h.change, 'add-x').filter((r) => r.kind === 'resolve').map((r) => [r.debt, r.as, r.where]), [['debt-1', 'tech-debt', 'deps-01'], ['debt-2', 'tech-debt', 'deps-02'], ['debt-3', 'tech-debt', 'deps-03']])
@@ -260,7 +260,9 @@ describe('deps.mjs report', () => {
     const again = await report(h)
     assert.equal(again.ok, true, again.refusal)
     assert.equal(again.added, 1)
-    assert.deepEqual(again.debts, ['mm@1.0.0 GHSA-mm,GHSA-mm-m: due 2027-01-13, runtime-high: no fix (deps-02)'])
+    assert.deepEqual(again.debts, ['mm@1.0.0 GHSA-mm, GHSA-mm-m: due 2027-01-13, runtime-high: no fix (deps-02)'])
+    // Wave 3b (pilot 4, A2): the ids are separated by ", ", the reason follows after " — ".
+    assert.deepEqual(listTree(join(h.change, 'docs/tech-debt')).entries.map((e) => e.title), ['mm@1.0.0 GHSA-mm, GHSA-mm-m — runtime-high: no fix'])
     const records = listRecords(h.change, 'add-x')
     assert.deepEqual(records.filter((r) => r.kind === 'resolve').map((r) => [r.debt, r.as, r.where]), [['debt-1', 'tech-debt', 'deps-01'], ['debt-1', 'accepted', 'superseded by debt-2'], ['debt-2', 'tech-debt', 'deps-02']])
     assert.match(records.find((r) => r.id === 'debt-2').reason, /^runtime-high: no fix/)
