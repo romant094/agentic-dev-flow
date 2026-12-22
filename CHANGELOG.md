@@ -6,7 +6,17 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A version is the package version in `.claude-plugin/marketplace.json`, and its tag is `v<version>`.
 It lists the changes to the flow and its plugins. A change to the documentation alone is not listed and is not a release.
 
-## [Unreleased]
+## [0.24.0] — 2026-12-22
+
+### Upgrade from 0.23.0
+
+Run `/adf:update`. It adds the `.gitignore` line `adf/changes/**/deps/logs/`. A project that does not
+run `/adf:deps-audit` needs nothing else.
+
+- To run `/adf:deps-audit`, put `osv-scanner` version 2 on your PATH. `deps.mjs check` gives the
+  install command when it is missing. The audit asks for the package manager, the build command and
+  the debt root on its first run, and records each answer in the change's branch.
+- `adf-english-check` 0.9.1 knows the commits of `deps.mjs`.
 
 ### Added
 
