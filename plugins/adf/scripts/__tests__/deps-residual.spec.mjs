@@ -58,8 +58,9 @@ describe('deps.mjs residual-input', () => {
     assert.deepEqual(items[1].imports, [{ file: 'src/a.js', line: 2 }])
     assert.equal(items[2].log, 'adf/changes/add-x/deps/logs/r1-bisect-1-tests.log')
     assert.deepEqual(items[0].ids, ['GHSA-minimist'])
-    assert.equal(items[0].advisory, 'Prototype pollution\n\nDetails.')
-    assert.equal(items[1].advisory, null)
+    assert.deepEqual(items[0].advisories, [{ id: 'GHSA-minimist', text: 'Prototype pollution\n\nDetails.' }])
+    assert.deepEqual(items[1].advisories, [])
+    assert.equal('advisory' in items[0], false)
     assert.match(text, /## Reply schema/)
     // P17: the reply file is the one file the agent writes, and it gets no dispatch rule.
     assert.match(text.replace(/\s+/g, ' '), /Edit no file of the project, commit nothing, and dispatch no agent\. The one file you write is the reply file/)
@@ -72,6 +73,18 @@ describe('deps.mjs residual-input', () => {
     assert.doesNotMatch(text, /The input file/)
     // N1: the reply says per item whether the update needs code edits.
     assert.match(text, /`edits`/)
+  })
+
+  // Wave 3b (pilot 4, A1): a site with three advisories gave the agent the text of one only.
+  it('an item carries the text of every advisory of its site, each cut at 2000 characters and marked so', async () => {
+    const { change } = setup({ residual: [entry('jwt', { keys: ['jwt@1.0.0#GHSA-a', 'jwt@1.0.0#GHSA-b', 'jwt@1.0.0#GHSA-c'] })] })
+    const scan = join(change, 'adf/changes/add-x/deps/scan-r1.json')
+    const f = (id, advisory) => ({ key: `jwt@1.0.0#${id}`, package: 'jwt', version: '1.0.0', ids: [id], class: 'runtime-high', gate: true, advisory })
+    write(scan, JSON.stringify({ round: 1, findings: [f('GHSA-a', 'Key types.'), f('GHSA-b', 'x'.repeat(2500)), f('GHSA-c', null)] }))
+    const out = await go(change, 'residual-input')
+    const items = JSON.parse(/## Items\n\n```json\n([\s\S]*?)\n```/.exec(readFileSync(out.file, 'utf8'))[1])
+    assert.deepEqual(items[0].advisories, [{ id: 'GHSA-a', text: 'Key types.' }, { id: 'GHSA-b', text: 'x'.repeat(2000), cut: true }])
+    assert.match(readFileSync(out.file, 'utf8').replace(/\s+/g, ' '), /`advisories` lists the text of each advisory of the item/)
   })
 
   it('no residual answers empty and names the next step', async () => {

@@ -11,11 +11,12 @@ reason: `major` (the fix is in a higher major version), `none` (no fixed version
 finding in after the last plan), `override-ambiguous` (no override key can pin this copy
 alone, for example a workspace member depends on it) or `lock-unchanged` (the update ran, but
 the lock file still holds the vulnerable version). `imports` lists
-where the project loads the package. `advisory` holds the advisory text, or `null`.
+where the project loads the package. `advisories` lists the text of each advisory of the item,
+with its `id`; `cut` is true when the text was cut at 2000 characters.
 
 For each item, in this order:
 
-1. Judge reachability. Read the files in `imports` and the advisory. Set `reachable` to `yes`,
+1. Judge reachability. Read the files in `imports` and every advisory. Set `reachable` to `yes`,
    `no` or `unknown`, and say why in `reachableWhy`.
 2. Find the breaking changes between `version` and `target`. Read the package's changelog or
    release notes. List each change in `breaking`, with the project files it touches in `files`.

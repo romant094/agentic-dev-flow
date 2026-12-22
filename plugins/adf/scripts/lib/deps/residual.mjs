@@ -43,14 +43,17 @@ export function importSites(root, name) {
     .slice(0, MAX_IMPORTS)
 }
 
-// The sites that need a ruling (sites.mjs), each with its import sites and the advisory text the
-// scan keeps, or null.
+// The sites that need a ruling (sites.mjs), each with its import sites and the text of every
+// advisory of the site that the scan keeps (wave 3b): [{ id, text, cut? }], each text cut at
+// MAX_ADVISORY characters, `cut: true` when it was.
 export function residualItems(root, change) {
   const scan = readRecord(root, change, `scan-r${lastScanRound(root, change)}.json`)
   return rulingSites(root, change).map((site) => {
     const findings = (scan?.findings ?? []).filter((f) => site.keys.includes(f.key))
-    const text = findings.map((f) => f.advisory ?? null).find((a) => typeof a === 'string' && a !== '') ?? null
-    return { ...site, advisory: text === null ? null : text.slice(0, MAX_ADVISORY), imports: importSites(root, site.package) }
+    const advisories = findings
+      .filter((f) => typeof f.advisory === 'string' && f.advisory !== '')
+      .map((f) => ({ id: f.ids?.[0] ?? String(f.key).split('#')[1] ?? f.key, text: f.advisory.slice(0, MAX_ADVISORY), ...(f.advisory.length > MAX_ADVISORY ? { cut: true } : {}) }))
+    return { ...site, advisories, imports: importSites(root, site.package) }
   })
 }
 
