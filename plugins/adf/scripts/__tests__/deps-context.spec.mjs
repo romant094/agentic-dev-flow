@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { run } from '../deps.mjs'
-import { repositoryUrl, reviewContext } from '../lib/deps/context.mjs'
+import { appliedFixes, repositoryUrl, reviewContext } from '../lib/deps/context.mjs'
 import { lockText } from './deps-locks.mjs'
 import { commitIn, git, host } from './git-host.mjs'
 
@@ -93,4 +93,23 @@ test('a lock change that no plan names is listed as not planned', async () => {
   assert.equal(out.ok, true)
   assert.equal(readFileSync(out.file, 'utf8'), text)
   assert.match(out.file, /\.superpowers\/sdd\/add-x\/deps\/review-context\.md$/)
+})
+
+test('a code ruling and an introduced site count as applied, with the kind the run carried out (review 2, 3, 4)', async () => {
+  const { root, change } = host({ '.adf.json': '{"base":"develop","schema":"deps"}\n' })
+  commitIn(root, 'package-lock.json', lockText('npm', { pp: '1.0.0', qs: '1.0.0' }))
+  git(change, 'merge', '-q', 'develop')
+  commitIn(change, 'package-lock.json', lockText('npm', { pp: '1.0.0', qs: '2.0.1' }))
+  const f = (name) => ({ key: `${name}@1.0.0#GHSA-${name}`, package: name, version: '1.0.0', ids: [`GHSA-${name}`], class: 'runtime-high', gate: true })
+  records(change, {
+    'scan-r1.json': { round: 1, manager: 'npm', findings: [f('pp'), f('qs')] },
+    // qs is ruled debt now; the run carried out an override.
+    'decisions.json': { rulings: [{ key: 'qs@1.0.0', kind: 'debt', note: '', run: 1 }, { key: 'pp@1.0.0', kind: 'patch', note: '', run: 0 }] },
+    'apply-rulings-1.json': { good: ['qs@1.0.0'], code: ['pp@1.0.0'], kinds: { 'qs@1.0.0': 'override', 'pp@1.0.0': 'patch' }, bad: [] }
+  })
+  const text = reviewContext(change, 'add-x')
+  assert.match(text, /## Dependency changes\n\n- `qs` 1\.0\.0 → 2\.0\.1 \(override\)\n- `pp` 1\.0\.0 → still at 1\.0\.0 \(patch\)\n/)
+  assert.doesNotMatch(text, /no plan entry/)
+  assert.match(text, /## Not planned\n\n- none\n/)
+  assert.deepEqual(appliedFixes(change, 'add-x').map((x) => [x.key, x.kind, x.entry.keys]), [['qs@1.0.0', 'override', ['qs@1.0.0#GHSA-qs']], ['pp@1.0.0', 'patch', ['pp@1.0.0#GHSA-pp']]])
 })

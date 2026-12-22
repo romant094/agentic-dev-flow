@@ -128,21 +128,30 @@ export function report(root, change, { today = today10(), env = process.env } = 
   for (const r of rulings.filter((x) => x.kind === 'debt' && findingsOf(x.key).length > 0)) {
     wanted.set(r.key, { key: r.key, ids: idsOf(r.key), days: DUE_DAYS[classOf(r.key)] ?? GATE_DAYS, reason: `${classOf(r.key)}: ${r.note || 'ruled debt'}` })
   }
-  const open = last.findings.filter((f) => !f.rule && (f.class === 'runtime-medium' || f.class === 'runtime-low') && !wanted.has(site(f)))
+  // A not_affected site's VEX statement lists every id of the site, so none of them is debt.
+  const notAffected = new Set(rulings.filter((r) => r.kind === 'not_affected').map((r) => r.key))
+  const open = last.findings.filter((f) => !f.rule && (f.class === 'runtime-medium' || f.class === 'runtime-low') && !wanted.has(site(f)) && !notAffected.has(site(f)))
   const bySite = new Map()
   for (const f of open) bySite.set(site(f), [...(bySite.get(site(f)) ?? []), f])
   for (const [key, list] of bySite) {
     const cls = worst(list)
     wanted.set(key, { key, ids: [...new Set(list.flatMap((f) => f.ids))].sort(), days: DUE_DAYS[cls], reason: `${cls}: open after the last scan, no patch or minor update closed it` })
   }
-  // A site that has an unresolved debt entry already gets no second one.
-  const existing = new Set(listRecords(root, change, { unresolvedOnly: true }).filter((r) => r.kind === 'debt').map((r) => r.what.split(' ')[0]))
+  // One open debt entry per site (Ru6): a site's open entry stays while it is due as early as the
+  // new one; a new entry due earlier (a worse class) takes the ids of both and supersedes it.
+  const DUE = / \(due (\d{4}-\d{2}-\d{2})\)$/
+  const existing = new Map(listRecords(root, change, { unresolvedOnly: true }).filter((r) => r.kind === 'debt').map((r) => [r.what.split(' ')[0], r]))
   const debts = []
   for (const w of wanted.values()) {
-    const base = `${w.key} ${w.ids.join(',')}`.trim()
-    if (existing.has(w.key)) continue
-    existing.add(w.key)
-    appendRecord(root, change, 'debt', { what: `${base} (due ${addDays(today, w.days)})`, reason: w.reason }, { env })
+    const due = addDays(today, w.days)
+    const old = existing.get(w.key)
+    const oldDue = old ? (DUE.exec(old.what)?.[1] ?? null) : null
+    if (old && (oldDue === null || oldDue <= due)) continue
+    const oldIds = old ? (old.what.replace(DUE, '').split(' ')[1] ?? '').split(',').filter(Boolean) : []
+    const base = `${w.key} ${[...new Set([...w.ids, ...oldIds])].sort().join(',')}`.trim()
+    const { record } = appendRecord(root, change, 'debt', { what: `${base} (due ${due})`, reason: w.reason }, { env })
+    if (old) appendRecord(root, change, 'resolve', { debt: old.id, as: 'accepted', where: `superseded by ${record.id}` }, { env })
+    existing.set(w.key, record)
     debts.push(base)
   }
 

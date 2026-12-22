@@ -166,6 +166,8 @@ describe('deps.mjs apply --rulings', () => {
     assert.match(git(change, 'show', 'HEAD', '--name-only', '--format='), /apply-rulings-1\.json/)
     assert.equal(out.rescanRound, 2)
     assert.equal(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings-1.json')).rescanRound, 2)
+    // The run records the kind it carried out (review 3).
+    assert.deepEqual(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings-1.json')).kinds, { 'minimist@1.0.0': 'major' })
     assert.equal(git(change, 'status', '--porcelain'), '')
   })
 
@@ -299,6 +301,7 @@ describe('deps.mjs stage, apply --rulings and unstage', () => {
     assert.equal(git(change, 'log', '-1', '--format=%s'), 'fix(deps): apply the rulings for GHSA-minimist')
     const files = git(change, 'show', 'HEAD', '--name-only', '--format=').split('\n')
     for (const f of ['package.json', 'package-lock.json', 'src/a.js', 'src/b.js', 'adf/changes/add-x/deps/apply-rulings-1.json', 'adf/changes/add-x/deps/decisions.json']) assert.ok(files.includes(f), f)
+    assert.deepEqual(JSON.parse(git(change, 'show', 'HEAD:adf/changes/add-x/deps/apply-rulings-1.json')).kinds, { 'minimist@1.0.0': 'major' })
     assert.equal(git(change, 'status', '--porcelain'), '')
     assert.equal(existsSync(join(change, '.superpowers/sdd/add-x/deps/staged.json')), false)
   })

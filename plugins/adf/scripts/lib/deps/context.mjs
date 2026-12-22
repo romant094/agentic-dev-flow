@@ -37,9 +37,25 @@ function entriesByKey(root, change) {
   return byKey
 }
 
+// The finding keys of each site over every scan record: the entry of a site that no plan names
+// (an `introduced` site, ruled and carried out).
+function scanKeys(root, change, files) {
+  const keys = new Map()
+  const scans = files.filter((f) => /^scan-r\d+\.json$/.test(f))
+  for (const file of scans) {
+    for (const f of readRecord(root, change, file)?.findings ?? []) {
+      const site = `${f.package}@${f.version}`
+      keys.set(site, [...new Set([...(keys.get(site) ?? []), f.key])].sort())
+    }
+  }
+  return keys
+}
+
 // The applied fixes, in the order of the records: every loop round, then every `apply --rulings`
-// run (Ru5). [{ key, entry, kind }]: the latest plan entry of the key or null, and the kind that
-// was carried out: the ruling's kind for a ruled update, else the plan's.
+// run (Ru5). A run's `good` updates and its `code` rulings (patch, fork, replace) count.
+// [{ key, entry, kind }]: the latest plan entry of the key, else an entry made from the key and
+// its scan findings; the kind that the run carried out (its `kinds`), else for an older run
+// record the ruling's kind, else the plan's.
 export function appliedFixes(root, change) {
   let files = []
   try {
@@ -49,12 +65,22 @@ export function appliedFixes(root, change) {
   }
   const entries = entriesByKey(root, change)
   const rulings = new Map((readRecord(root, change, 'decisions.json')?.rulings ?? []).map((r) => [r.key, r.kind]))
+  let keysOf = null
+  const entryOf = (key) => {
+    if (entries.has(key)) return entries.get(key)
+    keysOf ??= scanKeys(root, change, files)
+    const at = key.lastIndexOf('@')
+    return { key, keys: keysOf.get(key) ?? [], package: key.slice(0, at), version: key.slice(at + 1), target: null }
+  }
   const rounds = files.filter((f) => /^apply-r\d+\.json$/.test(f)).sort((a, b) => Number(/\d+/.exec(a)[0]) - Number(/\d+/.exec(b)[0]))
   const out = new Map()
   const add = (file, ruled) => {
-    for (const key of readRecord(root, change, file)?.good ?? []) {
-      const entry = entries.get(key) ?? null
-      out.set(key, { key, entry, kind: (ruled ? rulings.get(key) : null) ?? entry?.kind ?? null })
+    const record = readRecord(root, change, file) ?? {}
+    for (const key of [...(record.good ?? []), ...(record.code ?? [])]) {
+      const entry = entryOf(key)
+      const kind = record.kinds?.[key] ?? (ruled ? rulings.get(key) : null) ?? entry.kind ?? null
+      out.delete(key)
+      out.set(key, { key, entry, kind })
     }
   }
   for (const file of rounds) add(file, false)
@@ -73,7 +99,7 @@ const baseOf = (root, change) => {
 // Ru7: the versions the lock file holds now. `now` is the lock in the worktree (null with no lock
 // file), `before` the lock at the change's base (null when there is none). `to(name, from)`: the
 // versions of `name` that the base did not hold, else every version now but `from`; null with no
-// lock file, [] when the package is gone.
+// lock file, [] when no other version is there (`updatedPackages` tells "still at" from "gone").
 export function installedView(root, change, manager) {
   const text = readText(join(root, LOCKFILES[manager]))
   const now = text === null ? null : parseLock(manager, text)
@@ -93,24 +119,25 @@ export function installedView(root, change, manager) {
   }
 }
 
-// The packages a fix updated: [{ name, from, to, planned }]: the site's package, then each parent
-// of a parent bump. `to` is the installed versions, or null with no lock file.
+// The packages a fix updated: [{ name, from, to, planned, still }]: the site's package, then each
+// parent of a parent bump. `to` is the installed versions, or null with no lock file; `still` is
+// true when the lock still holds `from`.
 export function updatedPackages(view, fix) {
   const e = fix.entry
   if (e === null) return []
-  const site = { name: e.package, from: e.version, to: view.to(e.package, e.version), planned: e.target ?? null }
-  const parents = (e.parents ?? []).map((p) => ({ name: p.package, from: p.version, to: view.to(p.package, p.version), planned: p.target ?? null }))
-  return [site, ...parents]
+  const one = (name, from, planned) => ({ name, from, to: view.to(name, from), planned: planned ?? null, still: view.now?.versions(name).has(from) ?? false })
+  return [one(e.package, e.version, e.target), ...(e.parents ?? []).map((p) => one(p.package, p.version, p.target))]
 }
 
-const toText = (p) => (p.to === null ? (p.planned ?? 'no target') : p.to.length === 0 ? 'none installed' : p.to.join(', '))
+const toText = (p) => (p.to === null ? (p.planned ?? 'no target') : p.to.length > 0 ? p.to.join(', ') : p.still ? `still at ${p.from}` : 'none installed')
+const UPDATE_KINDS = new Set(['refresh', 'bump', 'major', 'override'])
 
 // One fix as text: `<name> <from> -> <to> (<kind>[; planned <target>][: <parent> <from> -> <to>])`,
 // with `arrow` and `quote` for markdown.
 export function fixText(view, fix, { arrow = '->', quote = (n) => n } = {}) {
   const [site, ...parents] = updatedPackages(view, fix)
   if (site === undefined) return null
-  const differs = site.to !== null && site.planned !== null && fix.kind !== 'parent' && !(site.to.length === 1 && site.to[0] === site.planned)
+  const differs = site.to !== null && site.planned !== null && UPDATE_KINDS.has(fix.kind) && !(site.to.length === 1 && site.to[0] === site.planned)
   const planned = site.to === null ? '; planned, no lock file read' : differs ? `; planned ${site.planned}` : ''
   const through = parents.length > 0 ? `: ${parents.map((p) => `${quote(p.name)} ${p.from} ${arrow} ${toText(p)}`).join(', ')}` : ''
   return `${quote(site.name)} ${site.from} ${arrow} ${toText(site)} (${fix.kind ?? 'update'}${planned}${through})`
@@ -172,7 +199,7 @@ export function reviewContext(root, change) {
   const view = installedView(root, change, manager)
   const fixes = appliedFixes(root, change)
   const quote = (n) => `\`${n}\``
-  const updated = fixes.map((fix) => (fix.entry ? `- ${fixText(view, fix, { arrow: '→', quote })}` : `- \`${fix.key}\` (no plan entry)`))
+  const updated = fixes.map((fix) => `- ${fixText(view, fix, { arrow: '→', quote })}`)
   // The changelog range of each updated package, once per package and start version.
   const ranges = new Map()
   for (const fix of fixes) {

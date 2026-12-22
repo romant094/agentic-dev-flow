@@ -151,6 +151,46 @@ describe('deps.mjs report', () => {
     assert.match(debts[0].reason, /^runtime-high: no fix/)
   })
 
+  it('a site closed by a code ruling or an introduced site is named with its fix (review 2)', async () => {
+    const h = setup({
+      first: [finding('fixed'), finding('pp'), finding('intro')],
+      last: [],
+      rulings: [{ key: 'pp@1.0.0', kind: 'patch', note: '', run: 0 }, { key: 'intro@1.0.0', kind: 'override', note: '', run: 0 }],
+      extra: { 'apply-rulings-1.json': { rescanRound: 2, good: ['intro@1.0.0'], code: ['pp@1.0.0'], kinds: { 'intro@1.0.0': 'override', 'pp@1.0.0': 'patch' }, bad: [] } },
+      lock: { fixed: '1.0.1', pp: '1.0.0', intro: '1.0.3' }
+    })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    assert.doesNotMatch(out.summary, /closed outside the plan/)
+    assert.match(out.summary, /- pp@1\.0\.0#GHSA-pp: pp 1\.0\.0 -> still at 1\.0\.0 \(patch\)/)
+    assert.match(out.summary, /- intro@1\.0\.0#GHSA-intro: intro 1\.0\.0 -> 1\.0\.3 \(override\)/)
+  })
+
+  it('a not_affected site gets no debt for the ids its VEX lists (review 5)', async () => {
+    const med = finding('na', { key: 'na@1.0.0#GHSA-na-m', ids: ['GHSA-na-m'], class: 'runtime-medium', gate: false })
+    const h = setup({ first: [finding('na'), med], last: [finding('na'), med], rulings: [{ key: 'na@1.0.0', kind: 'not_affected', note: 'never called' }] })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    assert.ok(JSON.parse(readFileSync(out.vex, 'utf8')).statements[0].vulnerability.aliases.includes('GHSA-na-m'))
+    assert.deepEqual(listRecords(h.change, 'add-x').filter((r) => r.kind === 'debt'), [])
+  })
+
+  it('a later, worse debt of a site supersedes the earlier entry: one open entry, the earliest due date (review 6)', async () => {
+    const med = finding('mm', { key: 'mm@1.0.0#GHSA-mm-m', ids: ['GHSA-mm-m'], class: 'runtime-medium', gate: false })
+    const h = setup({ first: [med], last: [med] })
+    assert.equal((await report(h)).debts.length, 1)
+    // A later rescan finds a gate finding at the site, and the developer rules it debt.
+    write(join(h.dir, 'deps/scan-r3.json'), scan(3, [finding('mm'), med]))
+    write(join(h.dir, 'deps/decisions.json'), { rulings: [{ key: 'mm@1.0.0', kind: 'debt', note: 'no fix', run: 0 }] })
+    const again = await report(h)
+    assert.equal(again.ok, true, again.refusal)
+    const open = listRecords(h.change, 'add-x', { unresolvedOnly: true }).filter((r) => r.kind === 'debt')
+    assert.deepEqual(open.map((d) => d.what), ['mm@1.0.0 GHSA-mm,GHSA-mm-m (due 2027-01-13)'])
+    assert.match(open[0].reason, /^runtime-high: no fix/)
+    // A third report adds nothing: the open entry is due as early as a new one.
+    assert.deepEqual((await report(h)).debts, [])
+  })
+
   it('a report with no broken update has no such section', async () => {
     const out = await report(setup({ first: [finding('fixed')], last: [] }))
     assert.doesNotMatch(out.summary, /Broken updates/)

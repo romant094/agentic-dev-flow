@@ -101,7 +101,7 @@ Every step writes a JSON record under `adf/changes/<name>/deps/`. Each record ha
 | `apply-r<N>.json` | `deps.mjs apply` | the batch, each step's exit code and log path, the bisect, the commit |
 | `residual.json` | `deps.mjs residual-check` | the model's checked reply on the residual, merged by key |
 | `decisions.json` | `deps.mjs decide` | the developer's ruling on each residual finding, merged by key, each with the run that carries it out |
-| `apply-rulings-<N>.json` | `deps.mjs apply --rulings` | run N of the rulings: the good, code and bad rulings, the rescan round, the commit |
+| `apply-rulings-<N>.json` | `deps.mjs apply --rulings` | run N of the rulings: the good, code and bad rulings, the kind of each, the rescan round, the commit |
 | `vex.json` | `deps.mjs report` | OpenVEX statements for the `not_affected` rulings |
 
 `deps.md` is the change's one artifact: goal, scope and, at the end, the summary that
@@ -180,12 +180,12 @@ check ─▶ branch, worktree, isolated install ─▶ baseline
 11. **Execute the rulings.** The session writes the code edits that a ruling needs and commits
     them with `commit.mjs`. `deps.mjs apply --rulings` makes the update, the install, the build
     and the suite; a new `scan` proves each finding closed. Each run carries out only the fix
-    rulings that no run carried out yet and writes its own `apply-rulings-<N>.json`; no record is
+    rulings that the open state calls pending, records the kind it carried out per key, and writes its own `apply-rulings-<N>.json` (`decide` refuses while an update is staged); no record is
     deleted, and `report` reads every run.
 12. **Verify.** See D7.
 13. **End.** `deps.mjs report` renders the summary into `deps.md`, writes `vex.json`, and writes
     one debt entry per site, for a `debt` ruling or an open Medium or Low finding, at the worst
-    class of the site's findings, with its due date.
+    class of the site's findings, with its due date; an entry due earlier supersedes the site's open one, and a `not_affected` site gets none.
     Then the archive steps of the quick path.
 
 ### D5. The install in a worktree

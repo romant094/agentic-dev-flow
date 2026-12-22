@@ -189,6 +189,8 @@ const CODE_KINDS = new Set(['patch', 'fork', 'replace'])
 // The rulings no `apply --rulings` run has carried out yet (Ru5): the `pending` sites of the one
 // open-state function (Ru6).
 const pendingRulings = (root, change) => openState(root, change).sites.filter((s) => s.state === 'pending').map((s) => s.ruling)
+// The kind each key of a run was carried out as (review 3): the report names it, not a later ruling.
+const kindsOf = (rulings, keys) => Object.fromEntries(rulings.filter((r) => keys.includes(r.key)).map((r) => [r.key, r.kind]))
 const nextRunRecord = (root, change) => rulingRecord(Math.max(0, ...rulingRuns(root, change)) + 1)
 
 // The refusal for the rulings whose update failed or left the lock as it was (Ru2), or null.
@@ -273,11 +275,11 @@ function applyStaged(root, change, staged, { decisions, items, settings, manager
     // No commit: the edits and the staged update stay in the tree for the developer. The run is
     // a record all the same; nothing changed, so it asks for no rescan.
     const bad = unchanged.map((key) => ({ key, why: 'lock unchanged' }))
-    writeRecord(root, change, nextRunRecord(root, change), { round: lastPlanRound(root, change), rescanRound: null, steps, good: [], code: [], bad, commit: null })
+    writeRecord(root, change, nextRunRecord(root, change), { round: lastPlanRound(root, change), rescanRound: null, steps, good: [], code: [], bad, kinds: kindsOf(decisions.rulings, unchanged), commit: null })
     return { ok: false, steps, good: [], bad, commit: null, refusal: `${failedRulings(bad)}; nothing is committed, and the staged update and the edits stay in the tree: run deps.mjs unstage, or fix the update and run deps.mjs apply --rulings again` }
   }
   const code = decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)
-  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, code, bad: [], commit: null }
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, code, bad: [], kinds: kindsOf(decisions.rulings, [...staged.keys, ...code]), commit: null }
   writeRecord(root, change, nextRunRecord(root, change), record)
   const applied = new Set([...record.good, ...code])
   const commit = commitRulings(root, change, { manager, applied, items, extra: sessionFiles(root) })
@@ -311,7 +313,7 @@ export function applyRulings(root, change, { runner } = {}) {
   // A code ruling whose build or suite broke failed with it.
   const code = broken ? [] : codeKeys
   const bad = broken ? [...batch.bad, ...codeKeys.map((key) => ({ key, log: broken.log }))] : batch.bad
-  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, code, bad, commit: null }
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps: batch.steps, good: batch.good, code, bad, kinds: kindsOf(decisions.rulings, [...batch.good, ...code, ...bad.map((b) => b.key)]), commit: null }
   const applied = new Set([...batch.good, ...code])
   // The rulings whose update failed go back to decide.
   const failed = failedRulings(batch.bad)
