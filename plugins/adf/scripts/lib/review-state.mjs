@@ -702,7 +702,7 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
     lines.push('**Verdict**: PASS', '', '**Rounds**: `0`', `**Reviewer**: none dispatched`, rangeLine, excludedLine, '', '**Counts**: CRITICAL `0` | HIGH `0` | MEDIUM `0` | LOW `0`', '', '---', '', '## Findings', '')
     lines.push('| # | Round | Severity | Where | Title | Disposition |', '|---|---|---|---|---|---|', '| — | — | — | — | — | no findings |', '')
     lines.push('## Not reviewed', '', `The filtered diff was empty: no reviewer was dispatched. ${notReviewed.trim()}`, '', `The review filter excluded ${start.counts.excluded} of the ${start.counts.changed} changed file(s).`, '')
-    return finish(root, { change, file, lines, verdict: 'PASS', counts: zero(), rounds: 0, outstanding: [], commit })
+    return finish(root, { change, file, lines, verdict: 'PASS', counts: zero(), rounds: 0, outstanding: [], commit, cycle })
   }
 
   if (state.rounds.length === 0) refuse(`no round ran: run review.mjs round --change ${change}`)
@@ -784,12 +784,15 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
   }
   if (tests && fixes.length > 0) lines.push('## Affected tests after the fixes', '', `- command: \`${tests.command}\`; ran at \`${tests.commit}\``, `- result: exit ${tests.status}`, '')
   const rows = findings.filter((f) => blockOn.includes(f.severity)).map((f) => `${f.id} ${f.severity}: ${dispositions[f.id] ? settled(dispositions[f.id]) : 'outstanding'}`)
-  return finish(root, { change, file, lines, verdict, counts, rounds: state.rounds.length, outstanding, commit, rows })
+  return finish(root, { change, file, lines, verdict, counts, rounds: state.rounds.length, outstanding, commit, rows, cycle })
 }
 
 const zero = () => Object.fromEntries(SEVERITIES.map((s) => [s, 0]))
 
-function finish(root, { change, file, lines, verdict, counts, rounds, outstanding, commit, rows = [] }) {
+// The step after a PASS: a dependency audit runs the archive steps itself, at its own end step.
+const nextAfterPass = (cycle, change) => (cycle === 'deps' ? `Next step: /adf:deps-audit ${change}.` : 'Next step: /adf:archive.')
+
+function finish(root, { change, file, lines, verdict, counts, rounds, outstanding, commit, rows = [], cycle = null }) {
   writeFileSync(join(root, file), `${lines.join('\n').trimEnd()}\n`)
   const parsed = checkRecord(readFileSync(join(root, file), 'utf8'))
   if (!parsed.ok || parsed.verdict !== verdict) throw new Error(`the rendered record does not read back: ${parsed.errors.join('; ')}`)
@@ -804,7 +807,7 @@ function finish(root, { change, file, lines, verdict, counts, rounds, outstandin
     '',
     `Blocking findings:${rows.length ? `\n${rows.map((r) => `- ${r}`).join('\n')}` : ' none'}`,
     '',
-    verdict === 'PASS' ? 'Next step: /adf:archive.' : `Outstanding, for the developer:\n${outstanding.map((o) => `- ${o}`).join('\n')}`
+    verdict === 'PASS' ? nextAfterPass(cycle, change) : `Outstanding, for the developer:\n${outstanding.map((o) => `- ${o}`).join('\n')}`
   ].join('\n')
   return { ok: true, file, verdict, commit: sha, counts, rounds, outstanding, report }
 }

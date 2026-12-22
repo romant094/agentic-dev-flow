@@ -727,6 +727,9 @@ test('a deps fix needs deps/tests.json at HEAD', () => {
   record({})
   const out = R(change, 'assemble', '--change', 'add-x', '--commit')
   assert.deepEqual([out.ok, out.verdict], [true, 'PASS'], out.error)
+  // A dependency audit runs the archive steps itself: the next step is its own end step (N7).
+  assert.match(out.report, /Next step: \/adf:deps-audit add-x\./)
+  assert.doesNotMatch(out.report, /\/adf:archive/)
   const md = readFileSync(join(change, out.file), 'utf8')
   assert.match(md, new RegExp(`fixed in \`${sha.slice(0, 7)}\`, not re-reviewed \\(dependency audit\\)`))
   assert.match(md, /one round \(dependency audit\)/)
