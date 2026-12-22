@@ -367,6 +367,26 @@ describe('deps.mjs apply, proof of closure (Ru2)', () => {
     assert.deepEqual(out.good, ['pkg-a@1.0.0'])
     assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
     assert.equal(git(change, 'rev-parse', 'HEAD'), out.commit)
+    // The refresh's lock change is not committed: only the closed bump is.
+    assert.equal(git(change, 'show', 'HEAD:package-lock.json'), lockText('npm', { 'pkg-a': '1.0.1', qs: '1.0.0' }).trim())
+    assert.equal(git(change, 'status', '--porcelain', '--', 'package.json', 'package-lock.json'), '')
+  })
+
+  it('an override that did not close next to a closed bump leaves no change in the commit', async () => {
+    const list = [entry('pkg-a'), entry('qs', { kind: 'override', target: '1.0.4', direct: false })]
+    const { change } = setup({ names: ['pkg-a', 'qs'], entries: list })
+    const { runner, calls } = stub({ stays: ['qs'] })
+    const out = await run(['apply', '--change', 'add-x', '--round', '1', '--root', change], { runner })
+    assert.deepEqual(out.good, ['pkg-a@1.0.0'])
+    assert.deepEqual(out.bad, [{ key: 'qs@1.0.0', why: 'lock unchanged' }])
+    const saved = JSON.parse(git(change, 'show', 'HEAD:package.json'))
+    assert.equal(saved.overrides, undefined)
+    assert.equal(saved.dependencies['pkg-a'], '^1.0.1')
+    assert.equal(git(change, 'show', 'HEAD:package-lock.json'), lockText('npm', { 'pkg-a': '1.0.1', qs: '1.0.0' }).trim())
+    // The batch runs again with the closed entry alone, after a clean install of the start.
+    assert.deepEqual(calls.filter((c) => c === 'npm install pkg-a@1.0.1').length, 2)
+    assert.ok(calls.includes('npm ci'))
+    assert.equal(git(change, 'status', '--porcelain', '--', 'package.json', 'package-lock.json'), '')
   })
 })
 

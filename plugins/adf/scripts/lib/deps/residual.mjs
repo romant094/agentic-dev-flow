@@ -219,7 +219,10 @@ const commitRulings = (root, change, { manager, applied, items, extra = [] }) =>
   const ids = [...new Set([...applied].flatMap((k) => items.get(k)?.ids ?? []))].sort()
   const records = ['apply-rulings.json', 'decisions.json', 'residual.json'].filter((f) => existsSync(join(recordsDir(root, change), f)))
   const only = ['package.json', LOCKFILES[manager], ...changedPaths(root, PNP_FILES), ...extra, ...records.map((f) => join(CHANGES_DIR, change, 'deps', f))]
-  return commitPaths(root, { only, message: `fix(deps): apply the rulings for ${ids.join(', ')}` }).commit
+  // The subject names the advisories, or the ruled keys when their findings carry no id.
+  const named = ids.length > 0 ? ids : [...applied].sort()
+  if (named.length === 0) throw new Error('commitRulings needs at least one applied ruling')
+  return commitPaths(root, { only, message: `fix(deps): apply the rulings for ${named.join(', ')}` }).commit
 }
 
 // A staged update and the session's edits: the build and the suite on the working tree, and one
@@ -237,14 +240,17 @@ function applyStaged(root, change, staged, { decisions, items, settings, manager
   const before = parseLock(manager, staged.snapshot.lock)
   const after = readLock(root, manager)
   const unchanged = staged.keys.filter((k) => items.has(k) && !closedIn(before, after, items.get(k)))
-  const bad = unchanged.map((key) => ({ key, why: 'lock unchanged' }))
-  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys.filter((k) => !unchanged.includes(k)), bad, commit: null }
+  if (unchanged.length > 0) {
+    // No commit: the edits and the staged update stay in the tree for the developer.
+    const bad = unchanged.map((key) => ({ key, why: 'lock unchanged' }))
+    return { ok: false, steps, good: [], bad, commit: null, refusal: `${failedRulings(bad)}; nothing is committed, and the staged update and the edits stay in the tree: run deps.mjs unstage, or fix the update and run deps.mjs apply --rulings again` }
+  }
+  const record = { round: lastPlanRound(root, change), rescanRound: lastScanRound(root, change) + 1, steps, good: staged.keys, bad: [], commit: null }
   writeRecord(root, change, 'apply-rulings.json', record)
   const applied = new Set([...record.good, ...decisions.rulings.filter((r) => CODE_KINDS.has(r.kind)).map((r) => r.key)])
   const commit = commitRulings(root, change, { manager, applied, items, extra: sessionFiles(root) })
   rmSync(stagedFile(root, change), { force: true })
-  const failed = failedRulings(bad)
-  return { ok: bad.length === 0, ...record, commit, ...(failed ? { refusal: failed } : {}) }
+  return { ok: true, ...record, commit }
 }
 
 export function applyRulings(root, change, { runner } = {}) {

@@ -136,36 +136,61 @@ export function applyBatch(root, change, round, entries, { runner, label: prefix
     return failed
   }
 
-  const start = { pkg: readText(pkgFile), lock: readText(lockFile) }
-  const before = readLock(root, manager)
-  const first = attempt(prefix, entries)
+  // The batch on top of the tree: one try, then the bisect on a failure. Returns { good, bad }.
   const logs = new Map()
-  let result
-  if (first === null) result = { good: entries, bad: [] }
-  else {
-    if (entries.length === 1) logs.set(entries[0].key, first.log)
-    let tries = 0
-    const tryBatch = (list) => {
-      if (list === entries) return false
+  let tries = 0
+  const runBatch = (list, label) => {
+    const first = attempt(label, list)
+    if (first === null) return { good: list, bad: [] }
+    if (list.length === 1) logs.set(list[0].key, first.log)
+    const tryBatch = (part) => {
+      if (part === list) return false
       tries += 1
-      const failed = attempt(`${prefix}-bisect-${tries}`, list)
-      if (failed !== null && list.length === 1) logs.set(list[0].key, failed.log)
+      const failed = attempt(`${prefix}-bisect-${tries}`, part)
+      if (failed !== null && part.length === 1) logs.set(part[0].key, failed.log)
       return failed === null
     }
-    result = bisect(entries, tryBatch)
+    return bisect(list, tryBatch)
   }
-  // Proof of closure (Ru2): a good entry whose site the lock still holds, or holds below the
-  // target, did nothing. When no entry closed, the tree goes back to the start of the batch.
-  const after = readLock(root, manager)
-  const closed = result.good.filter((e) => closedIn(before, after, e))
-  const unchanged = result.good.filter((e) => !closed.includes(e))
-  if (closed.length === 0 && result.good.length > 0) {
+  // Back to the start of the batch: package.json, the lock file and a clean install. The lock
+  // file must then be the one of the start.
+  const start = { pkg: readText(pkgFile), lock: readText(lockFile) }
+  let restores = 0
+  const restoreStart = () => {
     writeFileSync(pkgFile, start.pkg)
     writeFileSync(lockFile, start.lock)
-    const restored = run(`${prefix}-unchanged-restore`, commands.ci)
+    restores += 1
+    const restored = run(`${prefix}-unchanged-restore${restores > 1 ? `-${restores}` : ''}`, commands.ci)
     if (restored.status !== 0) throw new Refusal(`the clean install after an update that changed nothing failed: exit ${restored.status}, log ${restored.log}`)
+    if (readText(lockFile) !== start.lock) throw new Refusal(`the clean install changed ${LOCKFILES[manager]} after the restore, log ${restored.log}`)
   }
-  const bad = [...result.bad.map((e) => ({ key: e.key, log: logs.get(e.key) })), ...unchanged.map((e) => ({ key: e.key, why: 'lock unchanged' }))]
+
+  // Proof of closure (Ru2): a good entry whose site the lock still holds, or holds below the
+  // target, did nothing. Its edits must not reach the commit: the tree goes back to the start, and
+  // the closed entries run again alone (each pass drops at least one entry), so the tree ends with
+  // exactly the closed entries applied.
+  const before = readLock(root, manager)
+  const unchanged = []
+  const failed = []
+  let list = entries
+  let label = prefix
+  let pass = 1
+  let closed = []
+  while (list.length > 0) {
+    const result = runBatch(list, label)
+    failed.push(...result.bad)
+    const after = readLock(root, manager)
+    closed = result.good.filter((e) => closedIn(before, after, e))
+    const open = result.good.filter((e) => !closed.includes(e))
+    if (open.length === 0) break
+    unchanged.push(...open)
+    restoreStart()
+    list = closed
+    closed = []
+    pass += 1
+    label = `${prefix}-closed-${pass}`
+  }
+  const bad = [...failed.map((e) => ({ key: e.key, log: logs.get(e.key) })), ...unchanged.map((e) => ({ key: e.key, why: 'lock unchanged' }))]
   return { ok: bad.length === 0, steps, good: closed.map((e) => e.key), bad }
 }
 
