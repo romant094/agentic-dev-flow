@@ -113,11 +113,11 @@ export function directSite({ pkg = {}, top = new Map(), manager = 'npm', finding
 export const OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
 export const OSV_PAGES = 10
 export const osvRequest = (name, pageToken = null) => ({ package: { name, ecosystem: 'npm' }, ...(pageToken ? { page_token: pageToken } : {}) })
-const defaultFetcher = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) })
+export const osvFetcher = (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) })
 
 // Every advisory OSV knows for a package: { vulns, failed }. Each request and its answer go to
 // the log `logName` in the change's logs, like a step's output.
-export async function osvAdvisories(root, change, logName, name, { fetcher = defaultFetcher } = {}) {
+export async function osvAdvisories(root, change, logName, name, { fetcher = osvFetcher } = {}) {
   const file = join(logsDir(root, change), `${logName}.log`)
   const log = relative(root, file)
   const parts = []

@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { run } from '../deps.mjs'
 import { readSchema, validateJson } from '../lib/json-schema.mjs'
 import { parseLock } from '../lib/deps/lock.mjs'
-import { affectedBy, installedTop, OSV_PAGES, OSV_QUERY_URL, osvRequest, planFindings, safeVersion } from '../lib/deps/plan.mjs'
+import { affectedBy, installedTop, OSV_PAGES, OSV_QUERY_URL, osvFetcher, osvRequest, planFindings, safeVersion } from '../lib/deps/plan.mjs'
 import { NPM_LOCK, YARN_LOCK } from './deps-locks.mjs'
 
 const fixedIn = (fixed) => [{ id: 'GHSA-x', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }]
@@ -441,6 +441,23 @@ describe('deps.mjs plan', () => {
     assert.deepEqual([down.entries[0].target, down.entries[0].targetCheck, down.entries[0].targetCheckReason], ['4.18.0', 'failed', 'the OSV query for lodash (https://api.osv.dev/v1/query): TimeoutError: The operation was aborted due to timeout, log adf/changes/c/deps/logs/r1-osv-lodash.log'])
     const refused = await run(['plan', '--change', 'c', '--round', '1', '--root', root], { runner, fetcher: async () => ({ ok: false, status: 503, text: async () => 'busy' }) })
     assert.deepEqual([refused.entries[0].target, refused.entries[0].targetCheckReason], ['4.18.0', 'the OSV query for lodash (https://api.osv.dev/v1/query): HTTP 503, log adf/changes/c/deps/logs/r1-osv-lodash.log'])
+  })
+
+  it('the default OSV fetcher stops the request after 30 s (wave 3b)', async () => {
+    const limits = []
+    const seen = []
+    const { fetch: realFetch } = globalThis
+    const realTimeout = AbortSignal.timeout
+    AbortSignal.timeout = (ms) => (limits.push(ms), realTimeout.call(AbortSignal, ms))
+    globalThis.fetch = async (url, init) => (seen.push([url, init.method, init.signal instanceof AbortSignal]), { ok: true, status: 200, text: async () => '{}' })
+    try {
+      await osvFetcher(OSV_QUERY_URL, { method: 'POST', body: '{}' })
+    } finally {
+      globalThis.fetch = realFetch
+      AbortSignal.timeout = realTimeout
+    }
+    assert.deepEqual(limits, [30000])
+    assert.deepEqual(seen, [[OSV_QUERY_URL, 'POST', true]])
   })
 
   it('the plan follows the OSV pages, and more than OSV_PAGES pages is a recorded failure (F8)', async () => {
