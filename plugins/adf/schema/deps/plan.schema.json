@@ -32,6 +32,9 @@
         "why": { "type": "string", "enum": ["override-ambiguous", "lock-unchanged"] },
         "parentCheck": { "description": "failed: the registry check for a parent bump failed; the next round asks again.", "type": "string", "enum": ["failed"] },
         "parentCheckReason": { "description": "the registry command that failed and its log.", "type": "string", "minLength": 1 },
+        "lowestFix": { "description": "the fix of every advisory of the site, when a known advisory of the package holds it and the target is the lowest safe version above it.", "type": "string", "minLength": 1 },
+        "targetCheck": { "description": "failed: the registry or OSV check for a safe target failed, or no published version is safe; the target is the lowest fix.", "type": "string", "enum": ["failed"] },
+        "targetCheckReason": { "description": "the check that failed and its log, or why no version is safe.", "type": "string", "minLength": 1 },
         "parents": {
           "description": "kind parent: the root dependencies that lead to the site, each bumped to the newest version in its major.",
           "type": "array",

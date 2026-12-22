@@ -50,6 +50,24 @@ export function lowestFixed(installed, events) {
   return null
 }
 
+// Whether one OSV range's events put a version inside an affected interval: from an `introduced`
+// up to its `fixed` (excluded) or `last_affected` (included); an interval with no end stays open.
+export function affects(version, events) {
+  let start = null
+  for (const e of events) {
+    if (e.introduced !== undefined) start = e.introduced
+    const end = e.fixed ?? e.last_affected
+    if (end === undefined || start === null) continue
+    if (parse(end) === null || (start !== '0' && parse(start) === null)) {
+      start = null
+      continue
+    }
+    if ((start === '0' || compare(version, start) >= 0) && compare(version, end) < (e.fixed ? 0 : 1)) return true
+    start = null
+  }
+  return start !== null && (start === '0' || (parse(start) !== null && compare(version, start) >= 0))
+}
+
 // Whether a version satisfies an npm range (node-semver syntax for releases): `||` sets of
 // space-separated comparators, `<`, `<=`, `>`, `>=`, `=`, x-ranges (`1.x`, `1`, `*`, ''),
 // hyphens (`1.0.0 - 1.2`), carets and tildes. A range it cannot read is false.

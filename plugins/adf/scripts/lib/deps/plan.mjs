@@ -1,7 +1,8 @@
 // The plan of one round: the fix each finding gets (Rulings 7 and 8, Ru3), from the scan record
 // and the lock file. A transitive site goes refresh, parent, override, then major or none; the
-// kinds the earlier plans tried decide the next one. The registry is read only for a parent bump:
-// the newest version of each root ancestor in its own major.
+// kinds the earlier plans tried decide the next one. The registry is read for the published
+// versions of a site's package, for its safe target, and of each root ancestor, for a parent
+// bump; OSV is read for every known advisory of a site's package (N1).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readSchema, validateJson } from '../json-schema.mjs'
@@ -10,7 +11,7 @@ import { Refusal } from './baseline.mjs'
 import { readRecord, step, writeRecord } from './exec.mjs'
 import { overrideKeys, parseLock, pnpmRoot, readLock, readText } from './lock.mjs'
 import { COMMANDS, LOCKFILES, parseVersions } from './manager.mjs'
-import { compare, kindOf, lowestFixed, parse } from './semver.mjs'
+import { affects, compare, kindOf, lowestFixed, parse } from './semver.mjs'
 
 const SCHEMA = join(import.meta.dirname, '..', '..', '..', 'schema', 'deps', 'plan.schema.json')
 const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
@@ -35,9 +36,10 @@ const fixOf = (version, entry) => {
   return null
 }
 
-// The target of one finding: the highest fix over its advisories, null when one has no fix.
+// The lowest fix of one finding: the highest fix over its advisories, null when one has no fix.
+// The plan raises it to the lowest safe version (safeTarget).
 export function targetOf(finding) {
-  if (!parse(finding.version) || finding.affected.length === 0) return null
+  if (!parse(finding.version) || (finding.affected ?? []).length === 0) return null
   let target = null
   for (const entry of finding.affected) {
     const fix = fixOf(finding.version, entry)
@@ -92,13 +94,39 @@ export function directSite({ pkg = {}, top = new Map(), manager = 'npm', finding
   }
 }
 
+// The OSV query of every advisory of one npm package (https://google.github.io/osv.dev/post-v1-query/).
+export const OSV_QUERY_URL = 'https://api.osv.dev/v1/query'
+const shellQuote = (text) => `'${text.replace(/'/g, "'\\''")}'`
+export const osvQuery = (name) => `curl -sS --fail -X POST -H 'Content-Type: application/json' --data ${shellQuote(JSON.stringify({ package: { name, ecosystem: 'npm' } }))} ${OSV_QUERY_URL}`
+
+// Whether an OSV advisory list holds a version of the package: its explicit versions or one of
+// its ranges. A withdrawn advisory holds none.
+export function affectedBy(vulns, name, version) {
+  const holds = (a) => (a.versions ?? []).includes(version) || (a.ranges ?? []).some((r) => r.type !== 'GIT' && affects(version, r.events ?? []))
+  return vulns.some((v) => !v.withdrawn && (v.affected ?? []).some((a) => a.package?.ecosystem === 'npm' && a.package?.name === name && holds(a)))
+}
+
+// The lowest safe version (N1): the lowest published release at or above `lowest` (the fix of
+// every advisory of the site) that no known advisory of the package holds. `versions` and
+// `vulns` are what the registry and OSV gave. { target, failed }: with no such version, the
+// target stays `lowest` and `failed` says why.
+export function safeVersion(name, lowest, { versions, vulns }) {
+  const candidates = versions.filter((v) => parse(v)?.pre.length === 0 && compare(v, lowest) >= 0).sort(compare)
+  const safe = candidates.find((v) => !affectedBy(vulns, name, v))
+  if (safe === undefined) return { target: lowest, failed: `no published version of ${name} from ${lowest} up is outside every known advisory` }
+  return { target: safe, failed: null }
+}
+
 // `broken` maps a site key to the log of an earlier apply that it broke; `unchanged` maps a site
 // key to the kind whose update left the lock as it was (Ru2). `top` is installedTop, `lock` the
 // parsed lock file (lock.mjs). `parentsOf(name, version)` gives the root ancestors of a site that
 // have a newer version in their major: { parents: [{ package, version, target }], failed } (a bare
 // list is read as no failure). A failed registry check is kept in the entry as `parentCheck:
 // "failed"` with `parentCheckReason`, and the next round asks again before an override.
-export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [] } = {}) {
+// `safeTarget(name, lowest)` gives the lowest safe version at or above a site's lowest fix:
+// { target, failed }. A raised target keeps the lowest fix as `lowestFix`; a failed check keeps
+// the lowest fix as the target, with `targetCheck: "failed"` and `targetCheckReason`.
+export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm', hold = [], previous = null, broken = new Map(), unchanged = new Map(), lock = parseLock(manager, ''), parentsOf = () => [], safeTarget = (name, lowest) => ({ target: lowest, failed: null }) } = {}) {
   const findings = scan.findings.filter((x) => !x.rule)
   const isDirectSite = directSite({ pkg, top, manager, findings: scan.findings })
   const tried = new Map()
@@ -120,9 +148,16 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
     const { package: name, version } = list[0]
     const worst = list.map((f) => f.class).sort((a, b) => CLASS_ORDER.indexOf(a) - CLASS_ORDER.indexOf(b))[0]
     const targets = list.map(targetOf)
-    const target = targets.includes(null) ? null : targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
+    const lowest = targets.includes(null) ? null : targets.reduce((a, b) => (compare(b, a) > 0 ? b : a))
+    const safe = lowest === null ? null : safeTarget(name, lowest)
+    const target = safe === null ? null : safe.target
     const isDirect = isDirectSite(name, version)
     const entry = { key: site, keys: list.map((f) => f.key).sort(), package: name, version, target, kind: 'none', direct: isDirect, class: worst, gate: list.some((f) => f.gate) }
+    if (safe !== null && target !== lowest) entry.lowestFix = lowest
+    if (safe?.failed) {
+      entry.targetCheck = 'failed'
+      entry.targetCheckReason = safe.failed
+    }
     if (target !== null) {
       const cap = hold.find((h) => h.package === name && h.maxMajor < parse(target).major)
       const major = kindOf(version, target) === 'major'
@@ -156,19 +191,58 @@ export function planFindings(scan, { pkg = {}, top = new Map(), manager = 'npm',
   return entries
 }
 
-// The root ancestors of a site with a newer version in their own major, from the lock file and the
-// registry: one `versions` step per package, logged as r<n>-versions-<name>. Returns { parents,
-// failed }: `failed` names the registry command that failed and its log, else null.
-function parentFinder(root, change, round, { manager, pkg, lock, runner }) {
-  const declared = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
+const logName = (name) => name.replace(/[^A-Za-z0-9.-]/g, '-')
+
+// The published versions of a package, from the registry: one `versions` step per package and
+// round, logged as r<n>-versions-<name>. { list, failed }: `failed` names the command that failed
+// and its log, else null.
+function versionsReader(root, change, round, { manager, runner }) {
   const known = new Map()
-  const versionsOf = (name) => {
+  return (name) => {
     if (!known.has(name)) {
-      const ran = step(root, change, `r${round}-versions-${name.replace(/[^A-Za-z0-9.-]/g, '-')}`, COMMANDS[manager].versions(name), { runner, keepStdout: true })
+      const ran = step(root, change, `r${round}-versions-${logName(name)}`, COMMANDS[manager].versions(name), { runner, keepStdout: true })
       known.set(name, ran.status === 0 ? { list: parseVersions(ran.stdout), failed: null } : { list: [], failed: `${ran.command}: exit ${ran.status}, log ${ran.log}` })
     }
     return known.get(name)
   }
+}
+
+// The lowest safe version of a site (N1), from the registry and OSV: one OSV query per package and
+// round, logged as r<n>-osv-<name>. A failed or partial answer keeps the lowest fix.
+function targetFinder(root, change, round, { runner, versionsOf }) {
+  const known = new Map()
+  const advisoriesOf = (name) => {
+    if (!known.has(name)) {
+      const ran = step(root, change, `r${round}-osv-${logName(name)}`, osvQuery(name), { runner, keepStdout: true })
+      let failed = ran.status === 0 ? null : `the OSV query for ${name} (${OSV_QUERY_URL}): exit ${ran.status}, log ${ran.log}`
+      let vulns = []
+      if (failed === null) {
+        try {
+          const body = JSON.parse(ran.stdout)
+          if (body?.next_page_token) failed = `OSV gave a partial answer for ${name} (next_page_token), log ${ran.log}`
+          vulns = Array.isArray(body?.vulns) ? body.vulns : []
+        } catch {
+          failed = `OSV gave no JSON for ${name}, log ${ran.log}`
+        }
+      }
+      known.set(name, { vulns, failed })
+    }
+    return known.get(name)
+  }
+  return (name, lowest) => {
+    const published = versionsOf(name)
+    if (published.failed) return { target: lowest, failed: published.failed }
+    const osv = advisoriesOf(name)
+    if (osv.failed) return { target: lowest, failed: osv.failed }
+    return safeVersion(name, lowest, { versions: published.list, vulns: osv.vulns })
+  }
+}
+
+// The root ancestors of a site with a newer version in their own major, from the lock file and the
+// registry (versionsOf). Returns { parents, failed }: `failed` names the registry command that
+// failed and its log, else null.
+function parentFinder({ pkg, lock, versionsOf }) {
+  const declared = new Set(DEP_FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {})))
   return (name, version) => {
     const parents = []
     const failed = []
@@ -206,8 +280,10 @@ export function plan(root, change, round, { runner } = {}) {
   }
   const manager = scan.manager ?? 'npm'
   const lock = readLock(root, manager)
-  const parentsOf = parentFinder(root, change, round, { manager, pkg, lock, runner })
-  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, lock, hold: depsOf(readSettings(root)).hold ?? [], previous, broken, unchanged, parentsOf })
+  const versionsOf = versionsReader(root, change, round, { manager, runner })
+  const parentsOf = parentFinder({ pkg, lock, versionsOf })
+  const safeTarget = targetFinder(root, change, round, { runner, versionsOf })
+  const entries = planFindings(scan, { pkg, top: installedTop(root, manager), manager, lock, hold: depsOf(readSettings(root)).hold ?? [], previous, broken, unchanged, parentsOf, safeTarget })
   const parked = (e) => !LOOP.has(e.kind) || e.broke || e.why
   const record = {
     round,

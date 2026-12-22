@@ -1,7 +1,7 @@
 // lib/deps/semver.mjs: precedence, the kind of a step, the lowest fixed version of an OSV range.
 import { describe, it, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compare, kindOf, lowestFixed, parse, satisfies } from '../lib/deps/semver.mjs'
+import { affects, compare, kindOf, lowestFixed, parse, satisfies } from '../lib/deps/semver.mjs'
 
 test('compare orders by semver 2.0 precedence', () => {
   assert.equal(compare('1.2.3', '1.10.0'), -1)
@@ -32,6 +32,19 @@ test('lowestFixed picks the fix of the range that holds the installed version', 
   assert.equal(lowestFixed('1.2.0', two), '1.2.6')
   assert.equal(lowestFixed('1.2.7', two), null)
   assert.equal(lowestFixed('1.0.0', [{ introduced: '0' }, { last_affected: '2.0.0' }]), null)
+})
+
+test('affects reads an OSV range: fixed excluded, last_affected included, an open interval stays open (N1)', () => {
+  const lodash = [{ introduced: '4.17.23' }, { fixed: '4.18.1' }]
+  assert.equal(affects('4.18.0', lodash), true)
+  assert.equal(affects('4.18.1', lodash), false)
+  assert.equal(affects('4.17.22', lodash), false)
+  assert.equal(affects('1.0.0', [{ introduced: '0' }, { last_affected: '1.0.0' }]), true)
+  assert.equal(affects('1.0.1', [{ introduced: '0' }, { last_affected: '1.0.0' }]), false)
+  assert.equal(affects('9.9.9', [{ introduced: '2.0.0' }]), true)
+  assert.equal(affects('1.9.9', [{ introduced: '2.0.0' }]), false)
+  assert.equal(affects('1.3.1', [{ introduced: '0' }, { fixed: '1.2.6' }, { introduced: '1.3.0' }, { fixed: '1.3.2' }]), true)
+  assert.equal(affects('1.2.9', [{ introduced: '0' }, { fixed: '1.2.6' }, { introduced: '1.3.0' }, { fixed: '1.3.2' }]), false)
 })
 
 describe('satisfies (Ru4, finding 8)', () => {
