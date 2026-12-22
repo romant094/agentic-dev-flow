@@ -15,7 +15,7 @@ const scan = (round, findings, over = {}) => ({ round, manager: 'npm', enrichmen
 const DEPS_MD = '# add-x\n\n## Goal\n\nAudit the lock file.\n\n## Policy\n\n<!-- later -->\n\n## Summary\n\n<!-- later -->\n'
 const TODAY = '2026-12-14'
 
-function setup({ first, last, rulings = [], residual = [] }) {
+function setup({ first, last, rulings = [], residual = [], extra = {} }) {
   const h = host()
   const dir = join(h.change, 'adf/changes/add-x')
   write(join(dir, 'deps.md'), DEPS_MD)
@@ -23,6 +23,7 @@ function setup({ first, last, rulings = [], residual = [] }) {
   write(join(dir, 'deps/scan-r2.json'), scan(2, last, { stale: ['yarn.lock'], notes: ['scope: yarn reads every package as runtime'], expired: [{ kind: 'accept', key: 'GHSA-old', until: '2026-01-01' }] }))
   write(join(dir, 'deps/plan-r1.json'), { round: 1, entries: [{ key: 'fixed@1.0.0', keys: ['fixed@1.0.0#GHSA-fixed'], package: 'fixed', version: '1.0.0', target: '1.0.1', kind: 'bump' }] })
   write(join(dir, 'deps/apply-r1.json'), { good: ['fixed@1.0.0'], bad: [] })
+  for (const [name, value] of Object.entries(extra)) write(join(dir, 'deps', name), value)
   if (rulings.length > 0) write(join(dir, 'deps/decisions.json'), { rulings })
   if (residual.length > 0) write(join(dir, 'deps/residual.json'), { items: residual })
   git(h.change, 'add', '.')
@@ -72,6 +73,29 @@ describe('deps.mjs report', () => {
     assert.equal(debts[0].reason, 'runtime-high: no fix yet')
     assert.match(debts[1].reason, /^runtime-medium: /)
     assert.deepEqual(out.debts.length, 3)
+  })
+
+  it('names every site whose update broke, gate or not, with what broke', async () => {
+    const dev = finding('devp', { class: 'dev', gate: false })
+    const h = setup({
+      first: [finding('fixed'), dev, finding('later')],
+      last: [dev],
+      extra: {
+        'plan-r2.json': { round: 2, entries: [{ key: 'devp@1.0.0', keys: [dev.key], package: 'devp', version: '1.0.0', target: '1.2.0', kind: 'bump' }] },
+        'apply-r2.json': { good: [], bad: [{ key: 'devp@1.0.0', log: 'adf/changes/add-x/deps/logs/r2-bisect-1-tests.log' }, { key: 'later@1.0.0', log: 'adf/changes/add-x/deps/logs/r2-build.log' }] },
+        'apply-rulings.json': { good: [], bad: [{ key: 'devp@1.0.0', log: 'adf/changes/add-x/deps/logs/rulings-apply-tests.log' }] }
+      }
+    })
+    const out = await report(h)
+    assert.equal(out.ok, true, out.refusal)
+    const md = readFileSync(join(h.dir, 'deps.md'), 'utf8')
+    assert.match(md, /Broken updates:\n- devp@1\.0\.0 \(update to 1\.2\.0\): the tests broke, log adf\/changes\/add-x\/deps\/logs\/r2-bisect-1-tests\.log; still open\n- later@1\.0\.0: the build broke, log adf\/changes\/add-x\/deps\/logs\/r2-build\.log; closed by a later step\n\nRulings:/)
+    assert.match(out.summary, /Broken updates:/)
+  })
+
+  it('a report with no broken update has no such section', async () => {
+    const out = await report(setup({ first: [finding('fixed')], last: [] }))
+    assert.doesNotMatch(out.summary, /Broken updates/)
   })
 
   it('report refuses an open gate finding with no ruling', async () => {

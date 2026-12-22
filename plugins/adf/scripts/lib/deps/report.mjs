@@ -72,6 +72,26 @@ function fixesOf(root, change) {
   return fixes
 }
 
+const BROKE = [[/-build\.log$/, 'the build'], [/-tests\.log$/, 'the tests'], [/-update-\d+\.log$/, 'the update command'], [/-install\.log$/, 'the install']]
+
+// The sites whose update an apply record names as bad, each once, with the target of the plan
+// entry and what broke, read from the name of the log.
+function brokenOf(root, change, last) {
+  const dir = existsSync(recordsDir(root, change)) ? readdirSync(recordsDir(root, change)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : []
+  const targets = new Map()
+  for (const f of dir.filter((x) => /^plan-r\d+\.json$/.test(x))) for (const e of readRecord(root, change, f)?.entries ?? []) targets.set(e.key, e.target)
+  const open = new Set(last.findings.map(site))
+  const broken = new Map()
+  for (const f of dir.filter((x) => /^apply-r\d+\.json$/.test(x) || x === 'apply-rulings.json')) {
+    for (const b of readRecord(root, change, f)?.bad ?? []) {
+      if (broken.has(b.key)) continue
+      const what = BROKE.find(([pattern]) => pattern.test(b.log ?? ''))?.[1] ?? 'a step'
+      broken.set(b.key, `- ${b.key}${targets.get(b.key) ? ` (update to ${targets.get(b.key)})` : ''}: ${what} broke, log ${b.log ?? 'none'}; ${open.has(b.key) ? 'still open' : 'closed by a later step'}`)
+    }
+  }
+  return [...broken.values()]
+}
+
 export function report(root, change, { today = today10(), env = process.env } = {}) {
   const rounds = scanRounds(root, change)
   if (rounds.length === 0) throw new Refusal('no scan record: run deps.mjs scan first')
@@ -146,6 +166,7 @@ export function report(root, change, { today = today10(), env = process.env } = 
   const fixes = fixesOf(root, change)
   const nowKeys = new Set(last.findings.map((f) => f.key))
   const closed = first.findings.filter((f) => !nowKeys.has(f.key)).map((f) => `- ${f.key}: ${fixes.get(f.key) ?? 'closed outside the plan'}`)
+  const broken = brokenOf(root, change, last)
   const summary = [
     gate,
     '',
@@ -154,6 +175,7 @@ export function report(root, change, { today = today10(), env = process.env } = 
     '',
     'Closed:',
     ...(closed.length > 0 ? closed : ['- none']),
+    ...(broken.length > 0 ? ['', 'Broken updates:', ...broken] : []),
     '',
     'Rulings:',
     ...(rulings.length > 0 ? rulings.map((r) => `- ${r.key}: ${r.kind}${r.note ? ` - ${r.note}` : ''}`) : ['- none']),
