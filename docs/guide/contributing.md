@@ -3,6 +3,8 @@
 - scripts/*.mjs
 - .claude-plugin/marketplace.json
 - plugins/adf/.codex-plugin/plugin.json
+- site/scripts/sync-guide.mjs
+- .github/workflows/docs.yml
 -->
 
 # Contributing
@@ -36,6 +38,8 @@ plugins/adf-maintainer/           the upstream role on GitHub
 scripts/                          the checks that npm test runs, and dev tools
 test/fixtures/                    a host project and a plugin for end-to-end tests
 docs/guide/                       this guide
+site/                             the documentation site, built from this guide
+.github/workflows/docs.yml        the deploy of the site to GitHub Pages
 ```
 
 The commands are in the Commands table of [the README](../../README.md#commands). In Codex they are the skills `adf:<name>`. See [the Codex page](getting-started/codex.md).
@@ -58,6 +62,25 @@ npm test
 4. `scripts/check-guide.mjs` checks this guide. Every command, plugin, extension point and registry key must appear in backticks on some page. Every file under `skills/`, `commands/`, `contract/` and `hooks/` must match a `sources:` entry of some page. Every `sources:` entry must match a file. Every link must resolve.
 
 Each step must pass. A failing step ends the run.
+
+## The documentation site
+
+The site at <https://romant094.github.io/agentic-dev-flow/> shows this guide. `site/scripts/sync-guide.mjs` converts the pages, and Starlight builds the site. Do not edit the files in `site/src/content/docs/`: the sync writes them.
+
+To see the site on your machine:
+
+1. Use Node 24.
+2. In `site/`, run `npm install`, then `npm run dev`.
+
+The search works only in a build. To try it, run `npm run build`, then `npm run preview`.
+
+The workflow `.github/workflows/docs.yml` deploys the site when a release tag `v<version>` is pushed. The site then shows the guide and the version of that tag. A change to the guide between two releases reaches the site with the next release.
+
+When you release:
+
+1. Push the release tag alone, as `git push origin v<version>`. A push of more than three tags at once can start no workflow.
+2. Check that the run passed: `gh run list --workflow docs.yml --limit 1`.
+3. If no run started or the run failed, start it by hand from the tag: `gh workflow run docs.yml --ref v<version>`.
 
 ## Rules for the guide
 
