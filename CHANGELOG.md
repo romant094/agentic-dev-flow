@@ -22,6 +22,8 @@ Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A qu
 
 - Machine-local settings: `.adf/settings.local.json` in the main checkout overrides `wholeSuiteCommand`, `affectedTestsCommand`, `failedTestsCommand`, `checks` and `levelModels` for one machine. `settings.mjs set --local` and `unset --local` write it; git ignores it. Closes #86.
 
+- `adf-jira` 0.8.0: `/adf-jira:setup` shows the category of each status and checks the routes between the chosen statuses for each issue type, with the new `routes.mjs`. It names each route that no sampled issue proves. Run `/adf-jira:setup` again to record the categories. Part of #15.
+
 ### Changed
 
 - The quick estimate no longer sends every behaviour change to `/adf:propose`: a small one can have the fit `quick`.
