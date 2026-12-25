@@ -76,6 +76,11 @@ test('skippable is a boolean, and the shipped schema lets only specs be skipped 
   assert.deepEqual(loadSchema().artifacts.filter((a) => a.skippable).map((a) => a.id), ['specs'])
 })
 
+test('optional is a boolean', () => {
+  assert.deepEqual(validateSchema(graph(artifact('a', [], { optional: true })), dir), [])
+  assert.ok(validateSchema(graph(artifact('a', [], { optional: 'yes' })), dir).some((e) => /"a": optional must be a boolean/.test(e)))
+})
+
 test('the shipped schema gates specs, tasks and plan with the checks propose used to run by hand', () => {
   const gates = Object.fromEntries(loadSchema().artifacts.filter((a) => a.gates).map((a) => [a.id, a.gates]))
   assert.deepEqual(gates, {
@@ -95,7 +100,7 @@ test('full and adf load the core schema, quick loads its own, any other name thr
   assert.equal(loadSchema().dir, SCHEMA_DIR)
   const quick = loadSchema('quick')
   assert.equal(quick.name, 'quick')
-  assert.deepEqual(quick.artifacts.map((a) => a.id), ['quick'])
+  assert.deepEqual(quick.artifacts.map((a) => [a.id, a.optional ?? false]), [['quick', false], ['specs', true]])
   assert.equal(quick.apply, undefined)
   assert.deepEqual(validateSchema(quick, quick.dir), [])
   assert.throws(() => loadSchema('other'), { message: 'unknown schema "other"; known: full, quick, deps' })

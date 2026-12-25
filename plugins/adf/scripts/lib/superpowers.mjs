@@ -13,6 +13,10 @@ import { selectInstall } from './installed.mjs'
 import { detectRuntime, installCommand, runtimeHome } from './runtime.mjs'
 
 export const PLUGIN_ID = 'superpowers@claude-plugins-official'
+// The newest major release of Superpowers the flow is checked on. The dependency cannot be pinned
+// to it: Claude Code resolves a version range from `superpowers--v<version>` tags, and the
+// Superpowers repository has none.
+export const CHECKED_MAJOR = 6
 export const INSTALL_COMMAND = `claude plugin install ${PLUGIN_ID}`
 
 export function claudeHome(env = process.env) {
@@ -61,11 +65,13 @@ export function isAvailable({ installedPlugins, settings, exists, root }) {
 // The gate is the install lookup every plugin has (installed.mjs `selectInstall`). In Claude
 // Code: a record for the main checkout or the worktree `root` names, the main checkout's
 // settings, and the cache directory of a plugin a trusted project enables with no record. In
-// Codex: enabled in config.toml and present in the cache.
+// Codex: enabled in config.toml and present in the cache. A release newer than CHECKED_MAJOR passes
+// with a `warning`.
 export function checkSuperpowers(root, { runtime = detectRuntime({ scriptPath: fileURLToPath(import.meta.url) }), home = runtimeHome(runtime) } = {}) {
   try {
-    selectInstall(PLUGIN_ID, root, { runtime, home, exists: existsSync })
-    return { ok: true, reason: null }
+    const { version } = selectInstall(PLUGIN_ID, root, { runtime, home, exists: existsSync })
+    const newer = Number(/^(\d+)\./.exec(version ?? '')?.[1] ?? 0) > CHECKED_MAJOR
+    return { ok: true, reason: null, ...(newer ? { warning: `Superpowers ${version} is installed, and this ADF release is checked on Superpowers ${CHECKED_MAJOR} only: a step that runs a Superpowers skill can behave differently. See https://github.com/romant094/agentic-dev-flow/issues/56.` } : {}) }
   } catch (error) {
     if (!error.absent) throw error
     const reason = error.absent.reason === 'disabled' ? `${PLUGIN_ID} is installed but disabled` : `${PLUGIN_ID} is not installed for this project`

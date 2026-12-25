@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { unknownKeywords } from '../lib/json-schema.mjs'
 import { RUNTIMES } from '../lib/runtime.mjs'
-import { DEFAULTS, depsOf, getSetting, INITIAL, isSetMessage, KEYS, readSettings, recordDeps, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
+import { DEFAULTS, depsOf, getSetting, INITIAL, isSetMessage, KEYS, LOCAL_SETTINGS_FILE, readSettings, recordDeps, recordLevelModels, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsErrors, settingsOf, settingsSchema, writeSettings } from '../lib/settings.mjs'
 import { run as cli, UsageError } from '../settings.mjs'
 import { git, host } from './git-host.mjs'
 
@@ -175,10 +175,10 @@ test('settings.mjs refuses an unknown key, a value that is not JSON or fails the
 test('settings.mjs models records the member of the runtime that runs it and keeps the other', () => {
   const root = tmp()
   const file = join(root, SETTINGS_FILE)
-  assert.deepEqual(cli(['models', '--root', root], { runtime: 'claude-code' }), { file, runtime: 'claude-code', models: {}, recorded: false })
+  assert.deepEqual(cli(['models', '--root', root], { runtime: 'claude-code' }), { file, runtime: 'claude-code', models: {}, recorded: false, local: false })
   const set = (runtime, map) => cli(['models', '--set', map, '--root', root], { runtime })
-  assert.deepEqual(set('claude-code', '{"mechanical":"small-model"}'), { file, runtime: 'claude-code', models: { mechanical: 'small-model' }, recorded: true })
-  assert.deepEqual(set('codex', '{}'), { file, runtime: 'codex', models: {}, recorded: true })
+  assert.deepEqual(set('claude-code', '{"mechanical":"small-model"}'), { file, runtime: 'claude-code', models: { mechanical: 'small-model' }, recorded: true, local: false })
+  assert.deepEqual(set('codex', '{}'), { file, runtime: 'codex', models: {}, recorded: true, local: false })
   assert.deepEqual(getSetting(root, 'levelModels'), { 'claude-code': { mechanical: 'small-model' }, codex: {} })
   assert.equal(cli(['models', '--root', root], { runtime: 'codex' }).recorded, true)
   assert.throws(() => set('codex', 'x'), (e) => e instanceof UsageError && /--set must be JSON/.test(e.message))
@@ -205,4 +205,100 @@ test('settings.mjs set --commit commits the settings alone with its fixed messag
   assert.equal(isSetMessage('docs(adf): record x'), false)
   assert.equal(git(change, 'show', '--name-only', '--format=', 'HEAD'), SETTINGS_FILE)
   assert.equal(git(change, 'status', '--porcelain', '--', 'stray.txt'), '?? stray.txt')
+})
+
+test('affectedTestsCommand takes one command or a map of directories to commands', () => {
+  const errors = (value) => settingsErrors({ affectedTestsCommand: value }).join('; ')
+  assert.equal(errors('npx vitest related {files}'), '')
+  assert.equal(errors({ '.': 'a {files}', 'packages/*': 'b {files}', 'apps/client': 'c {files}' }), '')
+  assert.notEqual(errors({}), '')
+  assert.notEqual(errors({ a: 1 }), '')
+  assert.match(errors({ a: 'one\ntwo' }), /affectedTestsCommand\["a"\]: must be one line/)
+  for (const dir of ['../x', '/x', './x', 'x/', 'a//b', 'packages/**', '']) assert.match(errors({ [dir]: 'x {files}' }), /is not a directory of the project/, dir)
+})
+
+// ---------------------------------------------------------------- the machine-local settings
+
+const putLocal = (root, value) => {
+  mkdirSync(join(root, '.adf'), { recursive: true })
+  writeFileSync(join(root, LOCAL_SETTINGS_FILE), typeof value === 'string' ? value : JSON.stringify(value))
+}
+
+test('the local file of the main checkout overrides the project in every worktree, key by key', () => {
+  const { root, change } = host()
+  setSetting(change, 'wholeSuiteCommand', 'npm test')
+  setSetting(change, 'failedTestsCommand', 'npm test {tests}')
+  putLocal(root, { wholeSuiteCommand: 'npm test -- --maxWorkers=4' })
+  assert.equal(getSetting(change, 'wholeSuiteCommand'), 'npm test -- --maxWorkers=4')
+  assert.equal(getSetting(change, 'failedTestsCommand'), 'npm test {tests}')
+  putLocal(root, { wholeSuiteCommand: null })
+  assert.equal(getSetting(change, 'wholeSuiteCommand'), null, 'a local null overrides too')
+})
+
+test('a local levelModels replaces the map of its runtime and keeps the other one', () => {
+  const root = tmp()
+  setSetting(root, 'levelModels', { 'claude-code': { mechanical: 'a' }, codex: { mechanical: 'b' } })
+  putLocal(root, { levelModels: { 'claude-code': { integration: 'c' } } })
+  assert.deepEqual(getSetting(root, 'levelModels'), { 'claude-code': { integration: 'c' }, codex: { mechanical: 'b' } })
+  recordLevelModels(root, 'codex', { mechanical: 'd' })
+  assert.deepEqual(JSON.parse(readFileSync(join(root, SETTINGS_FILE), 'utf8')).levelModels, { 'claude-code': { mechanical: 'a' }, codex: { mechanical: 'd' } }, 'the local map never leaks into the project file')
+})
+
+test('a local file with a project-only key, a bad value or no JSON throws and names the file', () => {
+  const root = tmp()
+  putLocal(root, { reviewMode: 'final-only' })
+  assert.throws(() => readSettings(root), /\.adf\/settings\.local\.json: reviewMode belongs to the project alone; a local file may set wholeSuiteCommand, /)
+  putLocal(root, { checks: 'npm test' })
+  assert.throws(() => readSettings(root), /\.adf\/settings\.local\.json fails its schema: \$\.checks/)
+  putLocal(root, '{')
+  assert.throws(() => readSettings(root), /\.adf\/settings\.local\.json is not valid JSON/)
+})
+
+test('renderSettings marks the value that came from the local file', () => {
+  const root = tmp()
+  putLocal(root, { wholeSuiteCommand: 'npm test -- -w 1' })
+  const { text } = cli(['show', '--root', root])
+  assert.match(text, /- `wholeSuiteCommand`: "npm test -- -w 1" \(from \.adf\/settings\.local\.json, this machine only\)\./)
+  assert.doesNotMatch(text, /`checks`: none \(from/)
+  assert.equal(cli(['get', '--key', 'wholeSuiteCommand', '--root', root]).local, true)
+  assert.equal(cli(['get', '--key', 'checks', '--root', root]).local, false)
+})
+
+test('settings.mjs set --local writes the local file of the main checkout alone, and unset --local removes the key', () => {
+  const { root, change } = host()
+  const out = cli(['set', '--key', 'wholeSuiteCommand', '--value', '"npm test -- -w 1"', '--local', '--root', change])
+  assert.deepEqual(out, { file: join(root, LOCAL_SETTINGS_FILE), key: 'wholeSuiteCommand', value: 'npm test -- -w 1' })
+  assert.equal(existsSync(join(change, SETTINGS_FILE)), false)
+  assert.equal(git(root, 'status', '--porcelain'), '', 'git ignores it')
+  cli(['set', '--key', 'checks', '--value', '["x"]', '--local', '--root', change])
+  assert.deepEqual(cli(['unset', '--key', 'wholeSuiteCommand', '--local', '--root', change]), { file: join(root, LOCAL_SETTINGS_FILE), key: 'wholeSuiteCommand', value: null })
+  assert.deepEqual(JSON.parse(readFileSync(join(root, LOCAL_SETTINGS_FILE), 'utf8')), { checks: ['x'] })
+})
+
+test('settings.mjs refuses --local with a project-only key, with --commit, and where git does not ignore the file', () => {
+  const { root, change } = host()
+  assert.throws(() => cli(['set', '--key', 'reviewMode', '--value', '"final-only"', '--local', '--root', change]), /reviewMode belongs to the project alone/)
+  assert.throws(() => cli(['set', '--key', 'checks', '--value', '[]', '--local', '--commit', '--root', change]), (e) => e instanceof UsageError && /--local and --commit/.test(e.message))
+  assert.throws(() => cli(['unset', '--key', 'checks', '--root', change]), (e) => e instanceof UsageError && /unset needs --local/.test(e.message))
+  writeFileSync(join(root, '.gitignore'), '')
+  assert.throws(() => cli(['set', '--key', 'checks', '--value', '[]', '--local', '--root', change]), /git does not ignore \.adf\/settings\.local\.json; run \/adf:init/)
+  assert.equal(existsSync(join(root, LOCAL_SETTINGS_FILE)), false)
+})
+
+test('get and models tell the project value from the local one', () => {
+  const root = tmp()
+  setSetting(root, 'affectedTestsCommand', 'team {files}')
+  putLocal(root, { affectedTestsCommand: 'mine {files}', levelModels: { codex: { mechanical: 'local' } } })
+  const got = cli(['get', '--key', 'affectedTestsCommand', '--root', root])
+  assert.deepEqual([got.value, got.local, got.projectValue], ['mine {files}', true, 'team {files}'])
+  const set = cli(['models', '--set', '{"mechanical":"team"}', '--root', root], { runtime: 'codex' })
+  assert.deepEqual([set.models, set.local], [{ mechanical: 'team' }, true], 'the map it recorded, and that this machine runs another')
+})
+
+test('unset --local repairs a local file that holds a project-only key', () => {
+  const root = tmp()
+  putLocal(root, { reviewMode: 'final-only', checks: ['x'] })
+  assert.throws(() => readSettings(root), /settings\.mjs unset --key reviewMode --local/)
+  cli(['unset', '--key', 'reviewMode', '--local', '--root', root])
+  assert.deepEqual(readSettings(root).checks, ['x'])
 })

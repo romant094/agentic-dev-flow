@@ -271,8 +271,18 @@ test('new --schema quick writes a quick change and status lists the quick artifa
   assert.equal(created.schema, 'quick')
   const meta = JSON.parse(readFileSync(join(root, 'adf/changes/x/.adf.json'), 'utf8'))
   assert.equal(meta.schema, 'quick')
-  assert.deepEqual(run(['status', '--change', 'x', '--root', root]).artifacts.map((a) => a.id), ['quick'])
+  assert.deepEqual(run(['status', '--change', 'x', '--root', root]).artifacts.map((a) => a.id), ['quick', 'specs'])
   assert.throws(() => run(['new', 'y', '--schema', 'other', '--root', root]), /unknown schema "other"; known: full, quick/)
+})
+
+test('a quick change is complete without its optional delta spec', () => {
+  const root = host()
+  run(['new', 'x', '--schema', 'quick', '--root', root])
+  writeFileSync(join(root, 'adf/changes/x/quick.md'), '# x\n')
+  const status = run(['status', '--change', 'x', '--root', root])
+  assert.deepEqual(status.artifacts.map((a) => [a.id, a.status]), [['quick', 'done'], ['specs', 'ready']])
+  assert.deepEqual([status.isComplete, status.applyRequires], [true, ['quick']])
+  assert.equal(run(['instructions', 'apply', '--change', 'x', '--root', root]).missingArtifacts, undefined)
 })
 
 test('new records the base branch when given one', () => {

@@ -14,7 +14,7 @@
     {
       "name": "adf",
       "description": "Agentic Dev Flow core: the spec-driven change cycle and the contract its plugins extend",
-      "version": "0.24.0",
+      "version": "0.25.0",
       "source": "./plugins/adf"
     },
     {
@@ -62,7 +62,7 @@
     {
       "name": "adf-jira",
       "description": "ADF tracker for Jira: gathers issues at propose, starts them and hands them to the tester after the merge, plus guarded two-phase Jira skills",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "source": "./plugins/adf-jira"
     }
   ]

@@ -13,8 +13,9 @@
 // the hurt signals of this change's record.
 //
 // What each step reads and writes:
-//   check         (a quick change: quick.md's `## Summary` must hold text; a deps change: deps.md's
-//                 `## Policy` and `## Summary`; neither checks a spec base) the review record through review-state's checkRecord: PASS only (one
+//   check         (a quick change: quick.md's `## Summary` must hold text, and its delta
+//                 spec, when it has one, must be committed and pass quick-specs; quick-behaviour must pass; a deps change:
+//                 deps.md's `## Policy` and `## Summary`, and no spec base) the review record through review-state's checkRecord: PASS only (one
 //                 verdict route: a developer ruling with a reason makes the computed verdict
 //                 PASS), the record committed, the reviewed commit read and an ancestor of HEAD,
 //                 no commit after it touching anything but the record (`git log <sha>..HEAD --
@@ -36,7 +37,7 @@
 //                 uses; an entry already resolved counts as resolved, one in neither file is
 //                 reported as gone, and the debt tree's uncommitted files are recorded: they are
 //                 the placement's.
-//   merge         a quick change has no delta specs: `skipped`, reason `quick task`; a deps change:
+//   merge         a quick change with no delta spec: `skipped`, reason `quick task`; a deps change:
 //                 `skipped`, reason `dependency audit`. Otherwise
 //                 lib/specs.mjs writeMerge, after the preview: a conflict writes its texts for the
 //                 `spec-merge <capability>` dispatch and fails the step; a new capability's
@@ -97,6 +98,7 @@ import { checkIngestFile, findChangeDir, workingChanges } from './ingest.mjs'
 import { gitApply } from './verify.mjs'
 import { mainCheckout } from './installed.mjs'
 import { ledgerPath, readRecords, unresolvedDebt } from './ledger.mjs'
+import { checkQuickBehaviour } from './quick.mjs'
 import { localMerge } from './local-merge.mjs'
 import { asV2, buildRecord, candidates, RECORD_FILE, RecordError } from './metrics.mjs'
 import { QUIET_RUN } from './metrics-records.mjs'
@@ -105,7 +107,7 @@ import { metricsSwitch, readDebtRoot } from './registry.mjs'
 import { checkRecord, ROUND_CAP } from './review-state.mjs'
 import { callRole, CORE, forgeInput, forgeReport, knowledgeReport, provider } from './roles.mjs'
 import { debtGroups, findScope, namesKey, SCOPE_FILE, scopeKeys, trackerTargets } from './scope.mjs'
-import { checkResolutions, checkSpecsBase, mergePreview, writeMerge } from './specs.mjs'
+import { checkQuickSpecs, checkResolutions, checkSpecsBase, mergePreview, writeMerge } from './specs.mjs'
 import { writeConflictTexts } from './spec-merge.mjs'
 import { buildLinks, linksInput } from './mr-links.mjs'
 import { checkDepsSummary, checkQuickSummary, schemaOf } from './schema.mjs'
@@ -406,16 +408,26 @@ export function checkStep(ctx) {
       const errors = checkDepsSummary(existsSync(file) ? readFileSync(file, 'utf8') : '')
       if (errors.length > 0) refuse(`${errors.join('; ')}; run deps.mjs report, then run check again`, { roots })
     }
-    // A quick or deps change has no delta specs, so no base to check.
-    const base = cycle === 'quick' || cycle === 'deps' ? { ok: true } : checkSpecsBase(root, change)
-    if (base.warning) {
+    // A deps change has no delta specs, so no base to check. A quick change made its delta spec
+    // with the snapshot, so a missing one is no change from before it: it refuses.
+    const base = cycle === 'deps' ? { ok: true } : checkSpecsBase(root, change)
+    if (base.warning && cycle !== 'quick') {
       warnings.push(base.warning)
     } else if (!base.ok) {
       refuse(`${base.refusal}; the merge must not use a base the delta was not written against`, { roots, specsBase: { missing: base.missing, stale: base.stale } })
     }
+    if (cycle === 'quick') {
+      const specs = `${CHANGES_DIR}/${change}/specs`
+      if (git('read the status of the delta specs', 'status', '--porcelain', '--untracked-files=all', '--', specs) !== '') refuse(`the delta spec has uncommitted changes under ${specs}, so the delta spec changed after the review; discard them, or commit them and run ${again} again`, { roots })
+      const findings = [...checkQuickBehaviour(root, change).findings, ...checkQuickSpecs(root, change).findings]
+      if (findings.length > 0) refuse(`the change is outside the rules of a quick task: ${findings.map((f) => f.message).join('; ')}`, { roots, findings })
+    }
     const dir = join(root, CHANGES_DIR, change)
     readMeta(root, dir)
-    for (const a of changeStatus(root, change, schemaOf(root, change)).artifacts) {
+    const schema = schemaOf(root, change)
+    const optional = new Set(schema.artifacts.filter((a) => a.optional).map((a) => a.id))
+    for (const a of changeStatus(root, change, schema).artifacts) {
+      if (optional.has(a.id) && a.status === 'ready') continue
       if (!['done', 'skipped'].includes(a.status)) warnings.push(`artifact ${a.id} is ${a.status}`)
     }
     const tasksFile = join(dir, 'tasks.md')
@@ -511,8 +523,8 @@ function resolveTakenDebt(ctx, debt) {
 export function mergeStep(ctx, { resolutionFiles = [], purposeFiles = {} } = {}) {
   return runStep(ctx, 'merge', () => {
     const { root, change } = ctx
-    // A quick or deps change has no delta specs to merge.
-    if (isQuick(root, change)) return { state: 'skipped', detail: { reason: 'quick task' } }
+    // A deps change has no delta specs to merge, and a quick change may have none.
+    if (isQuick(root, change) && specCapabilities(join(root, CHANGES_DIR, change)).length === 0) return { state: 'skipped', detail: { reason: 'quick task' } }
     if (cycleOf(root, change) === 'deps') return { state: 'skipped', detail: { reason: 'dependency audit' } }
     const resolutions = resolutionFiles.flatMap((file) => {
       let value

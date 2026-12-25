@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -555,4 +555,11 @@ test('check-input prints the model the settings map its level to, in both runtim
   assert.deepEqual(claude.map((d) => [d.agent, d.model]), claude.map(() => ['adf:integration', 'small-model']))
   const codex = run(['check-input', '--change', 'fix-pool', '--root', root, '--home', home], { runtime: 'codex' }).dispatches
   assert.deepEqual(codex.map((d) => [d.agent, d.level, d.model]), codex.map(() => [undefined, 'integration', 'codex-model']))
+})
+
+test('gather in a project that /adf:init never set up refuses and writes nothing', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'adf-scope-bare-')))
+  execFileSync('git', ['init', '-q', '-b', 'main', root])
+  assert.throws(() => scope(root, 'gather', '--change', 'fix-it', '--keys', 'X-1'), /sets no branches; run \/adf:init/)
+  assert.deepEqual(readdirSync(root), ['.git'])
 })

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { main as applyPlan } from '../apply-plan.mjs'
 import { main as discover } from '../discover.mjs'
+import { run as routes } from '../routes.mjs'
 import { main as readIssues } from '../read-issues.mjs'
 import { main as readComments } from '../read-comments.mjs'
 import { loadContext } from '../lib/context.mjs'
@@ -174,7 +175,7 @@ function discoveryFetch() {
     if (pathname === '/rest/api/2/issue/createmeta') return json({ projects: [{ issuetypes: [{ id: '1', name: 'Task', subtask: false, fields: { summary: { required: true }, priority: { allowedValues: [{ name: 'Major' }, { name: 'Minor' }] } } }] }] })
     if (pathname === '/rest/api/2/issueLinkType') return json({ issueLinkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks', self: 'x' }, { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to', self: 'x' }] })
     if (pathname === '/rest/api/2/field') return json([{ id: 'customfield_1', name: 'Reproduce steps', custom: true }])
-    if (pathname === '/rest/api/2/project/PROJ/statuses') return json([{ name: 'Task', statuses: [{ name: 'Opened' }] }])
+    if (pathname === '/rest/api/2/project/PROJ/statuses') return json([{ name: 'Task', statuses: [{ name: 'Opened', statusCategory: { key: 'new' } }] }])
     if (pathname === '/rest/api/2/search') return json({ startAt: 0, total: 1, issues: [{ key: 'PROJ-1', fields: {} }] })
     if (pathname === '/rest/api/2/issue/PROJ-1/transitions') return json({ transitions: [{ id: '4', name: 'Start', to: { name: 'In Progress' }, isConditional: true }] })
     if (pathname === '/rest/api/2/mypermissions') return json({ permissions: { CREATE_ISSUE: { havePermission: true } } })
@@ -215,7 +216,16 @@ describe('discover.mjs', () => {
     const { lines, deps: d } = deps(root, { fetch: discoveryFetch().fetch, ignored: () => true })
     assert.equal(await discover(['PROJ'], d), 0)
     const text = lines.out.join('\n')
-    assert.match(text, /Task\n\s+Opened \(sampled PROJ-1, as assignee\): Start → In Progress \[conditional\]/)
+    assert.match(text, /Task\n\s+Opened \[new\] \(sampled PROJ-1, as assignee\): Start → In Progress \[conditional\]/)
+  })
+
+  it('routes.mjs reads the profile, checks a candidate status and refuses an unknown option', async () => {
+    const root = host()
+    assert.throws(() => routes([], { cwd: root }), /run discover\.mjs again/, 'a profile with no record per type')
+    await discover(['PROJ'], deps(root, { fetch: discoveryFetch().fetch, ignored: () => true }).deps)
+    const out = routes(['--initial', 'Opened', '--start', 'Opened', '--handoff', 'Opened'], { cwd: root })
+    assert.deepEqual([out.categories, out.closed, out.routes.length], [{ Opened: 'new' }, [], 3])
+    assert.throws(() => routes(['--excluded', 'x'], { cwd: root }), /Usage: routes\.mjs/)
   })
 
   it('refuses a project outside the allowlist', async () => {

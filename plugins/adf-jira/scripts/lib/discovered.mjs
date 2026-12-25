@@ -142,6 +142,10 @@ export async function discover(client, projectKey, now) {
   for (const f of fields) fieldMap[f.name] = f.id
 
   const statuses = await client.get(`/rest/api/2/project/${projectKey}/statuses`)
+  // The category (`new`, `indeterminate`, `done` on a default instance) of each status; null when
+  // the reply carries none. The flow counts a status of category `done` as closed.
+  const statusCategories = {}
+  for (const status of statuses.flatMap((entry) => entry.statuses)) statusCategories[status.name] = status.statusCategory?.key ?? null
   const workflowByType = {}
   for (const entry of statuses) {
     workflowByType[entry.name] = await discoverType(client, projectKey, entry.name, [...new Set(entry.statuses.map((x) => x.name))])
@@ -164,6 +168,7 @@ export async function discover(client, projectKey, now) {
     fieldMap,
     workflow: mergeGraphs(Object.values(workflowByType).map((t) => t.workflow)),
     workflowByType,
+    statusCategories,
     unsampledStatuses: unsampledAcrossTypes(workflowByType),
     permissions
   }

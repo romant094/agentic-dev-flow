@@ -675,6 +675,17 @@ test('a quick change passes with a fixed finding and no second round', () => {
   assert.deepEqual([check.ok, check.dispositions.map((d) => d.kind), check.warnings], [true, ['fixed'], []])
 })
 
+test('a quick record says that no test ran when no directory of the map took a file', () => {
+  const change = setupQuick()
+  R(change, 'start', '--change', 'add-x')
+  reviewed(change, finding('F1', 'HIGH'))
+  fix(change, 1, 'F1', { 'src/a.ts': 'line1\nline2 fixed\nline3\n' })
+  write(change, '.superpowers/sdd/add-x/quick/tests.json', JSON.stringify({ command: 'none: x', commit: git(change, 'rev-parse', 'HEAD'), status: null, output: '', runs: [], uncovered: ['src/a.ts'], dependents: [] }))
+  const out = R(change, 'assemble', '--change', 'add-x')
+  assert.equal(out.ok, true, out.error)
+  assert.match(readFileSync(join(change, 'adf/changes/add-x/review.md'), 'utf8'), /- result: no test ran; changed files that no command tests: src\/a\.ts/)
+})
+
 test('a quick change needs the affected tests at HEAD after a fix', () => {
   const change = setupQuick()
   R(change, 'start', '--change', 'add-x')

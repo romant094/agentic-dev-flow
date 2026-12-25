@@ -2,6 +2,7 @@
 // The Superpowers gate. Prints one JSON object and exits 1 when Superpowers is unavailable:
 //
 //   {"ok":true,"reason":null}
+//   {"ok":true,"reason":null,"warning":"..."}   a release newer than the checked ones
 //   {"ok":false,"reason":"...","install":"claude plugin install ..."}
 //
 // --root <dir> names the host project (default: the current directory); --home <dir> the

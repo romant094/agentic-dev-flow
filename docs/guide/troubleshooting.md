@@ -20,7 +20,7 @@ A refusal is a stop that changes nothing, or nothing that you must undo. A scrip
 
 | Message | Cause | What to do |
 |---|---|---|
-| ``superpowers@claude-plugins-official is not installed for this project; install it with `claude plugin install superpowers@claude-plugins-official` and run again, and create or modify nothing until then.`` | The Superpowers plugin is missing, or its install record points to a missing directory. A project install counts only for the main directory of the project and for the worktree where it was made. | Run the command in the message, then run the phase again. In Codex, the message names `codex plugin add superpowers@claude-plugins-official`. |
+| ``superpowers@claude-plugins-official is not installed for this project; install it with `claude plugin install superpowers@claude-plugins-official` and run again, and create or modify nothing until then.`` | The Superpowers plugin is missing, or its install record points to a missing directory. The phases check the main directory of the project, so an install made in a worktree does not count. | Run the command in the message from the main directory, then run the phase again. In Codex, the message names `codex plugin add superpowers@claude-plugins-official`. |
 | `superpowers@claude-plugins-official is installed but disabled` | The plugin is off in the settings. The same ending as above follows. | Enable the plugin in your Claude Code settings. |
 | `change name "<name>" is not kebab-case; pass the resolved change name, never a placeholder.` | The change name has capitals, spaces or other characters. | Use lowercase words joined with hyphens. |
 

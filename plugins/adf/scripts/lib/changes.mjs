@@ -14,9 +14,9 @@ import { dirname, join, relative, sep } from 'node:path'
 import { readBranches } from './branches.mjs'
 import { ledgerPath } from './ledger.mjs'
 import { REVIEW_MODES, reviewModeOf } from './review-mode.mjs'
-import { buildOrder, readSchemaFile } from './schema.mjs'
+import { buildOrder, neededArtifacts, readSchemaFile } from './schema.mjs'
 import { ARCHIVE, CHANGES_DIR, CONTEXT_FILE, flowPath, ORIGIN_META_FILE, RULES_DIR, SETTINGS_FILE } from './layout.mjs'
-import { readSettings, renderSettings } from './settings.mjs'
+import { readLocal, readSettings, renderSettings } from './settings.mjs'
 
 export { ARCHIVE, CHANGES_DIR, ORIGIN_META_FILE }
 export const META_FILE = '.adf.json'
@@ -170,8 +170,9 @@ export function changeStatus(root, name, schema) {
       : {}),
     changeRoot: dir,
     artifactPaths,
-    isComplete: order.every(met),
-    applyRequires: schema.apply?.requires ?? order,
+    // An `optional` artifact with no output is not missing; one in conflict still is.
+    isComplete: order.every((id) => met(id) || (byId.get(id).optional === true && !done.has(id))),
+    applyRequires: neededArtifacts(schema),
     artifacts
   }
 }
@@ -179,7 +180,7 @@ export function changeStatus(root, name, schema) {
 // A guide's text for the agent: the settings rendered with what each key means (lib/settings.mjs),
 // any other guide as the project wrote it; null when absent or empty.
 function guideText(root, file, read) {
-  if (flowPath(file) === SETTINGS_FILE) return existsSync(join(root, SETTINGS_FILE)) ? renderSettings(readSettings(root)).trim() : null
+  if (flowPath(file) === SETTINGS_FILE) return existsSync(join(root, SETTINGS_FILE)) ? renderSettings(readSettings(root), { local: Object.keys(readLocal(root)) }).trim() : null
   return read(flowPath(file))?.trim() || null
 }
 
@@ -249,7 +250,7 @@ export function instructionParts(text) {
 export function applyInstructions(root, name, schema, { part = null } = {}) {
   const dir = requireChange(root, name)
   const apply = schema.apply ?? {}
-  const required = apply.requires ?? schema.artifacts.map((a) => a.id)
+  const required = neededArtifacts(schema)
   const done = completedArtifacts(schema, dir)
   const missingArtifacts = required.filter((id) => !done.has(id))
   const contextFiles = {}
@@ -342,7 +343,7 @@ export function requiredArtifacts(schema) {
     need.add(id)
     for (const r of byId.get(id).requires) visit(r)
   }
-  for (const id of schema.apply?.requires ?? schema.artifacts.map((a) => a.id)) visit(id)
+  for (const id of neededArtifacts(schema)) visit(id)
   return need
 }
 

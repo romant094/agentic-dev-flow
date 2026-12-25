@@ -47,10 +47,10 @@ The flow has three cycles. Each change names its cycle in its metrics record.
 | Cycle | Command | Take it when |
 |---|---|---|
 | full | `/adf:propose`, then the stages above | The change adds a feature or changes what the system does. |
-| quick | [/adf:quick](quick.md) | The change is a small fix that changes no behaviour. |
+| quick | [/adf:quick](quick.md) | The change is a small fix. It can change behaviour a little, with a delta spec. |
 | deps | [/adf:deps-audit](deps-audit.md) | The goal is to fix the known vulnerabilities in the dependencies. |
 
-The quick cycle has one file, `quick.md`, one review round and no specs. When a quick change needs more, it stops and offers `/adf:propose`.
+The quick cycle has one file, `quick.md`, one review round and an optional delta spec. When a quick change needs more, it stops and offers `/adf:propose`.
 
 ## The artifacts
 

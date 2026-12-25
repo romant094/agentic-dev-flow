@@ -25,7 +25,7 @@ Each command is a skill of the core plugin `adf`. In Codex, invoke the skill by 
 | `/adf:add` | To enable a plugin, or to change its configuration. | Writes the plugin entry in the registry. |
 | `/adf:remove` | To disable a plugin. | Removes the plugin entry from the registry. |
 | `/adf:propose` | To start a change. | Makes the branch and the worktree, then writes every artifact up to the plan. |
-| `/adf:quick` | To fix a small defect that changes no behaviour. | Takes the fix from a key, a phrase or the open bugs to a merge request, with one `quick.md`, the affected tests and one short review. |
+| `/adf:quick` | To make a small fix, with its spec update when it changes behaviour. | Takes the fix from a key, a phrase or the open bugs to a merge request, with one `quick.md`, the affected tests and one short review. |
 | `/adf:deps-audit` | To find and fix the known vulnerabilities in the project's dependencies. | Scans the lock file, updates in batches until no KEV, malicious or high runtime finding is left, asks about the rest, and opens one merge request. |
 | `/adf:apply` | After propose. | Executes the plan task by task with subagents, in the worktree. |
 | `/adf:verify` | After apply. | Checks that the code matches the artifacts, and commits the record. |
@@ -42,37 +42,18 @@ Each command is a skill of the core plugin `adf`. In Codex, invoke the skill by 
 
 Install Node 20 or later. Then:
 
-1. Merge this block into the project's `.claude/settings.json`:
-
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "agentic-dev-flow": {
-         "source": {
-           "source": "git",
-           "url": "https://github.com/romant094/agentic-dev-flow.git",
-           "ref": "v0.24.0"
-         }
-       }
-     },
-     "enabledPlugins": {
-       "adf@agentic-dev-flow": true
-     }
-   }
-   ```
-
-2. Open Claude Code in the project.
-3. Trust the project when Claude Code asks.
-4. Run this command in a shell:
+1. Run these commands in a shell, in the project:
 
    ```
+   claude plugin marketplace add anthropics/claude-plugins-official --scope project
+   claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.24.0" --scope project
    claude plugin install adf@agentic-dev-flow --scope project
    ```
 
-5. Restart Claude Code in the project.
-6. Run `/adf:init`.
+2. Restart Claude Code in the project, and trust the project when Claude Code asks.
+3. Run `/adf:init`.
 
-The install also installs the dependency, Superpowers. The full steps are in [Install in Claude Code](https://romant094.github.io/agentic-dev-flow/getting-started/claude-code/).
+The install also installs the dependency, Superpowers. The full steps are in [Install in Claude Code](https://romant094.github.io/agentic-dev-flow/getting-started/claude-code/). For what the install writes, see [What the install changes](https://romant094.github.io/agentic-dev-flow/getting-started/what-changes/).
 
 </details>
 

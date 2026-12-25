@@ -1,7 +1,7 @@
 {
   "name": "quick",
-  "version": 1,
-  "description": "The quick cycle: one file, quick.md, holds the goal, the scope, a plan of one to three steps and, at the end, the summary. It has no apply, verify or specs.",
+  "version": 2,
+  "description": "The quick cycle: one file, quick.md, holds the goal, the scope, a plan of one to three steps and, at the end, the summary. An optional delta spec records a small behaviour change, or behaviour that is not specified. It has no apply or verify.",
   "artifacts": [
     {
       "id": "quick",
@@ -9,8 +9,18 @@
       "description": "Goal, scope, a plan of one to three steps and the closing summary of a small task",
       "template": "quick.md",
       "instruction": "quick.md",
-      "gates": ["quick-plan"],
+      "gates": ["quick-plan", "quick-behaviour"],
       "requires": []
+    },
+    {
+      "id": "specs",
+      "generates": "specs/**/*.md",
+      "description": "Delta spec: a small behaviour change, or a missing scenario or requirement; none when the specs already say it",
+      "template": "spec.md",
+      "instruction": "specs.md",
+      "gates": ["specs-validate", "specs-against-main", "specs-base", "quick-specs"],
+      "optional": true,
+      "requires": ["quick"]
     }
   ]
 }

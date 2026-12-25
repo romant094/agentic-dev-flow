@@ -284,6 +284,7 @@ export async function preflight({ phase, change, root, env = process.env, home, 
   out.main = realpathSync(mainCheckout(root))
   const gate = checkSuperpowers(out.main, home ? { home } : {})
   if (!gate.ok) return { ...out, refusal: `${gate.reason}; install it with \`${gate.install}\` and run again, and create or modify nothing until then.` }
+  if (gate.warning) out.warning = gate.warning
 
   return phase === 'propose' ? proposePhase(out, { change, root, git }) : changePhase(out, { phase, change, root, env, schema, git, recordMode })
 }

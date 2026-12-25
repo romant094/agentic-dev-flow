@@ -54,7 +54,7 @@ export async function main(argv, deps = {}) {
       const from = sample ? `sampled ${sample.issue}, ${sample.asAssignee ? 'as assignee' : 'not as assignee'}` : 'unsampled'
       const offered = transitions.map((t) => `${t.name} → ${t.to}${t.conditional ? ' [conditional]' : ''}`)
       const blocked = (record.unavailable[status] ?? []).map((t) => `${t.name} → ${t.to} [unavailable to this account]`)
-      out(`  ${status} (${from}): ${[...offered, ...blocked].join(', ') || 'none'}`)
+      out(`  ${status} [${facts.statusCategories[status] ?? 'category unknown'}] (${from}): ${[...offered, ...blocked].join(', ') || 'none'}`)
     }
   }
   out(`Written to ${paths.discovered}`)

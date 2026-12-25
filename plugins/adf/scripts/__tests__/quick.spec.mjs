@@ -194,13 +194,14 @@ test('estimate-check refuses a reply that breaks the schema', () => {
   assert.ok(out.errors.length > 0)
 })
 
-test('estimate-check turns a behaviour change into propose', () => {
+test('estimate-check keeps the fit of a behaviour change, and asks a verdict of a tracker one', () => {
   const root = prepared()
   const body = { items: [est('P-3', { verdict: 'current' }), est('d-3', { behaviourChange: true })] }
   const out = quick(root, 'estimate-check', '--change', 'fix-it', '--file', reply(root, body))
   assert.equal(out.ok, true)
-  assert.deepEqual(out.items.map((i) => [i.key, i.fit]), [['P-3', 'quick'], ['d-3', 'propose']])
-  assert.equal(JSON.parse(readFileSync(join(root, '.superpowers', 'sdd', 'fix-it', 'quick', 'estimate.json'), 'utf8')).items[1].fit, 'propose')
+  assert.deepEqual(out.items.map((i) => [i.key, i.fit, i.behaviourChange]), [['P-3', 'quick', false], ['d-3', 'quick', true]])
+  const bare = quick(root, 'estimate-check', '--change', 'fix-it', '--file', reply(root, { items: [est('P-3', { behaviourChange: true }), est('d-3')] }))
+  assert.match(bare.errors.join('\n'), /P-3 is a tracker issue marked quick and has no verdict/)
 })
 
 test('estimate-check records the verdicts that scope.mjs start requires', () => {
@@ -353,4 +354,101 @@ test('no changed files runs nothing', () => {
 test('a command of several lines is a refusal', () => {
   const root = worktree('one\ntwo')
   assert.throws(() => testsOf(root, recorder().runner), (e) => e instanceof Refusal && /affectedTestsCommand: must be one line/.test(e.message))
+})
+
+// ---------------------------------------------------------------- tests: one command per directory (lib/affected-tests.mjs)
+
+const commitFiles = (root, files) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  git(root, 'add', '.')
+  git(root, 'commit', '-q', '-m', 'files')
+}
+// A worktree whose base is clean and whose branch changed `files`; `manifests` are on the base.
+function monorepo(map, files, manifests = {}) {
+  const root = worktree(map)
+  git(root, 'checkout', '-q', 'develop', '--force')
+  git(root, 'clean', '-fdq')
+  git(root, 'branch', '-q', '-D', 'fix/it')
+  commitFiles(root, { 'keep.txt': 'k\n', ...manifests })
+  git(root, 'checkout', '-q', '-b', 'fix/it')
+  commitFiles(root, Object.fromEntries(files.map((f) => [f, 'x\n'])))
+  return root
+}
+const recordOf = (root) => JSON.parse(readFileSync(join(root, '.superpowers', 'sdd', 'fix-it', 'quick', 'tests.json'), 'utf8'))
+
+test('a map of commands runs each in its own directory, with the paths relative to it', () => {
+  const root = monorepo({ 'apps/server': 'jest {files}', 'apps/client': 'vitest {files}', 'apps/idle': 'idle {files}' }, ['apps/server/src/a.ts', 'apps/client/b.ts', 'apps/client/c.ts'])
+  const { calls, runner } = recorder()
+  const out = testsOf(root, runner)
+  assert.deepEqual(calls, [
+    { command: "vitest 'b.ts' 'c.ts'", cwd: join(root, 'apps/client') },
+    { command: "jest 'src/a.ts'", cwd: join(root, 'apps/server') }
+  ])
+  assert.deepEqual([out.ok, out.status, out.runs.map((r) => [r.dir, r.status]), out.uncovered, out.dependents], [true, 0, [['apps/client', 0], ['apps/server', 0]], [], []])
+  assert.equal(recordOf(root).command, "apps/client: vitest 'b.ts' 'c.ts'; apps/server: jest 'src/a.ts'")
+})
+
+test('a glob directory runs its command once in each package that changed', () => {
+  const root = monorepo({ 'packages/*': 'run {files}' }, ['packages/a/x.ts', 'packages/b/y.ts', 'packages/README.md'])
+  const { calls, runner } = recorder()
+  const out = testsOf(root, runner)
+  assert.deepEqual(calls.map((c) => c.cwd), [join(root, 'packages/a'), join(root, 'packages/b')])
+  assert.deepEqual(out.uncovered, ['packages/README.md'], 'a file beside the packages is in none')
+})
+
+test('the most exact directory takes a file, and "." takes the rest', () => {
+  const root = monorepo({ '.': 'root {files}', 'packages/*': 'any {files}', 'packages/core': 'core {files}', 'packages/core/ui': 'ui {files}' }, ['top.ts', 'packages/core/a.ts', 'packages/core/ui/b.ts', 'packages/z/c.ts'])
+  const { calls, runner } = recorder()
+  testsOf(root, runner)
+  assert.deepEqual(calls.map((c) => c.command), ["root 'top.ts'", "core 'a.ts'", "ui 'b.ts'", "any 'c.ts'"])
+})
+
+test('one failing directory fails the run and the others still run', () => {
+  const root = monorepo({ a: 'a {files}', b: 'b {files}' }, ['a/x', 'b/y'])
+  const calls = []
+  const out = testsOf(root, (command) => (calls.push(command), { status: command.startsWith('a') ? 2 : 0, stdout: `${command} said`, stderr: '' }))
+  assert.equal(calls.length, 2)
+  assert.deepEqual([out.ok, out.status], [false, 2])
+  const record = recordOf(root)
+  assert.deepEqual(record.runs.map((r) => [r.dir, r.status]), [['a', 2], ['b', 0]])
+  assert.match(record.output, /a 'x' said/)
+})
+
+test('files under no directory of the map run nothing and are named, and the record says so', () => {
+  const root = monorepo({ a: 'a {files}' }, ['docs/x.md'])
+  const { calls, runner } = recorder()
+  const out = testsOf(root, runner)
+  assert.equal(calls.length, 0)
+  assert.deepEqual([out.ok, out.runs, out.uncovered], [true, [], ['docs/x.md']])
+  assert.match(recordOf(root).command, /^none: /)
+  assert.deepEqual([out.status, recordOf(root).status], [null, null], 'no test ran, so there is no exit code')
+})
+
+test('a package that depends on a changed one, directly or not, and did not run is named', () => {
+  const pkg = (name, deps = {}) => JSON.stringify({ name, dependencies: deps })
+  const root = monorepo({ 'packages/*': 'p {files}', 'apps/server': 's {files}', 'apps/client': 'c {files}', 'tools/go': 'go {files}' }, ['packages/shared/a.ts', 'apps/client/b.ts'], {
+    'packages/shared/package.json': pkg('@x/shared'),
+    'packages/api/package.json': pkg('@x/api', { '@x/shared': '*' }),
+    'apps/server/package.json': pkg('server', { '@x/api': 'file:../../packages/api' }),
+    'apps/client/package.json': pkg('client', { '@x/shared': '*' }),
+    'tools/go/main.go': 'package main\n'
+  })
+  assert.deepEqual(testsOf(root, recorder().runner).dependents, ['apps/server', 'packages/api'])
+})
+
+test('a dependent outside the map is named through the workspaces of the root, also of an uncovered package', () => {
+  const pkg = (name, deps = {}) => JSON.stringify({ name, dependencies: deps })
+  const root = monorepo({ 'packages/a': 'a {files}' }, ['packages/a/x.ts', 'packages/b/y.ts'], {
+    'package.json': JSON.stringify({ name: 'root', workspaces: { packages: ['./apps/*', 'packages/*'] } }),
+    'packages/a/package.json': pkg('@x/a'),
+    'packages/b/package.json': pkg('@x/b'),
+    'apps/web/package.json': pkg('web', { '@x/a': '*' }),
+    'apps/api/package.json': pkg('api', { '@x/b': '*' }),
+    'apps/idle/package.json': pkg('idle')
+  })
+  const out = testsOf(root, recorder().runner)
+  assert.deepEqual([out.uncovered, out.dependents], [['packages/b/y.ts'], ['apps/api', 'apps/web']])
 })

@@ -76,7 +76,8 @@ account is assigned to, and a read-only GET of its transitions. `discovered.json
 result per type under `workflowByType.<type>`: `workflow` (the transitions from each status),
 `samples` (which issue, and whether as assignee), `unavailable` (transitions the API lists but
 the account's conditions block) and `unsampledStatuses`. A transition the API marks
-conditional carries `conditional: true`. The script prints this per type. The REST API does not
+conditional carries `conditional: true`. The script prints this per type, each status with its category in brackets.
+`statusCategories` keeps the categories. The REST API does not
 say which condition or validator applies; a conditional transition, or one seen only on an
 issue sampled as assignee, may be the assignee's alone. Name such a transition to the
 developer as a condition to confirm, not a fact.
@@ -112,7 +113,20 @@ Ask about:
    Recommend from `workflowByType`, never by guess: for each candidate, show per issue type
    whether the status exists, which transition reaches it from where, and whether that
    transition is conditional, unavailable or unsampled. A status that one type cannot reach
-   is named as such, with the type. Without
+   is named as such, with the type. Show each candidate's category too: a status of category
+   `done` already counts as closed, so the flow keeps it out of a change's scope with no entry in
+   `excluded`. Before the developer confirms, check the routes between the candidates:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/routes.mjs" --initial "<status>" --start "<status>" --handoff "<status>"
+   ```
+
+   Show `report` and `closed` as they are. A route in `unverified` crosses a status that no issue
+   of the type sits in: say that nothing proved it, and never call it valid. The developer can
+   move an issue of that type into the status in Jira; then run step 3 and this check again. For a
+   route `none`, `missing` or `blocked`, name the type and the reason. The flow plans a
+   move on the workflows of all types together, so it can still plan such a route when another type
+   has it, and Jira can then refuse the transition. Advise a status that every type reaches. Without
    `initial`, a partial issue keeps its status at hand-off and `/adf-jira:sync-debt` refuses to
    plan an edit.
 
@@ -160,7 +174,7 @@ Write the answers to `local.md` only after step 2 showed it ignored.
 ## Step 6 — report
 
 Tell the developer what was written, which layer each answer landed in, and what remains
-undecided. An unanswered question is recorded as an open item in the relevant file, not
+undecided. Name the routes that `routes.mjs` still lists in `unverified`, per issue type. An unanswered question is recorded as an open item in the relevant file, not
 guessed.
 
 ## The profile grows by asking

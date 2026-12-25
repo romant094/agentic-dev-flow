@@ -70,7 +70,9 @@ step's rule below says how to settle it here. Never edit `state.json` by hand.
    record is committed, its reviewed commit is an ancestor of HEAD, and no commit after it
    touches anything but the record; the refusal names the change root and the repository root,
    so a wrong `--root` shows itself. A quick change must also hold text under `## Summary` in
-   `quick.md`, else `check` refuses; it has no spec base to check. The spec base is checked as `specs.mjs base --check`
+   `quick.md`, else `check` refuses. Its delta spec, when it has one, must be committed and pass the
+   `quick-specs` rules. A change of behaviour must have a delta spec and the developer's
+   `quick-behaviour` ruling. The spec base is checked as `specs.mjs base --check`
    checks it: a requirement the deltas modify, remove or rename with no entry in
    `specs-base.json`, or with an entry taken for another delta text, refuses archive, since the
    merge must not use a base the delta was not written against; run `specs.mjs base` and commit
@@ -127,9 +129,9 @@ step's rule below says how to settle it here. Never edit `state.json` by hand.
    failure. The debt store's uncommitted files are then recorded as the placement's, and
    `commit-memory` commits them; no commit message names the resolved ids.
 
-4. **`merge`: the delta specs into the main specs.** A quick change has no delta specs: the step
-   is `skipped` with the reason `quick task`; run `archive.mjs merge` and go on to `move`. Any
-   other change first shows the developer the preview:
+4. **`merge`: the delta specs into the main specs.** For a quick change with no
+   delta spec the step is `skipped` with the reason `quick task`: run `archive.mjs merge` and go
+   on to `move`. Any other change, a quick one with a delta spec included, first shows the developer the preview:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/specs.mjs" merge --dry-run --change <change> --root <root>

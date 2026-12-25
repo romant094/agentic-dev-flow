@@ -42,7 +42,7 @@ any tracker keys the change works on.
    ```
 
    If `ok` is false, show `refusal` and create nothing; for uncommitted work, also show
-   `git status`. If `workspace.exists`, the change is in flight: ask whether to continue it there
+   `git status`. When it gives a `warning`, show it once and go on. If `workspace.exists`, the change is in flight: ask whether to continue it there
    or to choose another name. To continue, `workspace.path` is the root; make it the active
    change there with `changes.mjs active --change <name> --root <root>`, as the resolve
    instruction states, and go to step 8.

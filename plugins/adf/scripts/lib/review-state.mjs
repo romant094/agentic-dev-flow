@@ -728,7 +728,7 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
   if (quick) {
     const command = `${cycle === 'deps' ? 'deps' : 'quick'}.mjs tests --change ${change}`
     if (fixes.length > 0 && !tests) refusals.push(`a fix landed and the affected tests have not run after it: ${command}`)
-    else if (fixes.length > 0 && tests.status !== 0) refusals.push(`the affected tests failed at ${String(tests.commit).slice(0, 7)} (exit ${tests.status}): fix them, then run ${command}`)
+    else if (fixes.length > 0 && tests.status !== 0 && tests.status !== null) refusals.push(`the affected tests failed at ${String(tests.commit).slice(0, 7)} (exit ${tests.status}): fix them, then run ${command}`)
     else if (fixes.length > 0 && tests.commit !== head) refusals.push(`the affected tests ran at ${String(tests.commit).slice(0, 7)}, not HEAD ${head.slice(0, 7)}: run ${command} again after the last commit`)
   } else if (fixes.length > 0 && !suite) refusals.push(`a fix landed and the suite has not run after it: suite.mjs run --change ${change} --section review`)
   else if (fixes.length > 0 && suite.commit !== head) refusals.push(`the suite ran at ${String(suite.commit).slice(0, 7)}, not HEAD ${head.slice(0, 7)}: run it again after the last commit`)
@@ -782,7 +782,7 @@ export function assemble(rootArg, { change, notReviewed = null, commit = false, 
     if (suite.newFailures.length) lines.push(`- new failures: ${suite.newFailures.join('; ')}`)
     lines.push('')
   }
-  if (tests && fixes.length > 0) lines.push('## Affected tests after the fixes', '', `- command: \`${tests.command}\`; ran at \`${tests.commit}\``, `- result: exit ${tests.status}`, '')
+  if (tests && fixes.length > 0) lines.push('## Affected tests after the fixes', '', `- command: \`${tests.command}\`; ran at \`${tests.commit}\``, `- result: ${tests.status === null ? 'no test ran' : `exit ${tests.status}`}${tests.uncovered?.length ? `; changed files that no command tests: ${tests.uncovered.join(', ')}` : ''}`, '')
   const rows = findings.filter((f) => blockOn.includes(f.severity)).map((f) => `${f.id} ${f.severity}: ${dispositions[f.id] ? settled(dispositions[f.id]) : 'outstanding'}`)
   return finish(root, { change, file, lines, verdict, counts, rounds: state.rounds.length, outstanding, commit, rows, cycle })
 }

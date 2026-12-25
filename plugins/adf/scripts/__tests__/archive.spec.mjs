@@ -127,7 +127,7 @@ function archiveHost({ delta = { widgets: DELTA }, tasks = '- [x] 1.1 store widg
   }
   for (const name of omit) delete files[`${dir}/${name}`]
   put(wt, files)
-  if (specsBase && quick === null && depsMd === null) assert.equal(writeSpecsBase(wt, 'add-x').ok, true)
+  if (specsBase && (quick === null || Object.keys(delta).length > 0) && depsMd === null) assert.equal(writeSpecsBase(wt, 'add-x').ok, true)
   const reviewed = commit(wt, {}, 'feat: store widgets dry')
   commit(wt, { [`${dir}/review.md`]: reviewRecord(reviewed, { verdict }) }, 'docs(adf): review add-x')
   ledger?.(wt)
@@ -1243,6 +1243,71 @@ test('merge is skipped for a quick change', () => {
   const out = call(h, ['merge'])
   assert.deepEqual([out.ok, out.state, out.detail], [true, 'skipped', { reason: 'quick task' }])
   assert.equal(git(h.wt, 'status', '--porcelain'), '', 'nothing was written')
+})
+
+// The Store requirement as the main spec has it, plus one scenario; and one new requirement.
+const STORE = MAIN_SPEC.slice(MAIN_SPEC.indexOf('### Requirement: Store'), MAIN_SPEC.indexOf('### Requirement: Ship')).trimEnd()
+const DRY = '#### Scenario: Kept dry\n- **WHEN** a widget is stored\n- **THEN** the place is dry'
+const QUICK_DELTA = `${DELTA.slice(0, DELTA.indexOf('## MODIFIED'))}## MODIFIED Requirements\n\n${STORE}\n\n${DRY}\n`
+const quickSpecHost = (opts = {}) => quickHost({ delta: { widgets: QUICK_DELTA }, ...opts })
+
+test('the delta spec of a quick change is merged and committed', () => {
+  const h = quickSpecHost()
+  const check = call(h, ['check'])
+  assert.equal(check.ok, true, check.refusal)
+  assert.deepEqual(check.detail.warnings, [])
+  assert.equal(call(h, ['placements']).ok, true)
+  const merge = call(h, ['merge'])
+  assert.deepEqual([merge.state, merge.detail.written, merge.detail.totals], ['done', ['adf/specs/widgets/spec.md'], { added: 1, modified: 1, removed: 0, renamed: 0 }])
+  assert.equal(call(h, ['move']).ok, true)
+  assert.ok(call(h, ['commit-specs']).detail.files.includes('adf/specs/widgets/spec.md'))
+  const main = readFileSync(join(h.wt, 'adf/specs/widgets/spec.md'), 'utf8')
+  assert.match(main, /Scenario: Stored[\s\S]*Scenario: Kept dry/)
+  assert.match(main, /Requirement: Track/)
+})
+
+test('check gives no warning for a quick change without a delta spec', () => {
+  assert.deepEqual(call(quickHost(), ['check']).detail.warnings, [])
+})
+
+test('check refuses a quick delta spec outside the quick rules', () => {
+  const out = call(quickSpecHost({ delta: { widgets: DELTA } }), ['check'])
+  assert.equal(out.ok, false)
+  assert.match(out.refusal, /REMOVED is not for a quick task/)
+})
+
+test('check refuses a quick behaviour change with no approval, and passes one with it', () => {
+  const quick = QUICK().replace('The store only.', 'The store only.\n\n**Behaviour:** changed')
+  const delta = { widgets: `## MODIFIED Requirements\n\n${STORE.replace('it is stored', 'it is stored dry')}\n` }
+  const h = quickSpecHost({ quick, delta })
+  assert.match(call(h, ['check']).refusal, /the developer has not approved the behaviour change/)
+  appendRecord(h.wt, 'add-x', 'ruling', { check: 'quick-behaviour', reason: 'dry storage is wanted' }, { env: {} })
+  const out = call(h, ['check'])
+  assert.equal(out.ok, true, out.refusal)
+})
+
+test('check refuses a quick delta spec edited after the review', () => {
+  const h = quickSpecHost()
+  put(h.wt, { [`${h.dir}/specs/widgets/spec.md`]: QUICK_DELTA.replace('its place is recorded', 'its place is lost') })
+  const out = call(h, ['check'])
+  assert.equal(out.ok, false)
+  assert.match(out.refusal, /delta spec has uncommitted changes/)
+})
+
+test('check refuses a quick delta spec with no spec base', () => {
+  const out = call(quickSpecHost({ specsBase: false }), ['check'])
+  assert.equal(out.ok, false)
+  assert.match(out.refusal, /no base for widgets "Store"/)
+})
+
+test('a quick delta spec in conflict with the base branch fails merge with a dispatch', () => {
+  const h = quickSpecHost()
+  commit(h.root, { 'adf/specs/widgets/spec.md': MAIN_SPEC.replace('SHALL store widgets', 'SHALL store all widgets') }, 'docs(specs): another change')
+  assert.equal(call(h, ['check']).ok, true)
+  assert.equal(call(h, ['placements']).ok, true)
+  const merge = call(h, ['merge'])
+  assert.equal(merge.state, 'failed')
+  assert.deepEqual(merge.detail.conflicts.map((c) => c.capability), ['widgets'])
 })
 
 test('placements resolves the debt a quick change took', () => {

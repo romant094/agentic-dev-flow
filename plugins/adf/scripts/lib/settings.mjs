@@ -5,6 +5,7 @@
 //
 //   readSettings  the file's values over DEFAULTS; a missing file reads as DEFAULTS; a file that
 //                 is not JSON or fails the schema throws, naming the file and each error
+//                 (over both, the machine's own values, below)
 //   settingsOf    the same from a settings text and the place it was read, such as a ref's tree
 //                 (lib/window.mjs reads `sharedFiles` so); a null text reads as DEFAULTS
 //   getSetting    one key's value
@@ -18,16 +19,25 @@
 // records it in the change's ledger (lib/review-mode.mjs), and every later script reads that
 // record, not this file.
 //
+// The machine's own values: `.adf/settings.local.json` of the main checkout, so every worktree
+// reads it, gitignored. It may set only LOCAL_KEYS, the keys that say how this machine runs
+// something; a key it holds replaces the project's, `levelModels` one runtime at a time. The other
+// keys change what a change records or what the team shares, so the project alone sets them.
+// setSetting never copies a local value into the project's file.
+//
 // A key that is absent takes its default. `testFirstShares` keeps absent and empty apart: null
 // (the default) leaves the test-first proof to the task's reviewer, a list (even an empty one)
 // has the flow prove each test-first task itself.
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDirectoryKey } from './affected-tests.mjs'
 import { readSchema, validateJson } from './json-schema.mjs'
-import { COMMIT_SCOPE, SETTINGS_FILE } from './layout.mjs'
+import { mainCheckout } from './installed.mjs'
+import { COMMIT_SCOPE, LOCAL_SETTINGS_FILE, SETTINGS_FILE } from './layout.mjs'
 
-export { SETTINGS_FILE }
+export { LOCAL_SETTINGS_FILE, SETTINGS_FILE }
 // The message of the commit `settings.mjs set --commit` makes, and whether a subject is one.
 export const setMessage = (key) => `docs(${COMMIT_SCOPE}): record ${key} in the settings`
 export const isSetMessage = (subject) => new RegExp(`^docs\\(${COMMIT_SCOPE}\\): record \\w+ in the settings$`).test(subject)
@@ -52,6 +62,8 @@ export const DEFAULTS = Object.freeze({
 // The fields of `deps` when the key or a field is absent (the schema's description says what each does).
 export const DEPS_DEFAULTS = Object.freeze({ packageManager: null, buildCommand: null, runtimeScope: 'dependencies', bundleStats: null, maxRounds: 5, hold: [], exclude: [], accept: [] })
 export const KEYS = Object.keys(DEFAULTS)
+// The keys a machine may set for itself.
+export const LOCAL_KEYS = ['wholeSuiteCommand', 'affectedTestsCommand', 'failedTestsCommand', 'checks', 'levelModels']
 // What /adf:init writes into a new project: every key, the test-first proof on with no share.
 export const INITIAL = Object.freeze({ ...DEFAULTS, testFirstShares: [] })
 
@@ -69,6 +81,16 @@ export function settingsErrors(value) {
   const errors = validateJson(settingsSchema(), value)
   if (errors.length > 0) return errors
   for (const key of ONE_LINE) if (typeof value[key] === 'string' && /[\r\n]/.test(value[key])) errors.push(`$.${key}: must be one line`)
+  // `affectedTestsCommand` is one command or a map of directories to commands.
+  const map = value.affectedTestsCommand
+  if (map !== null && typeof map === 'object') {
+    if (Object.keys(map).length === 0) errors.push('$.affectedTestsCommand: name at least one directory, or use null')
+    for (const [dir, command] of Object.entries(map)) {
+      if (!isDirectoryKey(dir)) errors.push(`$.affectedTestsCommand: "${dir}" is not a directory of the project; write a path such as apps/client, a pattern such as packages/*, or "." for the root`)
+      if (typeof command !== 'string' || command.trim() === '') errors.push(`$.affectedTestsCommand["${dir}"]: must be a command`)
+      else if (/[\r\n]/.test(command)) errors.push(`$.affectedTestsCommand["${dir}"]: must be one line`)
+    }
+  }
   for (const key of PATHS) for (const path of value[key] ?? []) if (!inside(path)) errors.push(`$.${key}: "${path}" is not a path inside the project`)
   // A shared-files glob is matched against paths relative to the project root (globToRegExp): a
   // leading `./` or a trailing `/` matches no file, and the rule would do nothing.
@@ -121,8 +143,49 @@ export function settingsOf(text, where = SETTINGS_FILE) {
   return { ...DEFAULTS, ...(parseRaw(text, where) ?? {}) }
 }
 
+const localFileOf = (root) => join(mainCheckout(root), LOCAL_SETTINGS_FILE)
+
+function checkLocalKey(key) {
+  if (!LOCAL_KEYS.includes(key)) throw new Error(`${LOCAL_SETTINGS_FILE}: ${key} belongs to the project alone; a local file may set ${LOCAL_KEYS.join(', ')}; remove the key with settings.mjs unset --key ${key} --local`)
+}
+
+function rawLocal(root) {
+  const file = localFileOf(root)
+  return parseRaw(existsSync(file) ? readFileSync(file, 'utf8') : null, LOCAL_SETTINGS_FILE) ?? {}
+}
+
+// The machine's own values, {} with no file; throws when the file cannot be used.
+export function readLocal(root) {
+  const value = rawLocal(root)
+  for (const key of Object.keys(value)) checkLocalKey(key)
+  return value
+}
+
+// The project's own values over DEFAULTS, the machine's left out.
+export const readProject = (root) => settingsOf(textOf(root))
+
 export function readSettings(root) {
-  return settingsOf(textOf(root))
+  const project = readProject(root)
+  const local = readLocal(root)
+  return { ...project, ...local, ...(local.levelModels ? { levelModels: { ...project.levelModels, ...local.levelModels } } : {}) }
+}
+
+// Sets one key of the local file, or removes it, any key, with `value` undefined. Setting is
+// refused for a key the project alone sets, and in a repository that does not ignore the file.
+export function setLocal(root, key, value) {
+  if (value !== undefined) checkLocalKey(key)
+  const main = mainCheckout(root)
+  const file = localFileOf(root)
+  // Exit 1: not ignored. Outside a repository (128) there is nothing to commit it to.
+  if (spawnSync('git', ['-C', main, 'check-ignore', '-q', LOCAL_SETTINGS_FILE]).status === 1) throw new Error(`git does not ignore ${LOCAL_SETTINGS_FILE}; run /adf:init, which adds the line, then set the key again`)
+  const { [key]: _, ...rest } = rawLocal(root)
+  const clean = typeof value === 'string' ? value.trim() || null : value
+  const next = clean === undefined ? rest : { ...rest, [key]: clean }
+  const errors = settingsErrors(next)
+  if (errors.length > 0) throw new Error(`the settings fail their schema: ${errors.join('; ')}`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(Object.fromEntries(KEYS.filter((k) => Object.hasOwn(next, k)).map((k) => [k, next[k]])), null, 2)}\n`)
+  return { file, key, value: clean ?? null }
 }
 
 export function getSetting(root, key) {
@@ -152,7 +215,7 @@ export function setSetting(root, key, value) {
 }
 
 // Records one runtime's level map; the other runtime's map stays.
-export const recordLevelModels = (root, runtime, map) => setSetting(root, 'levelModels', { ...readSettings(root).levelModels, [runtime]: map })
+export const recordLevelModels = (root, runtime, map) => setSetting(root, 'levelModels', { ...readProject(root).levelModels, [runtime]: map })
 
 // The `deps` object with every field, a missing one at its default.
 export const depsOf = (settings) => ({ ...DEPS_DEFAULTS, ...(settings.deps ?? {}) })
@@ -162,15 +225,17 @@ export const recordDeps = (root, patch) => setSetting(root, 'deps', { ...depsOf(
 
 const firstSentence = (text) => /^.*?\.(?=\s|$)/.exec(text)?.[0] ?? text
 
-// The settings as the plan and verify agents read them, with the file they come from.
-export function renderSettings(settings) {
+// The settings as the plan and verify agents read them, with the file they come from; `local` lists
+// the keys whose value is the machine's own.
+export function renderSettings(settings, { local = [] } = {}) {
   const properties = settingsSchema().properties
   const lines = [`# Project settings (${SETTINGS_FILE})`, '']
   for (const key of KEYS) {
     const value = settings[key]
     const empty = Array.isArray(value) ? value.length === 0 : value !== null && typeof value === 'object' && Object.keys(value).length === 0
     const shown = value === null || empty ? (value === null ? 'not set' : 'none') : JSON.stringify(value)
-    lines.push(`- \`${key}\`: ${shown}. ${firstSentence(properties[key].description)}`)
+    const from = local.includes(key) ? ` (from ${LOCAL_SETTINGS_FILE}, this machine only)` : ''
+    lines.push(`- \`${key}\`: ${shown}${from}. ${firstSentence(properties[key].description)}`)
   }
   return `${lines.join('\n')}\n`
 }

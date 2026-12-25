@@ -9,6 +9,8 @@
 
 Several projects can use the flow on one machine, each on its own release. This page says what is shared and what is not. Claude Code and Codex install plugins in different ways, so each has its own section. The Codex form of each command is in [the Codex page](../getting-started/codex.md).
 
+For what one install does in your other projects, see [What the install changes](../getting-started/what-changes.md#in-your-other-projects).
+
 ## Claude Code
 
 ### What belongs to a project

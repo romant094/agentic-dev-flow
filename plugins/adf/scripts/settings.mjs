@@ -8,7 +8,9 @@
 //       every key with its value (a key the file lacks at its default): { file, settings, text },
 //       `text` the rendering the plan and verify agents read
 //   settings.mjs get --key <key> [--root <dir>]
-//       one key: { file, key, value, description }, `description` the schema's instructions for
+//       one key: { file, key, value, local, projectValue, description }, `local` true when the
+//       value is this machine's own (.adf/settings.local.json of the main checkout), and
+//       `projectValue` the project's, the one to edit for `set`; `description` the schema's instructions for
 //       the key, to show the developer when asking for a value
 //   settings.mjs set --key <key> --value <json> [--root <dir>] [--commit]
 //       record one value, given as JSON (a string in quotes, null, a list), checked with the rest
@@ -16,9 +18,15 @@
 //       { file, key, value }. --commit then commits the file alone through lib/commit.mjs with
 //       the message setMessage(<key>): { ..., commit }. With --commit, a root that is not a change's
 //       worktree refuses before the file is written
+//   settings.mjs set --key <key> --value <json> --local [--root <dir>]
+//       the same into .adf/settings.local.json of the main checkout, for this machine alone; only
+//       the keys of LOCAL_KEYS, never committed
+//   settings.mjs unset --key <key> --local [--root <dir>]
+//       remove the key from the local file, so the project's value counts again
 //   settings.mjs models [--set '<map>'] [--root <dir>]
-//       the level models of the runtime that runs the script: { file, runtime, models, recorded },
-//       `recorded` true when levelModels has a member for that runtime. --set records the map,
+//       the level models of the runtime that runs the script: { file, runtime, models, recorded, local },
+//       `recorded` true when levelModels has a member for that runtime, `local` true when this
+//       machine's own map is in force. --set records the map,
 //       JSON such as '{"mechanical":"<model>"}' or '{}' for the runtime's choice, and keeps the
 //       other runtime's map
 import { join, resolve } from 'node:path'
@@ -26,16 +34,16 @@ import { fileURLToPath } from 'node:url'
 import { checkCommitPlace, commitPaths } from './lib/commit.mjs'
 import { isMain } from './lib/main.mjs'
 import { detectRuntime } from './lib/runtime.mjs'
-import { getSetting, KEYS, readSettings, recordLevelModels, renderSettings, setMessage, setSetting, SETTINGS_FILE, settingsSchema } from './lib/settings.mjs'
+import { getSetting, KEYS, readLocal, readProject, readSettings, recordLevelModels, renderSettings, setLocal, setMessage, setSetting, SETTINGS_FILE, settingsSchema } from './lib/settings.mjs'
 
-export const USAGE = 'usage: settings.mjs show [--root <dir>] | settings.mjs get --key <key> [--root <dir>] | settings.mjs set --key <key> --value <json> [--root <dir>] [--commit] | settings.mjs models [--set <map>] [--root <dir>]'
+export const USAGE = 'usage: settings.mjs show [--root <dir>] | settings.mjs get --key <key> [--root <dir>] | settings.mjs set --key <key> --value <json> [--root <dir>] [--commit | --local] | settings.mjs unset --key <key> --local [--root <dir>] | settings.mjs models [--set <map>] [--root <dir>]'
 export { setMessage }
 
 export class UsageError extends Error {}
 
 const VALUED = ['--root', '--key', '--value', '--set']
-const FLAGS = ['--commit']
-const ALLOWED = { show: [], get: ['key'], set: ['key', 'value', 'commit'], models: ['set'] }
+const FLAGS = ['--commit', '--local']
+const ALLOWED = { show: [], get: ['key'], set: ['key', 'value', 'commit', 'local'], unset: ['key', 'local'], models: ['set'] }
 
 function parse(argv) {
   const values = {}
@@ -77,11 +85,11 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
   switch (sub) {
     case 'show': {
       const settings = readSettings(root)
-      return { file, settings, text: renderSettings(settings) }
+      return { file, settings, text: renderSettings(settings, { local: Object.keys(readLocal(root)) }) }
     }
     case 'get': {
       const key = keyOf(values)
-      return { file, key, value: getSetting(root, key), description: settingsSchema().properties[key].description }
+      return { file, key, value: getSetting(root, key), local: Object.hasOwn(readLocal(root), key), projectValue: readProject(root)[key], description: settingsSchema().properties[key].description }
     }
     case 'models': {
       if (values.set !== undefined) {
@@ -93,8 +101,14 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
         }
         recordLevelModels(root, runtime, map)
       }
-      const own = readSettings(root).levelModels[runtime]
-      return { file, runtime, models: own ?? {}, recorded: own !== undefined }
+      const local = Object.hasOwn(readLocal(root).levelModels ?? {}, runtime)
+      // After --set, the map it recorded; else the one in force.
+      const own = (values.set !== undefined ? readProject(root) : readSettings(root)).levelModels[runtime]
+      return { file, runtime, models: own ?? {}, recorded: own !== undefined, local }
+    }
+    case 'unset': {
+      if (!values.local) throw new UsageError('unset needs --local: a key of the project is set to null instead')
+      return setLocal(root, keyOf(values), undefined)
     }
     case 'set': {
       const key = keyOf(values)
@@ -104,6 +118,10 @@ export function run(argv, { cwd = process.cwd(), env = process.env, runtime = de
         value = JSON.parse(values.value)
       } catch {
         throw new UsageError(`--value must be JSON, such as "\\"npm test\\"", null or "[\\".env\\"]"; got ${values.value}`)
+      }
+      if (values.local) {
+        if (values.commit) throw new UsageError('--local and --commit do not go together: the local file is never committed')
+        return setLocal(root, key, value)
       }
       // A commit is made only in a change's worktree: check the place before the file is written,
       // so a refusal leaves no dirty file in the main checkout.
