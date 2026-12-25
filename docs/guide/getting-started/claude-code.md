@@ -77,7 +77,7 @@ Restart Claude Code in the project, and trust the project when Claude Code asks.
 
 `/adf:init` is safe to run again. It creates only what is missing.
 
-`/adf:init` asks about these values. It asks only when the project has no value yet. A script records each value in the settings; nobody edits the file by hand:
+`/adf:init` asks about these values. It asks only when the project has no value yet. It asks about the worktree copies also when it finds a candidate file that the settings do not name. A script records each value, and nobody edits the files by hand. The branches, the debt directory and the metrics choice go into the registry. The other values go into the settings:
 
 - the integration branch, and any other branch that nobody commits to directly;
 - the directory of the technical debt tree (it offers `docs/tech-debt`);
@@ -95,9 +95,9 @@ Restart Claude Code in the project, and trust the project when Claude Code asks.
 
 | File | Content |
 |---|---|
-| `.claude/adf-extensions.json` | the registry: the branch policy and the enabled plugins |
+| `.claude/adf-extensions.json` | the registry: the branch policy, the debt directory, the metrics choice and the enabled plugins |
 | `.claude/settings.json` | the `adf` plugin and the marketplace, only the keys that are missing |
-| `adf/settings.json` | the settings, with the answers above |
+| `adf/settings.json` | the settings: the other answers above |
 | `adf/guide.md` | the planning guide, for the team to fill in |
 | `adf/review-prompt.md` | the prompt of the code review |
 | `.gitignore` | lines for the local state of the flow |
