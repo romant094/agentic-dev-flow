@@ -6,6 +6,22 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A version is the package version in `.claude-plugin/marketplace.json`, and its tag is `v<version>`.
 It lists the changes to the flow and its plugins. A change to the documentation alone is not listed and is not a release.
 
+## [Unreleased]
+
+### Upgrade from 0.24.0
+
+Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A quick change in flight goes on as it is: a `quick.md` with no `**Behaviour:**` line reads as `unchanged`. If your CLAUDE.md says that `/adf:quick` changes no behaviour, correct it by hand: the update never edits that file.
+
+### Added
+
+- `/adf:quick` can make a small behaviour change and update the specs. `quick.md` states `**Behaviour:** unchanged` or `changed`. With `changed`, the new gate `quick-behaviour` needs a delta spec and the developer's yes, which `ledger.mjs ruling --check quick-behaviour` records. Archive merges the delta spec into `adf/specs/`.
+- A quick task that changes no behaviour can write a delta spec too, to add a missing scenario or requirement. With no delta spec, it works as before.
+- The new gate `quick-specs` limits the delta spec: at most three requirements, in capabilities that exist, none removed or renamed. With the behaviour unchanged, a `MODIFIED` requirement only gains scenarios. Archive's `check` step runs both gates again and refuses a delta spec that changed after the review.
+
+### Changed
+
+- The quick estimate no longer sends every behaviour change to `/adf:propose`: a small one can have the fit `quick`.
+
 ## [0.24.0] — 2026-12-22
 
 ### Upgrade from 0.23.0

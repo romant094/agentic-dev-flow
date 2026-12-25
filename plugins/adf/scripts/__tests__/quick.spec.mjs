@@ -194,13 +194,14 @@ test('estimate-check refuses a reply that breaks the schema', () => {
   assert.ok(out.errors.length > 0)
 })
 
-test('estimate-check turns a behaviour change into propose', () => {
+test('estimate-check keeps the fit of a behaviour change, and asks a verdict of a tracker one', () => {
   const root = prepared()
   const body = { items: [est('P-3', { verdict: 'current' }), est('d-3', { behaviourChange: true })] }
   const out = quick(root, 'estimate-check', '--change', 'fix-it', '--file', reply(root, body))
   assert.equal(out.ok, true)
-  assert.deepEqual(out.items.map((i) => [i.key, i.fit]), [['P-3', 'quick'], ['d-3', 'propose']])
-  assert.equal(JSON.parse(readFileSync(join(root, '.superpowers', 'sdd', 'fix-it', 'quick', 'estimate.json'), 'utf8')).items[1].fit, 'propose')
+  assert.deepEqual(out.items.map((i) => [i.key, i.fit, i.behaviourChange]), [['P-3', 'quick', false], ['d-3', 'quick', true]])
+  const bare = quick(root, 'estimate-check', '--change', 'fix-it', '--file', reply(root, { items: [est('P-3', { behaviourChange: true }), est('d-3')] }))
+  assert.match(bare.errors.join('\n'), /P-3 is a tracker issue marked quick and has no verdict/)
 })
 
 test('estimate-check records the verdicts that scope.mjs start requires', () => {

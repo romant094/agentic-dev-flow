@@ -21,7 +21,10 @@ import { SETTINGS_FILE } from './layout.mjs'
 import { getSetting } from './settings.mjs'
 import { mainCheckout } from './installed.mjs'
 import { parseReply, readSchema, validateJson } from './json-schema.mjs'
+import { readRecords } from './ledger.mjs'
 import { baseRef } from './plan-symbols.mjs'
+import { quickBehaviour } from './schema.mjs'
+import { deltaCapabilities } from './specs.mjs'
 import { answer, readScope, Refusal, renderSkeleton, scopeKeys, select, writeScope } from './scope.mjs'
 
 export { Refusal }
@@ -152,7 +155,7 @@ function checkEstimate(reply, candidates) {
     const item = byKey.get(r.key)
     if (!item) continue
     if (r.verdict === 'corrected' && (r.corrections ?? []).length === 0) errors.push(`${r.key} has the verdict corrected and lists no correction`)
-    if (item.source === 'tracker' && r.fit === 'quick' && r.behaviourChange !== true && r.verdict === undefined) errors.push(`${r.key} is a tracker issue marked quick and has no verdict`)
+    if (item.source === 'tracker' && r.fit === 'quick' && r.verdict === undefined) errors.push(`${r.key} is a tracker issue marked quick and has no verdict`)
   }
   return errors
 }
@@ -174,8 +177,7 @@ export function estimateCheck(root, change, { file }) {
     if (schemaErrors.length === 0) errors.push(...checkEstimate(parsed.reply, candidatesOf(scope)))
   }
   if (errors.length) return fail(errors)
-  // A behaviour change is a proposal, whatever the agent marked.
-  const items = parsed.reply.items.map((r) => (r.behaviourChange ? { ...r, fit: 'propose' } : r))
+  const items = parsed.reply.items
   for (const r of items) {
     const item = scope.items.find((i) => i.key === r.key)
     if (item.source !== 'tracker' || r.verdict === undefined) continue
@@ -192,6 +194,26 @@ export function estimateCheck(root, change, { file }) {
   mkdirSync(quickDir(main, change), { recursive: true })
   writeFileSync(join(quickDir(main, change), 'estimate.json'), `${JSON.stringify({ items }, null, 2)}\n`)
   return { ok: true, valid: true, change, step: 'estimate-check', items, next: items.some((r) => r.fit === 'quick') ? 'show the estimate to the developer; take the quick items with scope.mjs select' : 'no candidate fits a quick task; take them to /adf:propose' }
+}
+
+// The check id of the developer's yes to a behaviour change, a `ruling --check` of the ledger.
+export const BEHAVIOUR_RULING = 'quick-behaviour'
+
+// The quick-behaviour gate: a quick.md that says `**Behaviour:** changed` needs a delta spec, so
+// that the main specs follow the behaviour, and the developer's yes in the ledger.
+// { ok, findings: [{ message }] }.
+export function checkQuickBehaviour(root, change) {
+  const file = join(root, CHANGES_DIR, change, 'quick.md')
+  const behaviour = quickBehaviour(existsSync(file) ? readFileSync(file, 'utf8') : '')
+  const findings = []
+  if (behaviour === null) findings.push({ message: 'quick.md "**Behaviour:**" must be `unchanged` or `changed`' })
+  if (behaviour === 'changed') {
+    if (deltaCapabilities(root, change).length === 0) findings.push({ message: 'the change changes behaviour and has no delta spec; write specs/<capability>/spec.md first' })
+    if (!readRecords(root, change).some((r) => r.kind === 'ruling' && r.check === BEHAVIOUR_RULING)) {
+      findings.push({ message: `the developer has not approved the behaviour change; ask, and on a yes run ledger.mjs ruling --change ${change} --check ${BEHAVIOUR_RULING} --reason "<the change they approved>"` })
+    }
+  }
+  return { ok: findings.length === 0, findings }
 }
 
 // The commit type the estimate suggests for the change: the one `type` its taken or partial

@@ -20,8 +20,10 @@ const GUIDE = /^[a-z0-9][a-z0-9-]*\.(md|json)$/
 // has one (lib/scope.mjs). `quick-plan` checks the plan of a quick change's quick.md;
 // `quick-summary` checks its `## Summary`, which no artifact lists: the end of a quick change
 // runs it, when the summary is written. `deps-summary` is the same for a deps change's deps.md:
-// its `## Policy` and `## Summary` hold text.
-export const GATES = ['scope-sources', 'specs-validate', 'specs-capabilities', 'specs-against-main', 'specs-base', 'tasks-lint', 'plan-symbols', 'plan-lint', 'quick-plan', 'quick-summary', 'deps-summary']
+// its `## Policy` and `## Summary` hold text. `quick-specs` holds a quick change's delta spec to
+// the limits of a quick task (lib/specs.mjs checkQuickSpecs), and `quick-behaviour` holds a
+// behaviour change to a delta spec and the developer's yes (lib/quick.mjs checkQuickBehaviour).
+export const GATES = ['scope-sources', 'specs-validate', 'specs-capabilities', 'specs-against-main', 'specs-base', 'tasks-lint', 'plan-symbols', 'plan-lint', 'quick-plan', 'quick-summary', 'quick-behaviour', 'quick-specs', 'deps-summary']
 
 const SECTION = /^##[ \t]+(.+?)[ \t]*$/
 const STEP = /^\d+\.[ \t]+/
@@ -64,6 +66,15 @@ export function quickPlanFiles(text) {
 // The number of numbered steps under a quick.md's `## Plan`; 0 with no `## Plan`.
 export const quickPlanSteps = (text) => planSteps(section(text, 'Plan') ?? []).length
 
+// What a quick.md's `**Behaviour:**` line says: `unchanged` or `changed`; `unchanged` with no line,
+// as a quick.md from before it has; null for any other value.
+export function quickBehaviour(text) {
+  const line = /^\*\*Behaviour:\*\*(.*)$/m.exec(text)
+  if (line === null) return 'unchanged'
+  const value = line[1].replace(/`/g, '').trim()
+  return ['unchanged', 'changed'].includes(value) ? value : null
+}
+
 // The quick-plan gate over the text of a quick.md: 1 to 3 numbered steps under `## Plan`, each
 // with a `**Files:**` line that names at least one file. { ok, findings: [{ message }] }.
 export function checkQuickPlan(text) {
@@ -97,7 +108,8 @@ export function checkDepsSummary(text) {
 
 // `skippable: true` lets a change skip an artifact apply needs, with a reason (`changes.mjs skip
 // <id> --reason`): the skipped artifact meets what requires it, and verify and archive read the
-// reason. An optional artifact is skipped without one.
+// reason. An optional artifact is skipped without one. `optional: true` marks an artifact that a
+// schema with no `apply` does not need: the change is complete without it.
 const isText = (value) => typeof value === 'string' && value.length > 0
 
 export function validateSchema(schema, dir) {
@@ -125,6 +137,7 @@ export function validateSchema(schema, dir) {
       errors.push(`artifact "${id}": guides must list file names such as guide.md`)
     }
     if (artifact.skippable !== undefined && typeof artifact.skippable !== 'boolean') errors.push(`artifact "${id}": skippable must be a boolean`)
+    if (artifact.optional !== undefined && typeof artifact.optional !== 'boolean') errors.push(`artifact "${id}": optional must be a boolean`)
     if (artifact.gates !== undefined) {
       if (!Array.isArray(artifact.gates)) errors.push(`artifact "${id}": gates must be an array`)
       else {
@@ -159,6 +172,14 @@ export function validateSchema(schema, dir) {
     if (!existsSync(join(dir, 'instructions', file))) errors.push(`block "${name}": instructions/${file} does not exist`)
   }
   return errors
+}
+
+// The ids of the artifacts a change needs before its code: the ones `apply` requires, or with no
+// `apply` every one not marked `optional`, in build order.
+export function neededArtifacts(schema) {
+  if (schema.apply?.requires) return schema.apply.requires
+  const optional = new Set(schema.artifacts.filter((a) => a.optional).map((a) => a.id))
+  return buildOrder(schema).filter((id) => !optional.has(id))
 }
 
 // Kahn's algorithm with ties broken by id, so the order is stable across runs.

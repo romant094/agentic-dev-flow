@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from 'node:path'
 import { changeDir, changeMeta } from './changes.mjs'
 import { baseRef } from './plan-symbols.mjs'
+import { quickBehaviour } from './schema.mjs'
 import { CHANGES_DIR, FLOW_ROOTS, SPECS_DIR } from './layout.mjs'
 
 export const MIN_PURPOSE_LENGTH = 50
@@ -1042,7 +1043,7 @@ export function mainSpecAt(root, rev, capability) {
   return null
 }
 
-const deltaCapabilities = (root, change) => {
+export const deltaCapabilities = (root, change) => {
   const dir = join(changeDir(root, change), 'specs')
   return listDirs(dir, (name) => existsSync(join(dir, name, 'spec.md')))
 }
@@ -1163,6 +1164,65 @@ export function checkSpecsBase(root, change) {
   // propose's gate, refuses.
   const warning = out.exists ? {} : { warning: `no ${out.file}: the change was made before the spec base snapshot, so the merge's three-way check falls back to the merge base, which a rebase moves` }
   return { ...out, ...warning, refusal: `${out.file} has ${problems.join(' and ')}: run specs.mjs base --change ${change} after editing a delta block, and commit the file with the edit` }
+}
+
+// ---- The delta spec of a quick change ----
+
+export const MAX_QUICK_REQUIREMENTS = 3
+
+// A requirement block as its text (header included) and its `####` parts, each `{ title, text }`.
+function requirementParts(raw) {
+  const [text, ...parts] = normalizeLineEndings(raw).split(/^(?=####\s)/m)
+  return { text: comparable(text), parts: parts.map((p) => ({ title: /^####\s+(.*)/.exec(p)[1].trim(), text: comparable(p) })) }
+}
+
+// The quick-specs gate: ADDED requirements and MODIFIED ones, at most MAX_QUICK_REQUIREMENTS over
+// all capabilities, each capability with a main spec. When quick.md says the behaviour is
+// unchanged, a MODIFIED block keeps the requirement's text and every scenario as they are and adds
+// at least one scenario; when it says `changed`, the block must only differ. The text it is
+// compared with is the change's snapshot (specs-base.json) when it has one, else the main spec: a
+// main spec that moved since is the merge's three-way check to settle.
+// { ok, findings: [{ capability, message }] }.
+export function checkQuickSpecs(root, change) {
+  const findings = []
+  const stored = readSpecsBase(root, change) ?? {}
+  const changed = quickBehaviour(readOrNull(join(changeDir(root, change), 'quick.md')) ?? '') === 'changed'
+  const declare = 'keep it as the main spec has it, or, when the fix changes behaviour, write `**Behaviour:** changed` in quick.md'
+  let count = 0
+  for (const capability of deltaCapabilities(root, change)) {
+    const say = (message) => findings.push({ capability, message })
+    const delta = parseDeltaSpec(readFileSync(join(changeDir(root, change), 'specs', capability, 'spec.md'), 'utf8'))
+    count += delta.added.length + delta.modified.length
+    for (const operation of ['removed', 'renamed']) {
+      if (delta.sectionPresence[operation]) say(`${operation.toUpperCase()} is not for a quick task; take it to /adf:propose`)
+    }
+    const mainText = readOrNull(mainSpecPath(root, capability))
+    if (mainText === null) {
+      say(`"${capability}" is a new capability; take it to /adf:propose`)
+      continue
+    }
+    const main = blocksByName(mainText)
+    for (const block of delta.modified) {
+      const base = stored[capability]?.[block.name]?.base ?? main.get(block.name)
+      if (base === undefined) continue // specs-against-main names it
+      if (changed) {
+        if (sameBlock(base, block.raw)) say(`MODIFIED "${block.name}" changes nothing; drop the block`)
+        continue
+      }
+      const was = requirementParts(base)
+      const now = requirementParts(block.raw)
+      if (was.text !== now.text) say(`MODIFIED "${block.name}" changes the requirement's text; ${declare}`)
+      const left = [...now.parts]
+      for (const part of was.parts) {
+        const at = left.findIndex((p) => p.text === part.text)
+        if (at === -1) say(`MODIFIED "${block.name}" changes or drops "${part.title}"; ${declare}`)
+        else left.splice(at, 1)
+      }
+      if (!left.some((p) => /^Scenario:/.test(p.title))) say(`MODIFIED "${block.name}" adds no scenario; add one, or drop the block`)
+    }
+  }
+  if (count > MAX_QUICK_REQUIREMENTS) findings.push({ capability: null, message: `the delta specs touch ${count} requirements; a quick task has at most ${MAX_QUICK_REQUIREMENTS}: take the change to /adf:propose` })
+  return { ok: findings.length === 0, findings }
 }
 
 // The merge of every delta spec of `change` into the main specs under `root`, nothing written:

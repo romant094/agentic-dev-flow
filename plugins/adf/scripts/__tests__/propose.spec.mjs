@@ -15,6 +15,7 @@ import { createChange, GATE_RUNNERS, markDone, nextArtifact, redirectTarget } fr
 import { pointerOf } from '../lib/active.mjs'
 import { initRegistry, readRegistry, writeRegistry } from '../lib/registry.mjs'
 import { forgeInput, forgeReport, titleFrom } from '../lib/roles.mjs'
+import { appendRecord } from '../lib/ledger.mjs'
 import { GATES, loadSchema } from '../lib/schema.mjs'
 import { deltaAgainstMain, parseProposalCapabilities } from '../lib/specs.mjs'
 import { run as changesCli } from '../changes.mjs'
@@ -161,10 +162,120 @@ test('create --schema quick makes a quick change; next hands out quick.md and do
   assert.equal(JSON.parse(readFileSync(join(root, 'adf', 'changes', 'fix-it', '.adf.json'), 'utf8')).schema, 'quick')
   const quick = loadSchema('quick')
   const next = await nextArtifact(root, 'fix-it', quick)
-  assert.deepEqual([next.artifact, next.gates], ['quick', ['quick-plan']])
+  assert.deepEqual([next.artifact, next.gates], ['quick', ['quick-plan', 'quick-behaviour']])
   write(join(root, 'adf', 'changes', 'fix-it'), 'quick.md', '## Plan\n\n1. Fix\n   **Files:** `a.mjs`\n')
   const done = await markDone(root, 'fix-it', 'quick', quick)
-  assert.deepEqual(done.gates.map((g) => [g.gate, g.ok]), [['quick-plan', true]])
+  assert.deepEqual(done.gates.map((g) => [g.gate, g.ok]), [['quick-plan', true], ['quick-behaviour', true]])
+})
+
+// ---------------------------------------------------------------- the delta spec of a quick change
+
+const KEPT = MAIN_SPEC.slice(MAIN_SPEC.indexOf('### Requirement: Things are kept')).trimEnd()
+const SCENARIO = (name) => `#### Scenario: ${name}\n- **WHEN** ${name} happens\n- **THEN** the thing stays`
+const REQUIREMENT = (name) => `### Requirement: ${name}\nThe store SHALL do ${name}.\n\n${SCENARIO(name)}`
+const ADDS = (...blocks) => `## ADDED Requirements\n\n${blocks.join('\n\n')}\n`
+const MODIFIES = (...blocks) => `## MODIFIED Requirements\n\n${blocks.join('\n\n')}\n`
+
+// A quick change with quick.md written and the given delta specs, capability -> text.
+async function quickChange(deltas, { behaviour = 'unchanged', approved = false } = {}) {
+  const made = await proposeCli(['create', '--change', 'fix-it', '--branch', 'feat/fix-it', '--base', 'integration', '--schema', 'quick', '--root', host()], { env })
+  assert.equal(made.code, 0, JSON.stringify(made.result))
+  const root = made.result.root
+  const dir = join(root, 'adf', 'changes', 'fix-it')
+  write(dir, 'quick.md', `## Scope\n\nThe store.\n\n${behaviour === null ? '' : `**Behaviour:** ${behaviour}\n\n`}## Plan\n\n1. Fix\n   **Files:** \`a.mjs\`\n`)
+  if (approved) appendRecord(root, 'fix-it', 'ruling', { check: 'quick-behaviour', reason: 'the developer wants it' }, { env: {} })
+  for (const [capability, text] of Object.entries(deltas)) write(dir, `specs/${capability}/spec.md`, text)
+  return root
+}
+const specsDone = async (deltas, opts) => markDone(await quickChange(deltas, opts), 'fix-it', 'specs', loadSchema('quick'))
+const quickDone = async (deltas, opts) => markDone(await quickChange(deltas, opts), 'fix-it', 'quick', loadSchema('quick'))
+const behaviourFindings = (out) => out.gates.find((g) => g.gate === 'quick-behaviour').findings.map((f) => f.message).join('\n')
+const quickFindings = (out) => out.gates.find((g) => g.gate === 'quick-specs').findings.map((f) => f.message).join('\n')
+
+test('a quick change may add a requirement and a scenario to an existing capability', async () => {
+  const root = await quickChange({ 'thing-store': `${ADDS(REQUIREMENT('counting'))}\n${MODIFIES(`${KEPT}\n\n${SCENARIO('restart')}`)}` })
+  const done = await markDone(root, 'fix-it', 'specs', loadSchema('quick'))
+  assert.equal(done.ok, true, JSON.stringify(done))
+  assert.deepEqual(done.gates.map((g) => g.gate), ['specs-validate', 'specs-against-main', 'specs-base', 'quick-specs'])
+  const { code, result } = await proposeCli(['commit', '--change', 'fix-it', '--root', root])
+  assert.equal(code, 0, JSON.stringify(result))
+  assert.ok(git(root, 'show', '--name-only', '--format=', 'HEAD').includes('adf/changes/fix-it/specs-base.json'))
+})
+
+test('a quick change commits with no delta spec, and next offers it as optional', async () => {
+  const root = await quickChange({})
+  const next = await nextArtifact(root, 'fix-it', loadSchema('quick'))
+  assert.deepEqual([next.artifact, next.optional], ['specs', true])
+  assert.equal((await proposeCli(['commit', '--change', 'fix-it', '--root', root])).code, 0)
+})
+
+test('quick-specs refuses, with behaviour unchanged, a changed requirement text and a changed or dropped scenario', async () => {
+  const text = await specsDone({ 'thing-store': MODIFIES(`${KEPT.replace('every thing', 'some things')}\n\n${SCENARIO('restart')}`) })
+  assert.equal(text.ok, false)
+  assert.match(quickFindings(text), /MODIFIED "Things are kept" changes the requirement's text/)
+  const changed = await specsDone({ 'thing-store': MODIFIES(`${KEPT.replace('it is kept', 'it is dropped')}\n\n${SCENARIO('restart')}`) })
+  assert.match(quickFindings(changed), /MODIFIED "Things are kept" changes or drops "Scenario: Keep"/)
+  const dropped = await specsDone({ 'thing-store': MODIFIES(`${KEPT.slice(0, KEPT.indexOf('####')).trimEnd()}\n\n${SCENARIO('restart')}`) })
+  assert.match(quickFindings(dropped), /changes or drops "Scenario: Keep"/)
+})
+
+test('quick-specs refuses a MODIFIED block that adds no scenario', async () => {
+  assert.match(quickFindings(await specsDone({ 'thing-store': MODIFIES(KEPT) })), /MODIFIED "Things are kept" adds no scenario/)
+})
+
+const CHANGED = MODIFIES(KEPT.replace('it is kept', 'it is kept for a year'))
+
+test('a quick change that the developer approved may change the text and the scenarios of a requirement', async () => {
+  const root = await quickChange({ 'thing-store': CHANGED }, { behaviour: 'changed', approved: true })
+  for (const id of ['quick', 'specs']) {
+    const done = await markDone(root, 'fix-it', id, loadSchema('quick'))
+    assert.equal(done.ok, true, JSON.stringify(done))
+  }
+  assert.equal((await proposeCli(['commit', '--change', 'fix-it', '--root', root])).code, 0)
+})
+
+test('quick-specs refuses a MODIFIED block equal to the main spec, with behaviour changed too', async () => {
+  const out = await specsDone({ 'thing-store': MODIFIES(KEPT) }, { behaviour: 'changed', approved: true })
+  assert.match(quickFindings(out), /MODIFIED "Things are kept" changes nothing/)
+})
+
+test('quick-behaviour refuses a behaviour change with no delta spec', async () => {
+  assert.match(behaviourFindings(await quickDone({}, { behaviour: 'changed', approved: true })), /changes behaviour and has no delta spec/)
+})
+
+test('quick-behaviour refuses a behaviour change the developer did not approve', async () => {
+  const out = await quickDone({ 'thing-store': CHANGED }, { behaviour: 'changed' })
+  assert.match(behaviourFindings(out), /ledger\.mjs ruling --change fix-it --check quick-behaviour --reason/)
+})
+
+test('quick-behaviour refuses a value that is neither, and reads a quick.md without the line as unchanged', async () => {
+  assert.match(behaviourFindings(await quickDone({}, { behaviour: '<!-- unchanged or changed -->' })), /must be `unchanged` or `changed`/)
+  assert.equal((await quickDone({}, { behaviour: null })).ok, true)
+})
+
+test('quick-specs refuses REMOVED and RENAMED', async () => {
+  const removed = await specsDone({ 'thing-store': '## REMOVED Requirements\n\n### Requirement: Things are kept\n**Reason**: r\n**Migration**: m\n**Code Disposition:** deleted\n' })
+  assert.match(quickFindings(removed), /REMOVED is not for a quick task/)
+  const renamed = await specsDone({ 'thing-store': '## RENAMED Requirements\n\n- FROM: `### Requirement: Things are kept`\n- TO: `### Requirement: Things stay`\n\n**Code Disposition:** kept\n' })
+  assert.match(quickFindings(renamed), /RENAMED is not for a quick task/)
+})
+
+test('quick-specs refuses a new capability', async () => {
+  assert.match(quickFindings(await specsDone({ 'thing-export': ADDS(REQUIREMENT('export')) })), /"thing-export" is a new capability/)
+})
+
+test('quick-specs refuses more than three requirements over all capabilities', async () => {
+  const names = ['one', 'two', 'three', 'four'].map(REQUIREMENT)
+  assert.equal((await specsDone({ 'thing-store': ADDS(...names.slice(0, 3)) })).ok, true)
+  assert.match(quickFindings(await specsDone({ 'thing-store': ADDS(...names) })), /touch 4 requirements; a quick task has at most 3/)
+})
+
+test('quick-specs compares with the base the change snapshotted, not with a main spec that moved', async () => {
+  const root = await quickChange({ 'thing-store': MODIFIES(`${KEPT}\n\n${SCENARIO('restart')}`) })
+  assert.equal((await markDone(root, 'fix-it', 'specs', loadSchema('quick'))).ok, true)
+  writeFileSync(join(root, 'adf/specs/thing-store/spec.md'), `${MAIN_SPEC}\n${SCENARIO('elsewhere')}\n`)
+  const again = await markDone(root, 'fix-it', 'specs', loadSchema('quick'))
+  assert.equal(quickFindings(again), '')
 })
 
 test('create --schema quick records gather and estimate', async () => {

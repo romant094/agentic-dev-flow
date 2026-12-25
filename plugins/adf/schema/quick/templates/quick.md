@@ -4,7 +4,9 @@
 
 ## Scope
 
-<!-- What the change covers and what it leaves out. Name each tracker key or debt id it takes. No behaviour change: a change to what the system does is proposed in full. -->
+<!-- What the change covers and what it leaves out. Name each tracker key or debt id it takes. -->
+
+**Behaviour:** <!-- unchanged or changed: whether the fix changes what the system does -->
 
 ## Plan
 

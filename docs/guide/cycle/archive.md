@@ -57,7 +57,7 @@ The command never runs `git config` to set a value. When a step needs a value th
 
 ## A quick change
 
-A quick change ends in the same steps. Its `check` step also needs text under `## Summary` in `quick.md`. It checks no spec base. The `merge` step is skipped, with the reason `quick task`. The `placements` step runs as usual and resolves the debt the change took. The `mr` body comes from the goal, the summary and the plan. Its test section comes from the check lines of the plan and from the record of the affected tests.
+A quick change ends in the same steps. Its `check` step also needs text under `## Summary` in `quick.md`. When the change has a delta spec, `check` also needs it committed, inside the rules of [/adf:quick](quick.md#the-delta-spec) and with its spec base. A change of behaviour also needs a delta spec and your recorded yes. The `merge` step merges the delta spec. With no delta spec it is skipped, with the reason `quick task`. The `placements` step runs as usual and resolves the debt the change took. The `mr` body comes from the goal, the summary and the plan. Its test section comes from the check lines of the plan and from the record of the affected tests.
 
 ## The merge step
 

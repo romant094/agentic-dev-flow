@@ -28,10 +28,10 @@ import { commitPaths } from './commit.mjs'
 import { checkDepsSummary, checkQuickPlan, checkQuickSummary } from './schema.mjs'
 import { mainCheckout } from './installed.mjs'
 import { appendRecord } from './ledger.mjs'
-import { estimateMark } from './quick.mjs'
+import { checkQuickBehaviour, estimateMark } from './quick.mjs'
 import { setPointer } from './active.mjs'
 import { changeScopeFile, readScope, recordable, scopeSourcesGate } from './scope.mjs'
-import { changeAgainstMain, checkCapabilities, validateProject, writeSpecsBase } from './specs.mjs'
+import { changeAgainstMain, checkCapabilities, checkQuickSpecs, validateItem, writeSpecsBase } from './specs.mjs'
 import { create as createWorkspace } from './workspace.mjs'
 import { run as tasksCli } from '../tasks.mjs'
 import { run as planCli } from '../plan.mjs'
@@ -45,14 +45,10 @@ const rel = (root, path) => relative(root, path).split(sep).join('/')
 
 const RUNNERS = {
   'specs-validate': (root, change) => {
-    let result
-    try {
-      result = validateProject(root, { change })
-    } catch (error) {
-      return { ok: false, error: error.message }
-    }
-    const invalid = result.items.filter((i) => !i.valid)
-    return { ok: invalid.length === 0, invalid: invalid.map((i) => ({ id: i.id, issues: i.issues })) }
+    // The change by name, not through the project's list, which holds only changes with a
+    // proposal.md: a quick change has none.
+    const { id, valid, issues } = validateItem(root, 'change', change)
+    return { ok: valid, invalid: valid ? [] : [{ id, issues }] }
   },
   'specs-capabilities': (root, change) => checkCapabilities(root, change),
   'specs-against-main': (root, change) => {
@@ -72,6 +68,8 @@ const RUNNERS = {
   'scope-sources': (root, change) => scopeSourcesGate(root, change),
   'quick-plan': (root, change) => quickGate(root, change, checkQuickPlan),
   'quick-summary': (root, change) => quickGate(root, change, checkQuickSummary),
+  'quick-behaviour': (root, change) => checkQuickBehaviour(root, change),
+  'quick-specs': (root, change) => checkQuickSpecs(root, change),
   'deps-summary': (root, change) => depsGate(root, change, checkDepsSummary)
 }
 

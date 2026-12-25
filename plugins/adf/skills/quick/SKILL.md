@@ -1,21 +1,23 @@
 ---
 name: quick
-description: Fix a small defect that changes no behaviour - one quick.md, its own branch and worktree, the affected tests, one short review and a merge request. Triggers on "quick fix", "fix this bug quickly", "quick task". Triggers may be phrased in any language.
+description: Make a small, local fix, with its spec update when it changes behaviour - one quick.md, its own branch and worktree, the affected tests, one short review and a merge request. Triggers on "quick fix", "fix this bug quickly", "quick task". Triggers may be phrased in any language.
 argument-hint: <key, phrase, list or a change name>
 effort: medium
 ---
 In a runtime that does not substitute them: `${CLAUDE_PLUGIN_ROOT}` is the directory two levels above this file's directory, and `$ARGUMENTS` is the text the developer wrote after this skill's name. Outside Claude Code, read `${CLAUDE_PLUGIN_ROOT}/schema/runtimes/<runtime>.md` first: it maps this text's dispatches and questions to your tools.
 
 
-Run a quick task: a small fix that restores specified behaviour, or a small addition of the same
-kind, such as a missing log line. A quick task is a change of the quick cycle. Its one file is
+Run a quick task: a small, local fix. It restores specified behaviour, or it changes behaviour a
+little and updates the specs. A quick task is a change of the quick cycle. Its main file is
 `adf/changes/<name>/quick.md`: the goal, the scope, a short plan and, at the end, the
 summary. The `quick-plan` gate holds the plan to at most three numbered steps. A quick task
-writes no proposal, specs, tasks, plan or verify record, and never `adf/specs/`. A change
-to what the system does is `/adf:propose`. The quick task takes one path and has no flags.
+writes no proposal, tasks, plan or verify record, and never `adf/specs/`. A behaviour
+change needs a delta spec and the developer's yes; archive merges the delta spec. A feature or
+a larger behaviour change is `/adf:propose`. The quick task takes one path and has no flags.
 
 The rules of `quick.md` are stated in full in
-`${CLAUDE_PLUGIN_ROOT}/schema/quick/instructions/quick.md`. The rules of the review are in
+`${CLAUDE_PLUGIN_ROOT}/schema/quick/instructions/quick.md`, and the rules of its delta spec in
+`${CLAUDE_PLUGIN_ROOT}/schema/quick/instructions/specs.md`. The rules of the review are in
 `${CLAUDE_PLUGIN_ROOT}/schema/instructions/review.md`, and the rules of the end in
 `${CLAUDE_PLUGIN_ROOT}/schema/instructions/archive.md`. Read each before the step that uses it.
 
@@ -32,9 +34,21 @@ so and names the role: tracker, forge, knowledge, `provision` or `teardown`.
 **Input:** `$ARGUMENTS` is one of: `list`; the name of a quick change in flight; tracker keys
 and a phrase that describes the defect; or nothing.
 
-**The stop rule.** You can find, while you plan or write, that the fix changes behaviour. You
-can also find that it needs a fourth plan step. Then stop, say why, and offer `/adf:propose`.
-The branch and `quick.md` stay for the developer to keep or remove.
+**The stop rule.** A quick task stays small. Stop when the fix needs a fourth plan step, or a
+behaviour change that the `quick-specs` gate refuses: more than three requirements, a new
+capability, or a requirement removed or renamed. Say why, and offer `/adf:propose`. The branch and
+`quick.md` stay for the developer to keep or remove.
+
+**A behaviour change.** You can find it at any time before the review. Tell the developer what
+the system does now and what it will do, and ask for a yes. Write no code of the change before the
+yes. On a no, stop. On a yes, record it, write `**Behaviour:** changed` in `quick.md`, and write
+the delta spec as step 6 states:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.mjs" ruling --change <name> --check quick-behaviour --reason "<the change they approved>" --root <root>
+```
+
+When the change differs later from what they approved, ask again and record it again.
 
 1. **List or resume.** Run:
 
@@ -183,7 +197,20 @@ The branch and `quick.md` stay for the developer to keep or remove.
    ```
 
    Write `## Goal`, `## Scope` and `## Plan` of `quick.md` at `resolvedOutputPath`. Leave
-   `## Summary` empty. Then run its gate, and commit the change directory:
+   `## Summary` empty. State `**Behaviour:**` as `unchanged` or `changed`. For `changed`, get the
+   developer's yes first, as "A behaviour change" above states. Write the delta spec when the
+   behaviour changes, or when the main specs lack a scenario or a requirement for behaviour that
+   is already intended. Get the template and the rules, write the file, and run its gates:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/changes.mjs" instructions specs --change <name> --root <root>
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/changes.mjs" done specs --change <name> --root <root>
+   ```
+
+   With neither, run neither call. When `quick-specs` refuses, correct the delta spec. A behaviour
+   change that does not fit its rules is the stop rule. When a gap does not fit them,
+   delete `specs/` and `specs-base.json` from the change directory, and place the gap in the debt
+   store at step 9. Then run the gate of `quick.md`, and commit the change directory:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/changes.mjs" done quick --change <name> --root <root>
@@ -197,8 +224,11 @@ The branch and `quick.md` stay for the developer to keep or remove.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/forge.mjs" open --change <name> --root <root> --summary "<scope>: <description>"
    ```
 
-   On a resume, this call reuses the open merge request. Then write the code of each plan
-   step. Commit each step as one commit of its files:
+   On a resume, this call reuses the open merge request. A behaviour change or a gap in the specs
+   that you find while you write the code goes into the delta spec in the same
+   way: write it, run `done specs`, and commit with `propose.mjs commit`. Do this before step 8,
+   since `check` refuses a delta spec that changed after the review. Then write the code of each
+   plan step. Commit each step as one commit of its files:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/commit.mjs" --root <root> --only <path> [--only <path> ...] --message "<type>(<scope>): <what was wrong and why>"
@@ -318,8 +348,9 @@ The branch and `quick.md` stay for the developer to keep or remove.
    Run each step as `archive.mjs <step> --change <name> --root <root>`. Give it what the
    instruction's rule for that step gives it:
    - `check`, `placements`: as the instruction states. A spec scenario that the fix shows
-     missing goes to the debt store with `debt.mjs add`.
-   - `merge`: the call alone. It is skipped with the reason `quick task`.
+     missing, and that the delta spec does not hold, goes to the debt store with `debt.mjs add`.
+   - `merge`: with no delta spec, the call alone: it is skipped with the reason `quick task`. With
+     one, as the instruction states: the preview, then the merge and its conflicts.
    - `ingest`: run `ingest.mjs stale`, then dispatch `ingest`, and pass its reply as `--reply`.
      With no knowledge plugin, run the call with no reply.
    - `mr`: run `forge.mjs check`. With a forge, write the body from `archive.mjs mr-input`: its
