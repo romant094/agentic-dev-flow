@@ -156,7 +156,16 @@ missing and changes nothing that exists.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key affectedTestsCommand --value '"<command>"'
    ```
 
-   When the developer declines, or the runner cannot select tests by file, record nothing. If
+   When the packages of the project each run their own tests, one command cannot take the paths of
+   all of them. Then propose a map of directories to commands, with the paths of `{files}`
+   relative to the directory, and record it the same way:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key affectedTestsCommand --value '{"<directory>":"<command>"}'
+   ```
+
+   Read each package's own `test` script for its runner: the runner can be a dependency of the root
+   alone. When the developer declines, or the runner cannot select tests by file, record nothing. If
    `value` is not null, change nothing. Never edit the settings file by hand: every value goes
    through a script, which checks it against the schema.
 

@@ -18,6 +18,8 @@ Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A qu
 - A quick task that changes no behaviour can write a delta spec too, to add a missing scenario or requirement. With no delta spec, it works as before.
 - The new gate `quick-specs` limits the delta spec: at most three requirements, in capabilities that exist, none removed or renamed. With the behaviour unchanged, a `MODIFIED` requirement only gains scenarios. Archive's `check` step runs both gates again and refuses a delta spec that changed after the review.
 
+- `affectedTestsCommand` takes a map of directories to commands, for a project whose packages each run their own tests: `{"apps/client": "npx vitest related --run {files}", "packages/*": "..."}`. `quick.mjs tests` runs each command in its directory, and names the changed files that no entry takes and the dependent packages it did not test. One command works as before. Closes #25.
+
 ### Changed
 
 - The quick estimate no longer sends every behaviour change to `/adf:propose`: a small one can have the fit `quick`.

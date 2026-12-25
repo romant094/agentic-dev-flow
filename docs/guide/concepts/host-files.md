@@ -67,7 +67,7 @@ In a project that archived changes before the flow, `/adf:init` writes a window 
 | `packages` | list of paths | The packages or the top-level source directories of the project. Plan lint warns about a task that spans two of them. |
 | `checks` | list of commands | The commands that install, build, test and lint the project. Each implementer and fixer prompt quotes them. |
 | `wholeSuiteCommand` | command or null | The command that runs every test with no cache. Apply runs it at the end. |
-| `affectedTestsCommand` | command or null | The command that runs the tests of some files, with `{files}`. A quick task runs it. |
+| `affectedTestsCommand` | command, map or null | The command that runs the tests of some files, with `{files}`, or a map of directories to such commands. A quick task runs it. See [the affected tests](../cycle/quick.md#the-affected-tests). |
 | `failedTestsCommand` | command or null | The command that runs some tests, with `{tests}`. The base check of a failed suite runs it. |
 | `freshRunProof` | line or null | A line that the whole-suite output holds only when nothing came from a cache. |
 | `testFirstShares` | list of paths or null | The untracked paths that a new test needs. A list, also an empty one, makes the flow prove each test-first task. Null leaves the proof to the reviewer. |

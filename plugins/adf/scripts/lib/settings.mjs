@@ -24,6 +24,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDirectoryKey } from './affected-tests.mjs'
 import { readSchema, validateJson } from './json-schema.mjs'
 import { COMMIT_SCOPE, SETTINGS_FILE } from './layout.mjs'
 
@@ -69,6 +70,16 @@ export function settingsErrors(value) {
   const errors = validateJson(settingsSchema(), value)
   if (errors.length > 0) return errors
   for (const key of ONE_LINE) if (typeof value[key] === 'string' && /[\r\n]/.test(value[key])) errors.push(`$.${key}: must be one line`)
+  // `affectedTestsCommand` is one command or a map of directories to commands.
+  const map = value.affectedTestsCommand
+  if (map !== null && typeof map === 'object') {
+    if (Object.keys(map).length === 0) errors.push('$.affectedTestsCommand: name at least one directory, or use null')
+    for (const [dir, command] of Object.entries(map)) {
+      if (!isDirectoryKey(dir)) errors.push(`$.affectedTestsCommand: "${dir}" is not a directory of the project; write a path such as apps/client, a pattern such as packages/*, or "." for the root`)
+      if (typeof command !== 'string' || command.trim() === '') errors.push(`$.affectedTestsCommand["${dir}"]: must be a command`)
+      else if (/[\r\n]/.test(command)) errors.push(`$.affectedTestsCommand["${dir}"]: must be one line`)
+    }
+  }
   for (const key of PATHS) for (const path of value[key] ?? []) if (!inside(path)) errors.push(`$.${key}: "${path}" is not a path inside the project`)
   // A shared-files glob is matched against paths relative to the project root (globToRegExp): a
   // leading `./` or a trailing `/` matches no file, and the rule would do nothing.

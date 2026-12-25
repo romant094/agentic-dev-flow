@@ -206,3 +206,13 @@ test('settings.mjs set --commit commits the settings alone with its fixed messag
   assert.equal(git(change, 'show', '--name-only', '--format=', 'HEAD'), SETTINGS_FILE)
   assert.equal(git(change, 'status', '--porcelain', '--', 'stray.txt'), '?? stray.txt')
 })
+
+test('affectedTestsCommand takes one command or a map of directories to commands', () => {
+  const errors = (value) => settingsErrors({ affectedTestsCommand: value }).join('; ')
+  assert.equal(errors('npx vitest related {files}'), '')
+  assert.equal(errors({ '.': 'a {files}', 'packages/*': 'b {files}', 'apps/client': 'c {files}' }), '')
+  assert.notEqual(errors({}), '')
+  assert.notEqual(errors({ a: 1 }), '')
+  assert.match(errors({ a: 'one\ntwo' }), /affectedTestsCommand\["a"\]: must be one line/)
+  for (const dir of ['../x', '/x', './x', 'x/', 'a//b', 'packages/**', '']) assert.match(errors({ [dir]: 'x {files}' }), /is not a directory of the project/, dir)
+})

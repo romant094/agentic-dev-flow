@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { dependentsOf, placeFiles } from './affected-tests.mjs'
 import { changeMeta, CHANGES_DIR } from './changes.mjs'
 import { FILES, quote } from './commit.mjs'
 import { dispatchFields, QUICK_ROLES, sddDir, withPreamble } from './dispatch.mjs'
@@ -266,29 +267,48 @@ function changedFiles(root, change) {
 
 // Runs the settings' affected tests command in the change worktree on the files the change
 // changed, `{files}` replaced by them, through the platform shell: the command is the developer's
-// own line in the settings. No command runs nothing and waits for a proposal. The run is
+// own line in the settings. A map of directories to commands (lib/affected-tests.mjs) runs each
+// command in its directory, all of them even after a failure; the result then names the `runs`,
+// the `uncovered` files, which no directory takes, and the `dependents`, the packages that depend
+// on a changed one and did not run. No command runs nothing and waits for a proposal. The run is
 // recorded in quick/tests.json with HEAD.
 export function tests(root, change, { runner = defaultRunner } = {}) {
   if (!CHANGE.test(change ?? '')) refuse(`"${change ?? ''}" is not a kebab-case change name`)
   const top = resolve(root)
-  let template = null
+  let setting = null
   try {
-    template = getSetting(top, 'affectedTestsCommand')
+    setting = getSetting(top, 'affectedTestsCommand')
   } catch (error) {
     refuse(error.message)
   }
-  if (template === null) {
+  if (setting === null) {
     return { ok: true, change, step: 'tests', waiting: `the affected tests command: propose one from the project's test runner, and record it as affectedTestsCommand in ${SETTINGS_FILE} on the developer's yes` }
   }
   const changed = changedFiles(top, change)
   if (changed.length === 0) return { ok: true, change, step: 'tests', skipped: 'no changed files' }
-  const command = template.replaceAll(FILES, changed.map(quote).join(' '))
   const commit = gitOut(top, 'rev-parse', 'HEAD').trim()
-  const result = runner(command, { cwd: top })
-  const status = result.status ?? 1
-  const output = `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? String(result.error.message) : ''}`.slice(-OUTPUT_TAIL)
-  const dir = quickDir(top, change)
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'tests.json'), `${JSON.stringify({ command, commit, status, output }, null, 2)}\n`)
-  return { ok: status === 0, change, step: 'tests', command, commit, status }
+  const execute = (template, files, cwd) => {
+    const command = template.replaceAll(FILES, files.map(quote).join(' '))
+    const result = runner(command, { cwd })
+    return { command, status: result.status ?? 1, output: `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ? String(result.error.message) : ''}`.slice(-OUTPUT_TAIL) }
+  }
+  const record = (value) => {
+    const dir = quickDir(top, change)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'tests.json'), `${JSON.stringify(value, null, 2)}\n`)
+  }
+  if (typeof setting === 'string') {
+    const { command, status, output } = execute(setting, changed, top)
+    record({ command, commit, status, output })
+    return { ok: status === 0, change, step: 'tests', command, commit, status }
+  }
+  const { runs: placed, uncovered } = placeFiles(setting, changed)
+  const runs = placed.map(({ dir, template, files }) => ({ dir, ...execute(template, files, join(top, dir)) }))
+  const dependents = dependentsOf(top, setting, runs.map((r) => r.dir))
+  const failed = runs.filter((r) => r.status !== 0)
+  const status = failed[0]?.status ?? 0
+  const command = runs.map((r) => `${r.dir}: ${r.command}`).join('; ') || 'none: no changed file is under a directory of affectedTestsCommand'
+  const output = (failed.length > 0 ? failed : runs).map((r) => `== ${r.dir}\n${r.output}`).join('\n').slice(-OUTPUT_TAIL)
+  record({ command, commit, status, output, runs, uncovered, dependents })
+  return { ok: status === 0, change, step: 'tests', command, commit, status, runs: runs.map(({ output: _, ...r }) => r), uncovered, dependents }
 }

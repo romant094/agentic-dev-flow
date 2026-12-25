@@ -98,6 +98,23 @@ A behaviour change outside these limits goes to `/adf:propose`. A gap outside th
 
 After the code, the command runs the affected tests. It reads one command from the key `affectedTestsCommand` of `adf/settings.json`. It runs the command in the worktree on the files that the change changed. It leaves out the change directory, `adf/settings.json` and the files under `.superpowers/`. `{files}` in the command stands for those paths. An example command for vitest is `npx vitest related --run --passWithNoTests {files}`. The run goes into a record, `quick/tests.json`, under the change's state directory.
 
+When the packages of the project each run their own tests, the key holds a map of directories to commands. This example is for a server with Jest and a client with Vitest:
+
+```json
+{
+  "apps/server": "npx jest --passWithNoTests --findRelatedTests {files}",
+  "apps/client": "npx vitest related --run --passWithNoTests {files}",
+  "packages/*": "npm test"
+}
+```
+
+- Each command runs in its own directory, on the changed files under it. The paths are relative to the directory.
+- `*` stands for one directory name. The command then runs once in each package that changed.
+- `"."` takes the files that no other entry takes.
+- When two entries match a file, the more exact one takes it.
+
+All the commands run, also after one fails. The result names the changed files that no entry takes. The session proposes an entry for them when they are code. The result also names the packages that depend on a changed one and whose tests did not run. It finds them through `package.json`, so a project without one gets no such list.
+
 - With no changed file, no test runs.
 - With no command, the command waits. The session reads your test runner and proposes one command. On your yes, `settings.mjs set` records the command and commits the settings alone. On a no, no affected tests run.
 - After a failure, the session fixes the code and runs the tests again.

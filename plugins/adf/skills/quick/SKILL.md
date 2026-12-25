@@ -250,8 +250,15 @@ When the change differs later from what they approved, ask again and record it a
      node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key affectedTestsCommand --value '"<command>"' --root <root> --commit
      ```
 
-     Then run `quick.mjs tests` again. On a no,
-     report that no affected tests ran.
+     When the packages of the project each run their own tests, propose a map of directories to
+     commands instead, as the setting's instructions state (`settings.mjs get --key
+     affectedTestsCommand`), and record it as a JSON object. Then run `quick.mjs tests` again. On a
+     no, report that no affected tests ran.
+   - `uncovered` names files: no directory of the map takes them. When they are code, propose an
+     entry for their directory. On the developer's yes, record the whole map with that entry, and
+     run the tests again. Otherwise, name them to the developer.
+   - `dependents` names packages: they depend on a changed one, and their tests did not run. Name
+     them to the developer and under `## Summary` of `quick.md`.
    - A failure: fix the code, commit the fix, and run the tests again.
 
 8. **Review the branch.** One round. Record the phase and start the run:

@@ -22,8 +22,8 @@
       "minLength": 1
     },
     "affectedTestsCommand": {
-      "description": "Optional. The one command that runs the tests a change touches, with {files} where the changed paths go, for example `npx vitest related --run --passWithNoTests {files}`. A quick task runs it from the change worktree on the files the change changed, each path quoted, and records the result; apply's whole-suite command stays the proof for any other change. While it is null, a quick task asks for the command. /adf:init proposes a command and records the one the developer confirms.",
-      "type": ["string", "null"],
+      "description": "Optional. The command that runs the tests a change touches, with {files} where the changed paths go, for example `npx vitest related --run --passWithNoTests {files}`. A project whose packages each run their own tests takes a map of directories to commands instead, for example {\"apps/client\": \"npx vitest related --run --passWithNoTests {files}\", \"packages/*\": \"npx jest --passWithNoTests --findRelatedTests {files}\"}: each command runs in its own directory, on the paths under it and relative to it; `*` stands for one directory name, \".\" takes the files of no other entry, and the most exact entry takes a file. A quick task runs it in the change worktree on the files the change changed, each path quoted, and records the result; apply's whole-suite command stays the proof for any other change. While it is null, a quick task asks for the command. /adf:init proposes a command and records the one the developer confirms.",
+      "type": ["string", "object", "null"],
       "minLength": 1
     },
     "failedTestsCommand": {
