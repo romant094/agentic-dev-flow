@@ -14,6 +14,7 @@ ADF (agentic dev flow) is a set of plugins for Claude Code and Codex. It runs a 
 
 The sections of this guide, in reading order.
 
+- [What the install changes](getting-started/what-changes.md)
 - [Install in Claude Code](getting-started/claude-code.md)
 - [Install in Codex](getting-started/codex.md)
 - [Your first change](getting-started/first-change.md)

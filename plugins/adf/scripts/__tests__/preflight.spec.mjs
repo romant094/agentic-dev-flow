@@ -21,13 +21,13 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
 const tmp = (prefix) => realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 const env = { CLAUDE_CODE_SESSION_ID: 'session-a' }
 
-function home({ superpowers = true } = {}) {
+function home({ superpowers = true, version } = {}) {
   const dir = tmp('adf-preflight-home-')
   if (superpowers) {
     mkdirSync(join(dir, 'plugins'))
     writeFileSync(
       join(dir, 'plugins', 'installed_plugins.json'),
-      JSON.stringify({ version: 2, plugins: { [PLUGIN_ID]: [{ scope: 'user', installPath: dir }] } })
+      JSON.stringify({ version: 2, plugins: { [PLUGIN_ID]: [{ scope: 'user', installPath: dir, version }] } })
     )
   }
   return dir
@@ -447,4 +447,15 @@ test('sdd.mjs init writes the identity line once and refuses a placeholder name'
   assert.equal(call('init', '--change', '<name>', '--root', root).code, 2)
   assert.equal(existsSync(join(root, '.superpowers', 'sdd', '<name>')), false)
   assert.deepEqual(call('--change', 'add-x', '--root', root).out, { ok: true, change: 'add-x', foreign: null }, 'the plain check is unchanged')
+})
+
+test('a Superpowers release newer than the checked ones passes with a warning', async () => {
+  const { root, change } = host()
+  const at = (version) => check('apply', change, { home: home({ version }) })
+  const newer = await at('7.0.2')
+  assert.equal(newer.ok, true, newer.refusal)
+  assert.match(newer.warning, /^Superpowers 7\.0\.2 is installed, and this ADF release is checked on Superpowers 6 only/)
+  assert.equal((await at('6.4.1')).warning, undefined)
+  assert.equal((await at(undefined)).warning, undefined)
+  assert.match((await check('propose', root, { change: 'new-one', home: home({ version: '7.0.2' }) })).warning, /Superpowers 7\.0\.2/)
 })

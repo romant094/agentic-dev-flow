@@ -17,9 +17,20 @@ This page installs ADF in one project. The install is per project, so every team
 
 The `openspec` command-line tool is not needed.
 
-## Declare the marketplace
+[What the install changes](what-changes.md) says what the install writes in your project and on your machine.
 
-Pin the release in the project's `.claude/settings.json`. The pin is the entry `extraKnownMarketplaces.agentic-dev-flow.source.ref`. Merge this block into the file:
+## Declare the marketplaces
+
+Run these commands in a shell, in the main directory of the project:
+
+```
+claude plugin marketplace add anthropics/claude-plugins-official --scope project
+claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.24.0" --scope project
+```
+
+The first marketplace holds the dependency, Superpowers. Without it, the install of `adf` gives a warning, and `adf` does not load.
+
+The part after `#` pins the release. The commands write both marketplaces into `.claude/settings.json`. The pin is the entry `extraKnownMarketplaces.agentic-dev-flow.source.ref`:
 
 ```json
 {
@@ -31,34 +42,31 @@ Pin the release in the project's `.claude/settings.json`. The pin is the entry `
         "ref": "v0.24.0"
       }
     }
-  },
-  "enabledPlugins": {
-    "adf@agentic-dev-flow": true
   }
 }
 ```
 
 The `ref` must be a release tag in the form `v<x.y.z>`. `/adf:update` refuses a project whose `ref` is not such a tag. A teammate who trusts the project gets the same marketplace.
 
+Do not only write the entry into the file by hand. `claude plugin install` in a shell does not find a marketplace that nobody added.
+
 ## Install the plugin
 
-1. Open Claude Code in the project.
-2. Trust the project when Claude Code asks.
-3. Run this command in a shell:
+Run this command in a shell, in the main directory of the project:
 
-   ```
-   claude plugin install adf@agentic-dev-flow --scope project
-   ```
+```
+claude plugin install adf@agentic-dev-flow --scope project
+```
 
-The install also installs and enables the dependency, Superpowers (`superpowers@claude-plugins-official`).
+The install also installs and enables the dependency, Superpowers (`superpowers@claude-plugins-official`). It takes the newest Superpowers. See [the Superpowers release](what-changes.md#the-superpowers-release).
 
-Not checked: whether `claude plugin install` from a shell finds a marketplace that only `.claude/settings.json` declares. Not checked: whether trusting the project already offers the install.
+Commit `.claude/settings.json`.
 
 If a plugin is already installed, `claude plugin install` does nothing. To move an installed plugin to a new release, use `/adf:update`. See [the update page](../update.md).
 
 ## Load the skills
 
-Restart Claude Code in the project. The skills load at the restart.
+Restart Claude Code in the project, and trust the project when Claude Code asks. The skills load at the restart.
 
 ## Set up the project
 

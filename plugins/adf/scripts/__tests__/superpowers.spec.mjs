@@ -132,7 +132,9 @@ test('in Claude Code the gate passes for a trusted project with no install recor
   mkdirSync(market, { recursive: true })
   writeFileSync(join(market, 'marketplace.json'), JSON.stringify({ plugins: [{ name: 'superpowers', source: { source: 'url', url: 'https://github.com/obra/superpowers.git' } }] }))
   mkdirSync(join(home, 'plugins', 'cache', 'claude-plugins-official', 'superpowers', '7.0.2'), { recursive: true })
-  assert.deepEqual(checkSuperpowers(tree, { runtime: 'claude-code', home }), { ok: true, reason: null })
+  const { ok, warning } = checkSuperpowers(tree, { runtime: 'claude-code', home })
+  assert.equal(ok, true)
+  assert.match(warning, /^Superpowers 7\.0\.2 is installed/)
 })
 
 test('superpowers gate passes in codex with superpowers@claude-plugins-official enabled and cached', () => {

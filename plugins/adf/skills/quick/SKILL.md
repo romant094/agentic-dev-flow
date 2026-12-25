@@ -153,7 +153,8 @@ When the change differs later from what they approved, ask again and record it a
    node "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.mjs" --phase propose --change <name>
    ```
 
-   If `ok` is false, show `refusal` and create nothing. If `workspace.exists`, the change is in
+   If `ok` is false, show `refusal` and create nothing. When it gives a `warning`, show it once and
+   go on. If `workspace.exists`, the change is in
    flight: resume it as in step 1. Then get the branch:
 
    ```bash

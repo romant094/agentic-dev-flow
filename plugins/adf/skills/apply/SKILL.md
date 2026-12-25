@@ -41,7 +41,8 @@ names is passed as the name; otherwise the active change answers in step 1.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/preflight.mjs" --phase apply --change <name> --root <root>
    ```
 
-   Run it only with the resolved name, never a placeholder. If `ok` is false, stop, print
+   Run it only with the resolved name, never a placeholder. When it gives a `warning`, show it
+   once and go on. If `ok` is false, stop, print
    `refusal` verbatim, and modify nothing: a refused gate names its install command, a refused
    place means a commit there would bypass the merge request, and a `blocked` state means edit
    no source file. The way forward is `/adf:propose <name>`, which continues the artifacts up to

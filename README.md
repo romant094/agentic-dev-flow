@@ -42,37 +42,18 @@ Each command is a skill of the core plugin `adf`. In Codex, invoke the skill by 
 
 Install Node 20 or later. Then:
 
-1. Merge this block into the project's `.claude/settings.json`:
-
-   ```json
-   {
-     "extraKnownMarketplaces": {
-       "agentic-dev-flow": {
-         "source": {
-           "source": "git",
-           "url": "https://github.com/romant094/agentic-dev-flow.git",
-           "ref": "v0.24.0"
-         }
-       }
-     },
-     "enabledPlugins": {
-       "adf@agentic-dev-flow": true
-     }
-   }
-   ```
-
-2. Open Claude Code in the project.
-3. Trust the project when Claude Code asks.
-4. Run this command in a shell:
+1. Run these commands in a shell, in the project:
 
    ```
+   claude plugin marketplace add anthropics/claude-plugins-official --scope project
+   claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.24.0" --scope project
    claude plugin install adf@agentic-dev-flow --scope project
    ```
 
-5. Restart Claude Code in the project.
-6. Run `/adf:init`.
+2. Restart Claude Code in the project, and trust the project when Claude Code asks.
+3. Run `/adf:init`.
 
-The install also installs the dependency, Superpowers. The full steps are in [Install in Claude Code](https://romant094.github.io/agentic-dev-flow/getting-started/claude-code/).
+The install also installs the dependency, Superpowers. The full steps are in [Install in Claude Code](https://romant094.github.io/agentic-dev-flow/getting-started/claude-code/). For what the install writes, see [What the install changes](https://romant094.github.io/agentic-dev-flow/getting-started/what-changes/).
 
 </details>
 

@@ -325,6 +325,8 @@ const precedentLine = (p) => `Precedent: ${p.key}, ${p.title}, resolved by \`${p
 export function gather(root, change, { keys = [], text: phrase = null, skipTracker = null, bugs = false, core }) {
   if (bugs && (keys.length > 0 || phrase)) refuse('--bugs takes no keys and no phrase')
   const { main, scope: previous } = load(root, change)
+  // Before any write: a project with no registry does not ignore the state directory either.
+  if (!readBranches(main)?.integration) refuse('.claude/adf-extensions.json sets no branches; run /adf:init')
   for (const k of keys) if (!SCOPE_KEY.test(k)) refuse(`"${k}" is not a key: a key holds no space, colon, pipe or backtick`)
   const stateDir = trackerDir(main, change)
   // A debt id among the keys is matched in the debt store only; the tracker gets the rest.

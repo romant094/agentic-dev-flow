@@ -24,9 +24,15 @@ Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A qu
 
 - `adf-jira` 0.8.0: `/adf-jira:setup` shows the category of each status and checks the routes between the chosen statuses for each issue type, with the new `routes.mjs`. It names each route that no sampled issue proves. Run `/adf-jira:setup` again to record the categories. Part of #15.
 
+- The preflight of propose, quick and apply warns when Superpowers is newer than the checked major release 6. The install takes the newest one, and Claude Code cannot pin it.
+
 ### Changed
 
 - The quick estimate no longer sends every behaviour change to `/adf:propose`: a small one can have the fit `quick`.
+
+### Fixed
+
+- `/adf:quick` in a project without `/adf:init` wrote `.superpowers/` before it refused. `scope.mjs gather` now refuses first and writes nothing.
 
 ## [0.24.0] — 2026-12-22
 
