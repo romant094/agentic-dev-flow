@@ -78,6 +78,8 @@ that needs it, under the version rule in `plugins/adf/contract/README.md`.
 | 34 | Dependency audit | `/adf:deps-audit`: the known vulnerabilities in the dependencies of a web project (npm, pnpm, yarn lock files). `osv-scanner` scans; scripts add KEV and EPSS, apply the gate policy, plan the fixes, update in batches with a bisect, and repeat until the gate is clean or no round makes progress. One agent judges the residual, the developer rules on each finding, one agent verifies the result. A change of its own schema `deps`, the weight of a quick task (`docs/iterations/34-deps-audit.md`) | none |
 | 35 | Documentation site | The guide in `docs/guide/` as a Starlight site on GitHub Pages, deployed on a release tag: `site/scripts/sync-guide.mjs` converts the pages and builds the sidebar from the section map; `.github/workflows/docs.yml` builds and deploys (`docs/iterations/35-docs-site.md`) | none |
 
+Issues #66, #25, #86, #37 and a part of #15 went out as v0.25.0 on 2026-12-25, with no iteration
+of their own (the developer's decision of 2026-12-25: the quick issues first, then the release).
 Iteration 34 went out as v0.24.0 on 2026-12-22, after four sandbox pilots (the developer's
 decision of 2026-12-22: release once a pilot passes).
 Iterations 26 and 28 to 33 went out as v0.23.0 on 2026-12-08 (the developer's decision of

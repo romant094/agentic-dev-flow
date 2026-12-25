@@ -6,7 +6,7 @@ The versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 A version is the package version in `.claude-plugin/marketplace.json`, and its tag is `v<version>`.
 It lists the changes to the flow and its plugins. A change to the documentation alone is not listed and is not a release.
 
-## [Unreleased]
+## [0.25.0] — 2026-12-25
 
 ### Upgrade from 0.24.0
 
@@ -17,13 +17,9 @@ Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A qu
 - `/adf:quick` can make a small behaviour change and update the specs. `quick.md` states `**Behaviour:** unchanged` or `changed`. With `changed`, the new gate `quick-behaviour` needs a delta spec and the developer's yes, which `ledger.mjs ruling --check quick-behaviour` records. Archive merges the delta spec into `adf/specs/`.
 - A quick task that changes no behaviour can write a delta spec too, to add a missing scenario or requirement. With no delta spec, it works as before.
 - The new gate `quick-specs` limits the delta spec: at most three requirements, in capabilities that exist, none removed or renamed. With the behaviour unchanged, a `MODIFIED` requirement only gains scenarios. Archive's `check` step runs both gates again and refuses a delta spec that changed after the review.
-
 - `affectedTestsCommand` takes a map of directories to commands, for a project whose packages each run their own tests: `{"apps/client": "npx vitest related --run {files}", "packages/*": "..."}`. `quick.mjs tests` runs each command in its directory, and names the changed files that no entry takes and the dependent packages it did not test. One command works as before. Closes #25.
-
 - Machine-local settings: `.adf/settings.local.json` in the main checkout overrides `wholeSuiteCommand`, `affectedTestsCommand`, `failedTestsCommand`, `checks` and `levelModels` for one machine. `settings.mjs set --local` and `unset --local` write it; git ignores it. Closes #86.
-
 - `adf-jira` 0.8.0: `/adf-jira:setup` shows the category of each status and checks the routes between the chosen statuses for each issue type, with the new `routes.mjs`. It names each route that no sampled issue proves. Run `/adf-jira:setup` again to record the categories. Part of #15.
-
 - The preflight of propose, quick and apply warns when Superpowers is newer than the checked major release 6. The install takes the newest one, and Claude Code cannot pin it.
 
 ### Changed

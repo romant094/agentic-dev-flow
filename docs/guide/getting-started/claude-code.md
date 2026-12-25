@@ -25,7 +25,7 @@ Run these commands in a shell, in the main directory of the project:
 
 ```
 claude plugin marketplace add anthropics/claude-plugins-official --scope project
-claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.24.0" --scope project
+claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.25.0" --scope project
 ```
 
 The first marketplace holds the dependency, Superpowers. Without it, the install of `adf` gives a warning, and `adf` does not load.
@@ -39,7 +39,7 @@ The part after `#` pins the release. The commands write both marketplaces into `
       "source": {
         "source": "git",
         "url": "https://github.com/romant094/agentic-dev-flow.git",
-        "ref": "v0.24.0"
+        "ref": "v0.25.0"
       }
     }
   }

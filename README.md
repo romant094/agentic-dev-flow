@@ -46,7 +46,7 @@ Install Node 20 or later. Then:
 
    ```
    claude plugin marketplace add anthropics/claude-plugins-official --scope project
-   claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.24.0" --scope project
+   claude plugin marketplace add "https://github.com/romant094/agentic-dev-flow.git#v0.25.0" --scope project
    claude plugin install adf@agentic-dev-flow --scope project
    ```
 
@@ -63,7 +63,7 @@ The install also installs the dependency, Superpowers. The full steps are in [In
 Install Node 20 or later. Then run these commands in a shell:
 
 ```
-codex plugin marketplace add romant094/agentic-dev-flow --ref v0.24.0
+codex plugin marketplace add romant094/agentic-dev-flow --ref v0.25.0
 codex plugin marketplace add anthropics/claude-plugins-official
 codex plugin add superpowers@claude-plugins-official
 codex plugin add adf@agentic-dev-flow
