@@ -18,6 +18,8 @@ export const RULES_DIR = `${ROOT}/rules`
 // The project's settings (values the scripts read, lib/settings.mjs), the project's planning
 // guide (prose for the plan and verify agents), and the default path of the review prompt.
 export const SETTINGS_FILE = `${ROOT}/settings.json`
+// The settings of one machine, over the project's: in the main checkout, never committed.
+export const LOCAL_SETTINGS_FILE = '.adf/settings.local.json'
 export const GUIDE_FILE = `${ROOT}/guide.md`
 export const REVIEW_PROMPT = `${ROOT}/review-prompt.md`
 // The metadata file of a change an earlier flow created (the openspec CLI's), still in flight.

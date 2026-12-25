@@ -16,7 +16,7 @@ import { ledgerPath } from './ledger.mjs'
 import { REVIEW_MODES, reviewModeOf } from './review-mode.mjs'
 import { buildOrder, neededArtifacts, readSchemaFile } from './schema.mjs'
 import { ARCHIVE, CHANGES_DIR, CONTEXT_FILE, flowPath, ORIGIN_META_FILE, RULES_DIR, SETTINGS_FILE } from './layout.mjs'
-import { readSettings, renderSettings } from './settings.mjs'
+import { readLocal, readSettings, renderSettings } from './settings.mjs'
 
 export { ARCHIVE, CHANGES_DIR, ORIGIN_META_FILE }
 export const META_FILE = '.adf.json'
@@ -180,7 +180,7 @@ export function changeStatus(root, name, schema) {
 // A guide's text for the agent: the settings rendered with what each key means (lib/settings.mjs),
 // any other guide as the project wrote it; null when absent or empty.
 function guideText(root, file, read) {
-  if (flowPath(file) === SETTINGS_FILE) return existsSync(join(root, SETTINGS_FILE)) ? renderSettings(readSettings(root)).trim() : null
+  if (flowPath(file) === SETTINGS_FILE) return existsSync(join(root, SETTINGS_FILE)) ? renderSettings(readSettings(root), { local: Object.keys(readLocal(root)) }).trim() : null
   return read(flowPath(file))?.trim() || null
 }
 

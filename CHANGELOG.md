@@ -20,6 +20,8 @@ Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A qu
 
 - `affectedTestsCommand` takes a map of directories to commands, for a project whose packages each run their own tests: `{"apps/client": "npx vitest related --run {files}", "packages/*": "..."}`. `quick.mjs tests` runs each command in its directory, and names the changed files that no entry takes and the dependent packages it did not test. One command works as before. Closes #25.
 
+- Machine-local settings: `.adf/settings.local.json` in the main checkout overrides `wholeSuiteCommand`, `affectedTestsCommand`, `failedTestsCommand`, `checks` and `levelModels` for one machine. `settings.mjs set --local` and `unset --local` write it; git ignores it. Closes #86.
+
 ### Changed
 
 - The quick estimate no longer sends every behaviour change to `/adf:propose`: a small one can have the fit `quick`.

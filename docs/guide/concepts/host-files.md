@@ -54,7 +54,7 @@ The core keeps two directories of `.adf/` in the project and commits them. `/adf
 | `.adf/prices/` | The dated price table. See [Metrics](metrics.md). |
 | `.adf/retro/` | The report and the sidecar of each retrospective. See [/adf:retro](../cycle/retro.md). |
 
-The rest of `.adf/` is the work directory of the extension plugins. Each plugin has a directory of its own. For example, the plans of `adf-jira` are in `.adf/jira/<skill>/`. A plugin refuses to write there while git does not ignore the path.
+`.adf/settings.local.json` holds [the settings of one machine](#the-settings-of-one-machine). The rest of `.adf/` is the work directory of the extension plugins. Each plugin has a directory of its own. For example, the plans of `adf-jira` are in `.adf/jira/<skill>/`. A plugin refuses to write there while git does not ignore the path.
 
 In a project that archived changes before the flow, `/adf:init` writes a window sidecar in `.adf/retro/`. Its cut-off is the tip of the integration branch. The older changes then stay out of the first window.
 
@@ -90,7 +90,24 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key formatCommand --valu
 node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" models [--set '<map>']
 ```
 
-`get` also gives the instructions of the key from the schema. `set` takes the value as JSON. With `--commit`, it commits the settings alone. `models` reads and records the map of the runtime that runs it, and keeps the map of the other runtime.
+`get` also gives the instructions of the key from the schema. `set` takes the value as JSON. With `--commit`, it commits the settings alone. With `--local`, it records the value for this machine only. `models` reads and records the map of the runtime that runs it, and keeps the map of the other runtime.
+
+### The settings of one machine
+
+A machine can run some commands in its own way, for example the whole suite with fewer workers. Record such a value in `.adf/settings.local.json`:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key wholeSuiteCommand --value '"npm test -- --maxWorkers=4"' --local
+node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" unset --key wholeSuiteCommand --local
+```
+
+- The file is in the main checkout. Every worktree of the flow reads it.
+- Git ignores it, so it is never committed. `set --local` refuses when git does not ignore it.
+- A key in it replaces the value of the project. `levelModels` replaces the map of one runtime. `unset` brings the value of the project back.
+- It can hold `wholeSuiteCommand`, `affectedTestsCommand`, `failedTestsCommand`, `checks` and `levelModels`. The project alone sets the other keys. A script refuses a file that holds one of them.
+- `settings.mjs show` and the text that the plan and verify agents read mark each local value.
+
+`models` shows the map that is in force. `models --set` records the map of the project.
 
 ## What `/adf:update` does with them
 
