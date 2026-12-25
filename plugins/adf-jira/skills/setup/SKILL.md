@@ -124,7 +124,9 @@ Ask about:
    Show `report` and `closed` as they are. A route in `unverified` crosses a status that no issue
    of the type sits in: say that nothing proved it, and never call it valid. The developer can
    move an issue of that type into the status in Jira; then run step 3 and this check again. For a
-   route `none`, `missing` or `blocked`, name the type: the flow will not move its issues. Without
+   route `none`, `missing` or `blocked`, name the type and the reason. The flow plans a
+   move on the workflows of all types together, so it can still plan such a route when another type
+   has it, and Jira can then refuse the transition. Advise a status that every type reaches. Without
    `initial`, a partial issue keeps its status at hand-off and `/adf-jira:sync-debt` refuses to
    plan an edit.
 

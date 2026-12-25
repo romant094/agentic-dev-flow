@@ -6,10 +6,12 @@
 // transitions. A route's state says how much the record proves:
 //   verified     every hop was seen
 //   conditional  every hop was seen, and Jira marks one conditional: another account may lack it
-//   blocked      a hop requires a field, which the plugin never fills, so it does not take the route
+//   blocked      a hop requires a field, which the plugin never fills
 //   unverified   the route would cross an unsampled status
 //   none         the sampled workflow has no route
 //   missing      the type does not have one of the two statuses
+// This is a report. The tracker plans a move on `workflow`, the graph of all types together, so it can
+// plan a route that this report calls none or missing for a type; Jira then refuses the hop.
 import { solvePath } from './paths.mjs'
 
 const LEGS = [

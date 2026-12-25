@@ -82,7 +82,7 @@ A quick change writes a delta spec, `adf/changes/<name>/specs/<capability>/spec.
 
 In every other case there is no delta spec. The end of the change merges the delta spec into `adf/specs/`.
 
-The `quick-behaviour` gate reads the `**Behaviour:**` line of `quick.md`. With `changed`, it refuses a change with no delta spec or without your yes. The `quick-specs` gate holds the delta spec to these limits:
+The `quick-behaviour` gate reads the `**Behaviour:**` line of `quick.md`. It refuses a missing line and a line in another form. With `changed`, it refuses a change with no delta spec or without your yes. The `quick-specs` gate holds the delta spec to these limits:
 
 - The capability is already in `adf/specs/`.
 - `ADDED` holds a new requirement.
@@ -113,7 +113,7 @@ When the packages of the project each run their own tests, the key holds a map o
 - `"."` takes the files that no other entry takes.
 - When two entries match a file, the more exact one takes it.
 
-All the commands run, also after one fails. The result names the changed files that no entry takes. The session proposes an entry for them when they are code. The result also names the packages that depend on a changed one and whose tests did not run. It finds them through `package.json`, so a project without one gets no such list.
+All the commands run, also after one fails. The result names the changed files that no entry takes. The session proposes an entry for them when they are code. The result also names the packages that depend on a changed one and whose tests did not run. It looks at the directories of the map and at the `workspaces` of the root `package.json`, so a project without `package.json` gets no such list. When no entry takes any changed file, no test runs, and the review record says so.
 
 - With no changed file, no test runs.
 - With no command, the command waits. The session reads your test runner and proposes one command. On your yes, `settings.mjs set` records the command and commits the settings alone. On a no, no affected tests run.

@@ -48,8 +48,18 @@ export function placeFiles(map, files) {
   return { runs: [...runs.values()].sort((a, b) => (a.dir < b.dir ? -1 : 1)), uncovered }
 }
 
-// The directories of the checkout that the map's keys name.
-function directories(root, map) {
+// The `workspaces` globs of the root package.json (npm, yarn and bun), the keys that can be one.
+function workspaces(root) {
+  try {
+    const { workspaces: w } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    return (Array.isArray(w) ? w : (w?.packages ?? [])).map((g) => g.replace(/^\.\//, '').replace(/\/$/, '')).filter(isDirectoryKey)
+  } catch {
+    return []
+  }
+}
+
+// The directories of the checkout that the keys name.
+function directories(root, keys) {
   const expand = (base, [head, ...rest]) => {
     if (head === undefined) return [base]
     if (head !== '*') return expand([...base, head], rest)
@@ -57,7 +67,7 @@ function directories(root, map) {
     if (!existsSync(at)) return []
     return readdirSync(at, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules').flatMap((e) => expand([...base, e.name], rest))
   }
-  return [...new Set(Object.keys(map).flatMap((key) => expand([], segments(key))).map((parts) => parts.join('/') || '.'))]
+  return [...new Set(keys.flatMap((key) => expand([], segments(key))).map((parts) => parts.join('/') || '.'))]
 }
 
 function manifest(root, dir) {
@@ -70,11 +80,15 @@ function manifest(root, dir) {
   }
 }
 
-// The directories of the map whose package depends, directly or through another one, on a package
-// that ran, and that did not run themselves: their tests may break and nothing proved them.
-export function dependentsOf(root, map, ran) {
-  const packages = directories(root, map).map((dir) => manifest(root, dir)).filter(Boolean)
-  const reached = new Set(ran)
+// The packages that depend, directly or through another one, on a package that changed, and whose
+// tests did not run: they may break and nothing proved them. A package is a directory of the map
+// or of the root's `workspaces`; `ran` are the directories that ran, `uncovered` the changed files
+// no directory of the map took, whose package changed too.
+export function dependentsOf(root, map, ran, uncovered = []) {
+  const packages = directories(root, [...Object.keys(map), ...workspaces(root)]).map((dir) => manifest(root, dir)).filter(Boolean)
+  const holds = (dir, file) => dir !== '.' && file.startsWith(`${dir}/`)
+  const changed = new Set([...ran, ...packages.filter((p) => uncovered.some((f) => holds(p.dir, f))).map((p) => p.dir)])
+  const reached = new Set(changed)
   let grew = true
   while (grew) {
     const names = packages.filter((p) => reached.has(p.dir)).map((p) => p.name)
@@ -82,5 +96,5 @@ export function dependentsOf(root, map, ran) {
     for (const p of next) reached.add(p.dir)
     grew = next.length > 0
   }
-  return [...reached].filter((dir) => !ran.includes(dir)).sort()
+  return [...reached].filter((dir) => !changed.has(dir)).sort()
 }

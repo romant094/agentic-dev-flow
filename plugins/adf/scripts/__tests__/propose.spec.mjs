@@ -163,7 +163,7 @@ test('create --schema quick makes a quick change; next hands out quick.md and do
   const quick = loadSchema('quick')
   const next = await nextArtifact(root, 'fix-it', quick)
   assert.deepEqual([next.artifact, next.gates], ['quick', ['quick-plan', 'quick-behaviour']])
-  write(join(root, 'adf', 'changes', 'fix-it'), 'quick.md', '## Plan\n\n1. Fix\n   **Files:** `a.mjs`\n')
+  write(join(root, 'adf', 'changes', 'fix-it'), 'quick.md', '## Scope\n\n**Behaviour:** unchanged\n\n## Plan\n\n1. Fix\n   **Files:** `a.mjs`\n')
   const done = await markDone(root, 'fix-it', 'quick', quick)
   assert.deepEqual(done.gates.map((g) => [g.gate, g.ok]), [['quick-plan', true], ['quick-behaviour', true]])
 })
@@ -248,9 +248,21 @@ test('quick-behaviour refuses a behaviour change the developer did not approve',
   assert.match(behaviourFindings(out), /ledger\.mjs ruling --change fix-it --check quick-behaviour --reason/)
 })
 
-test('quick-behaviour refuses a value that is neither, and reads a quick.md without the line as unchanged', async () => {
-  assert.match(behaviourFindings(await quickDone({}, { behaviour: '<!-- unchanged or changed -->' })), /must be `unchanged` or `changed`/)
-  assert.equal((await quickDone({}, { behaviour: null })).ok, true)
+test('quick-behaviour refuses a value that is neither, and a quick.md without the line', async () => {
+  assert.match(behaviourFindings(await quickDone({}, { behaviour: '<!-- unchanged or changed -->' })), /must be one line, `\*\*Behaviour:\*\* unchanged` or `\*\*Behaviour:\*\* changed`/)
+  const root = await quickChange({}, { behaviour: null })
+  assert.match(behaviourFindings(await markDone(root, 'fix-it', 'quick', loadSchema('quick'))), /quick\.md has no "\*\*Behaviour:\*\*" line/, 'a change of this release needs the line')
+  const file = join(root, 'adf/changes/fix-it/.adf.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), schemaVersion: 1 }))
+  assert.equal((await markDone(root, 'fix-it', 'quick', loadSchema('quick'))).ok, true, 'a change of an earlier release reads as unchanged')
+})
+
+test('quick-behaviour refuses the line in any other form, which would read as no line', async () => {
+  for (const line of ['**Behaviour**: changed', '- **Behaviour:** changed', '  **Behaviour:** changed', '**Behavior:** changed', 'Behaviour: changed', '**Behaviour:** unchanged\n\n**Behaviour:** changed']) {
+    const root = await quickChange({}, { behaviour: null })
+    writeFileSync(join(root, 'adf/changes/fix-it/quick.md'), `## Scope\n\n${line}\n\n## Plan\n\n1. Fix\n   **Files:** a.mjs\n`)
+    assert.match(behaviourFindings(await markDone(root, 'fix-it', 'quick', loadSchema('quick'))), /must be one line/, line)
+  }
 })
 
 test('quick-specs refuses REMOVED and RENAMED', async () => {

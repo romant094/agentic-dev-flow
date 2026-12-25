@@ -146,32 +146,39 @@ export function settingsOf(text, where = SETTINGS_FILE) {
 const localFileOf = (root) => join(mainCheckout(root), LOCAL_SETTINGS_FILE)
 
 function checkLocalKey(key) {
-  if (!LOCAL_KEYS.includes(key)) throw new Error(`${LOCAL_SETTINGS_FILE}: ${key} belongs to the project alone; a local file may set ${LOCAL_KEYS.join(', ')}`)
+  if (!LOCAL_KEYS.includes(key)) throw new Error(`${LOCAL_SETTINGS_FILE}: ${key} belongs to the project alone; a local file may set ${LOCAL_KEYS.join(', ')}; remove the key with settings.mjs unset --key ${key} --local`)
+}
+
+function rawLocal(root) {
+  const file = localFileOf(root)
+  return parseRaw(existsSync(file) ? readFileSync(file, 'utf8') : null, LOCAL_SETTINGS_FILE) ?? {}
 }
 
 // The machine's own values, {} with no file; throws when the file cannot be used.
 export function readLocal(root) {
-  const file = localFileOf(root)
-  const value = parseRaw(existsSync(file) ? readFileSync(file, 'utf8') : null, LOCAL_SETTINGS_FILE) ?? {}
+  const value = rawLocal(root)
   for (const key of Object.keys(value)) checkLocalKey(key)
   return value
 }
 
+// The project's own values over DEFAULTS, the machine's left out.
+export const readProject = (root) => settingsOf(textOf(root))
+
 export function readSettings(root) {
-  const project = settingsOf(textOf(root))
+  const project = readProject(root)
   const local = readLocal(root)
   return { ...project, ...local, ...(local.levelModels ? { levelModels: { ...project.levelModels, ...local.levelModels } } : {}) }
 }
 
-// Sets one key of the local file, or removes it with `value` undefined. Refused for a key the
-// project alone sets, and in a repository that does not ignore the file.
+// Sets one key of the local file, or removes it, any key, with `value` undefined. Setting is
+// refused for a key the project alone sets, and in a repository that does not ignore the file.
 export function setLocal(root, key, value) {
-  checkLocalKey(key)
+  if (value !== undefined) checkLocalKey(key)
   const main = mainCheckout(root)
   const file = localFileOf(root)
   // Exit 1: not ignored. Outside a repository (128) there is nothing to commit it to.
   if (spawnSync('git', ['-C', main, 'check-ignore', '-q', LOCAL_SETTINGS_FILE]).status === 1) throw new Error(`git does not ignore ${LOCAL_SETTINGS_FILE}; run /adf:init, which adds the line, then set the key again`)
-  const { [key]: _, ...rest } = readLocal(root)
+  const { [key]: _, ...rest } = rawLocal(root)
   const clean = typeof value === 'string' ? value.trim() || null : value
   const next = clean === undefined ? rest : { ...rest, [key]: clean }
   const errors = settingsErrors(next)
@@ -208,7 +215,7 @@ export function setSetting(root, key, value) {
 }
 
 // Records one runtime's level map; the other runtime's map stays.
-export const recordLevelModels = (root, runtime, map) => setSetting(root, 'levelModels', { ...settingsOf(textOf(root)).levelModels, [runtime]: map })
+export const recordLevelModels = (root, runtime, map) => setSetting(root, 'levelModels', { ...readProject(root).levelModels, [runtime]: map })
 
 // The `deps` object with every field, a missing one at its default.
 export const depsOf = (settings) => ({ ...DEPS_DEFAULTS, ...(settings.deps ?? {}) })

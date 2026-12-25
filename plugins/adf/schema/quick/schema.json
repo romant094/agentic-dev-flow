@@ -1,6 +1,6 @@
 {
   "name": "quick",
-  "version": 1,
+  "version": 2,
   "description": "The quick cycle: one file, quick.md, holds the goal, the scope, a plan of one to three steps and, at the end, the summary. An optional delta spec records a small behaviour change, or behaviour that is not specified. It has no apply or verify.",
   "artifacts": [
     {

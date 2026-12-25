@@ -66,13 +66,14 @@ export function quickPlanFiles(text) {
 // The number of numbered steps under a quick.md's `## Plan`; 0 with no `## Plan`.
 export const quickPlanSteps = (text) => planSteps(section(text, 'Plan') ?? []).length
 
-// What a quick.md's `**Behaviour:**` line says: `unchanged` or `changed`; `unchanged` with no line,
-// as a quick.md from before it has; null for any other value.
+// What a quick.md's `**Behaviour:**` line says: `unchanged` or `changed`; undefined with no such
+// line; null for any other value, for the line in another form (another markup, a bullet, an
+// indent, the other spelling), which must never read as no line, and for more than one line.
 export function quickBehaviour(text) {
-  const line = /^\*\*Behaviour:\*\*(.*)$/m.exec(text)
-  if (line === null) return 'unchanged'
-  const value = line[1].replace(/`/g, '').trim()
-  return ['unchanged', 'changed'].includes(value) ? value : null
+  const lines = text.split(/\r?\n/).filter((l) => /^[ \t]*(?:[-*+>][ \t]+)?[*_`]*behaviou?r[*_`]*[ \t]*:/i.test(l))
+  if (lines.length === 0) return undefined
+  const exact = lines.length === 1 ? /^\*\*Behaviour:\*\*[ \t]*`?(unchanged|changed)`?[ \t]*$/.exec(lines[0]) : null
+  return exact ? exact[1] : null
 }
 
 // The quick-plan gate over the text of a quick.md: 1 to 3 numbered steps under `## Plan`, each

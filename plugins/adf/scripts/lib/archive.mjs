@@ -418,7 +418,7 @@ export function checkStep(ctx) {
     }
     if (cycle === 'quick') {
       const specs = `${CHANGES_DIR}/${change}/specs`
-      if (git('read the status of the delta specs', 'status', '--porcelain', '--untracked-files=all', '--', specs) !== '') refuse(`the delta spec has uncommitted changes under ${specs}, so the review did not cover them; discard them, or commit them and run ${again} again`, { roots })
+      if (git('read the status of the delta specs', 'status', '--porcelain', '--untracked-files=all', '--', specs) !== '') refuse(`the delta spec has uncommitted changes under ${specs}, so the delta spec changed after the review; discard them, or commit them and run ${again} again`, { roots })
       const findings = [...checkQuickBehaviour(root, change).findings, ...checkQuickSpecs(root, change).findings]
       if (findings.length > 0) refuse(`the change is outside the rules of a quick task: ${findings.map((f) => f.message).join('; ')}`, { roots, findings })
     }

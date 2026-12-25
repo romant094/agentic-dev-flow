@@ -202,12 +202,15 @@ export const BEHAVIOUR_RULING = 'quick-behaviour'
 
 // The quick-behaviour gate: a quick.md that says `**Behaviour:** changed` needs a delta spec, so
 // that the main specs follow the behaviour, and the developer's yes in the ledger.
+// A change of schema version 1 is from before the line, so it may lack it.
 // { ok, findings: [{ message }] }.
 export function checkQuickBehaviour(root, change) {
   const file = join(root, CHANGES_DIR, change, 'quick.md')
   const behaviour = quickBehaviour(existsSync(file) ? readFileSync(file, 'utf8') : '')
   const findings = []
-  if (behaviour === null) findings.push({ message: 'quick.md "**Behaviour:**" must be `unchanged` or `changed`' })
+  const form = 'one line, `**Behaviour:** unchanged` or `**Behaviour:** changed`'
+  if (behaviour === null) findings.push({ message: `the behaviour in quick.md must be ${form}` })
+  if (behaviour === undefined && (changeMeta(root, change).schemaVersion ?? 1) >= 2) findings.push({ message: `quick.md has no "**Behaviour:**" line; end ## Scope with ${form}` })
   if (behaviour === 'changed') {
     if (deltaCapabilities(root, change).length === 0) findings.push({ message: 'the change changes behaviour and has no delta spec; write specs/<capability>/spec.md first' })
     if (!readRecords(root, change).some((r) => r.kind === 'ruling' && r.check === BEHAVIOUR_RULING)) {
@@ -304,11 +307,12 @@ export function tests(root, change, { runner = defaultRunner } = {}) {
   }
   const { runs: placed, uncovered } = placeFiles(setting, changed)
   const runs = placed.map(({ dir, template, files }) => ({ dir, ...execute(template, files, join(top, dir)) }))
-  const dependents = dependentsOf(top, setting, runs.map((r) => r.dir))
+  const dependents = dependentsOf(top, setting, runs.map((r) => r.dir), uncovered)
   const failed = runs.filter((r) => r.status !== 0)
-  const status = failed[0]?.status ?? 0
+  // With no run there is no exit code: nothing was tested, and the review record says so.
+  const status = runs.length === 0 ? null : (failed[0]?.status ?? 0)
   const command = runs.map((r) => `${r.dir}: ${r.command}`).join('; ') || 'none: no changed file is under a directory of affectedTestsCommand'
   const output = (failed.length > 0 ? failed : runs).map((r) => `== ${r.dir}\n${r.output}`).join('\n').slice(-OUTPUT_TAIL)
   record({ command, commit, status, output, runs, uncovered, dependents })
-  return { ok: status === 0, change, step: 'tests', command, commit, status, runs: runs.map(({ output: _, ...r }) => r), uncovered, dependents }
+  return { ok: failed.length === 0, change, step: 'tests', command, commit, status, runs: runs.map(({ output: _, ...r }) => r), uncovered, dependents }
 }

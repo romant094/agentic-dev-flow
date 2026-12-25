@@ -10,7 +10,7 @@ It lists the changes to the flow and its plugins. A change to the documentation 
 
 ### Upgrade from 0.24.0
 
-Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A quick change in flight goes on as it is: a `quick.md` with no `**Behaviour:**` line reads as `unchanged`. If your CLAUDE.md says that `/adf:quick` changes no behaviour, correct it by hand: the update never edits that file.
+Run `/adf:update`. No host file, settings key or `.gitignore` line changes. A quick change in flight goes on as it is: a `quick.md` with no `**Behaviour:**` line reads as `unchanged`. A new one must hold the line. If your CLAUDE.md says that `/adf:quick` changes no behaviour, correct it by hand: the update never edits that file.
 
 ### Added
 

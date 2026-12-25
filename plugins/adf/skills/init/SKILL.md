@@ -147,7 +147,7 @@ missing and changes nothing that exists.
    node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" get --key affectedTestsCommand
    ```
 
-   If `value` is null, read the project's test runner (the `package.json` scripts, the `Makefile`, the CI
+   If `projectValue` is null, read the project's test runner (the `package.json` scripts, the `Makefile`, the CI
    configuration) and propose one command that runs only the tests of the files it is given, with
    `{files}` where the paths go, for example `npx vitest related --run {files}`. A quick task
    runs it on the files it changed. When the developer confirms a command, record it:
@@ -166,7 +166,7 @@ missing and changes nothing that exists.
 
    Read each package's own `test` script for its runner: the runner can be a dependency of the root
    alone. When the developer declines, or the runner cannot select tests by file, record nothing. If
-   `value` is not null, change nothing. Never edit the settings file by hand: every value goes
+   `projectValue` is not null, change nothing. Never edit the settings file by hand: every value goes
    through a script, which checks it against the schema.
 
 9. Read the review mode and its instructions:

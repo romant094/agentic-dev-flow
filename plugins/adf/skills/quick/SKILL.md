@@ -256,8 +256,10 @@ When the change differs later from what they approved, ask again and record it a
      affectedTestsCommand`), and record it as a JSON object. Then run `quick.mjs tests` again. On a
      no, report that no affected tests ran.
    - `uncovered` names files: no directory of the map takes them. When they are code, propose an
-     entry for their directory. On the developer's yes, record the whole map with that entry, and
-     run the tests again. Otherwise, name them to the developer.
+     entry for their directory. On the developer's yes, add it to the map in `projectValue` of
+     `settings.mjs get --key affectedTestsCommand`, never to `value`, which can be this machine's
+     own. Record the whole map, and run the tests again. When `local` is true, the machine's own
+     map stays in force: tell the developer to add the entry there too, with `--local`. Otherwise, name them to the developer.
    - `dependents` names packages: they depend on a changed one, and their tests did not run. Name
      them to the developer and under `## Summary` of `quick.md`.
    - A failure: fix the code, commit the fix, and run the tests again.

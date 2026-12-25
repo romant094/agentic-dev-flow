@@ -175,10 +175,10 @@ test('settings.mjs refuses an unknown key, a value that is not JSON or fails the
 test('settings.mjs models records the member of the runtime that runs it and keeps the other', () => {
   const root = tmp()
   const file = join(root, SETTINGS_FILE)
-  assert.deepEqual(cli(['models', '--root', root], { runtime: 'claude-code' }), { file, runtime: 'claude-code', models: {}, recorded: false })
+  assert.deepEqual(cli(['models', '--root', root], { runtime: 'claude-code' }), { file, runtime: 'claude-code', models: {}, recorded: false, local: false })
   const set = (runtime, map) => cli(['models', '--set', map, '--root', root], { runtime })
-  assert.deepEqual(set('claude-code', '{"mechanical":"small-model"}'), { file, runtime: 'claude-code', models: { mechanical: 'small-model' }, recorded: true })
-  assert.deepEqual(set('codex', '{}'), { file, runtime: 'codex', models: {}, recorded: true })
+  assert.deepEqual(set('claude-code', '{"mechanical":"small-model"}'), { file, runtime: 'claude-code', models: { mechanical: 'small-model' }, recorded: true, local: false })
+  assert.deepEqual(set('codex', '{}'), { file, runtime: 'codex', models: {}, recorded: true, local: false })
   assert.deepEqual(getSetting(root, 'levelModels'), { 'claude-code': { mechanical: 'small-model' }, codex: {} })
   assert.equal(cli(['models', '--root', root], { runtime: 'codex' }).recorded, true)
   assert.throws(() => set('codex', 'x'), (e) => e instanceof UsageError && /--set must be JSON/.test(e.message))
@@ -283,4 +283,22 @@ test('settings.mjs refuses --local with a project-only key, with --commit, and w
   writeFileSync(join(root, '.gitignore'), '')
   assert.throws(() => cli(['set', '--key', 'checks', '--value', '[]', '--local', '--root', change]), /git does not ignore \.adf\/settings\.local\.json; run \/adf:init/)
   assert.equal(existsSync(join(root, LOCAL_SETTINGS_FILE)), false)
+})
+
+test('get and models tell the project value from the local one', () => {
+  const root = tmp()
+  setSetting(root, 'affectedTestsCommand', 'team {files}')
+  putLocal(root, { affectedTestsCommand: 'mine {files}', levelModels: { codex: { mechanical: 'local' } } })
+  const got = cli(['get', '--key', 'affectedTestsCommand', '--root', root])
+  assert.deepEqual([got.value, got.local, got.projectValue], ['mine {files}', true, 'team {files}'])
+  const set = cli(['models', '--set', '{"mechanical":"team"}', '--root', root], { runtime: 'codex' })
+  assert.deepEqual([set.models, set.local], [{ mechanical: 'team' }, true], 'the map it recorded, and that this machine runs another')
+})
+
+test('unset --local repairs a local file that holds a project-only key', () => {
+  const root = tmp()
+  putLocal(root, { reviewMode: 'final-only', checks: ['x'] })
+  assert.throws(() => readSettings(root), /settings\.mjs unset --key reviewMode --local/)
+  cli(['unset', '--key', 'reviewMode', '--local', '--root', root])
+  assert.deepEqual(readSettings(root).checks, ['x'])
 })

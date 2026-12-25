@@ -90,7 +90,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" set --key formatCommand --valu
 node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" models [--set '<map>']
 ```
 
-`get` also gives the instructions of the key from the schema. `set` takes the value as JSON. With `--commit`, it commits the settings alone. With `--local`, it records the value for this machine only. `models` reads and records the map of the runtime that runs it, and keeps the map of the other runtime.
+`get` also gives the instructions of the key from the schema, and `projectValue`, the value of the project when the machine has its own. `set` takes the value as JSON. With `--commit`, it commits the settings alone. With `--local`, it records the value for this machine only. `models` reads and records the map of the runtime that runs it, and keeps the map of the other runtime.
 
 ### The settings of one machine
 
@@ -104,7 +104,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/settings.mjs" unset --key wholeSuiteCommand 
 - The file is in the main checkout. Every worktree of the flow reads it.
 - Git ignores it, so it is never committed. `set --local` refuses when git does not ignore it.
 - A key in it replaces the value of the project. `levelModels` replaces the map of one runtime. `unset` brings the value of the project back.
-- It can hold `wholeSuiteCommand`, `affectedTestsCommand`, `failedTestsCommand`, `checks` and `levelModels`. The project alone sets the other keys. A script refuses a file that holds one of them.
+- It can hold `wholeSuiteCommand`, `affectedTestsCommand`, `failedTestsCommand`, `checks` and `levelModels`. The project alone sets the other keys. A script refuses a file that holds one of them, until `unset --local` removes it.
 - `settings.mjs show` and the text that the plan and verify agents read mark each local value.
 
 `models` shows the map that is in force. `models --set` records the map of the project.

@@ -424,6 +424,7 @@ test('files under no directory of the map run nothing and are named, and the rec
   assert.equal(calls.length, 0)
   assert.deepEqual([out.ok, out.runs, out.uncovered], [true, [], ['docs/x.md']])
   assert.match(recordOf(root).command, /^none: /)
+  assert.deepEqual([out.status, recordOf(root).status], [null, null], 'no test ran, so there is no exit code')
 })
 
 test('a package that depends on a changed one, directly or not, and did not run is named', () => {
@@ -436,4 +437,18 @@ test('a package that depends on a changed one, directly or not, and did not run 
     'tools/go/main.go': 'package main\n'
   })
   assert.deepEqual(testsOf(root, recorder().runner).dependents, ['apps/server', 'packages/api'])
+})
+
+test('a dependent outside the map is named through the workspaces of the root, also of an uncovered package', () => {
+  const pkg = (name, deps = {}) => JSON.stringify({ name, dependencies: deps })
+  const root = monorepo({ 'packages/a': 'a {files}' }, ['packages/a/x.ts', 'packages/b/y.ts'], {
+    'package.json': JSON.stringify({ name: 'root', workspaces: { packages: ['./apps/*', 'packages/*'] } }),
+    'packages/a/package.json': pkg('@x/a'),
+    'packages/b/package.json': pkg('@x/b'),
+    'apps/web/package.json': pkg('web', { '@x/a': '*' }),
+    'apps/api/package.json': pkg('api', { '@x/b': '*' }),
+    'apps/idle/package.json': pkg('idle')
+  })
+  const out = testsOf(root, recorder().runner)
+  assert.deepEqual([out.uncovered, out.dependents], [['packages/b/y.ts'], ['apps/api', 'apps/web']])
 })
